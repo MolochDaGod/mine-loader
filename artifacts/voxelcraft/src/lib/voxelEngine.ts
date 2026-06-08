@@ -638,6 +638,7 @@ export class VoxelEngine {
   private cloudGroup: THREE.Group;
   private worldGroup: THREE.Group | null = null;
   private cloudOffset = 0;
+  private cloudTex: THREE.Texture | null = null; // pixel-art block texture (lazy)
   private lastCloudTime = performance.now();
   private renderCancelToken = { id: 0 };
   private rafId = 0;
@@ -2172,6 +2173,47 @@ export class VoxelEngine {
   }
 
   /* ---------- CLOUDS ---------- */
+  /** Lazily build a 16×16 pixel-art cloud tile (Nearest-filtered) so every cloud
+   *  block face reads as a chunky, dappled puff instead of flat white. Cached on
+   *  the engine + disposed at teardown. */
+  private getCloudTexture(): THREE.Texture {
+    if (this.cloudTex) return this.cloudTex;
+    const N = 16;
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = N;
+    const ctx = cv.getContext("2d")!;
+    const prng = PRNG(4242);
+    // base fill
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, N, N);
+    // soft dappled shading — a few light blue-grey pixels give the surface a
+    // billowy, hand-painted Minecraft feel without breaking the white read
+    const shades = ["#eef3fa", "#e3ebf6", "#f6f9ff"];
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const r = prng();
+        if (r < 0.22) {
+          ctx.fillStyle = shades[(prng() * shades.length) | 0];
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+    // subtle darker speckle clusters for depth
+    ctx.fillStyle = "#d6e0ef";
+    for (let i = 0; i < 10; i++) {
+      const x = (prng() * N) | 0;
+      const y = (prng() * N) | 0;
+      ctx.fillRect(x, y, 1, 1);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    this.cloudTex = tex;
+    return tex;
+  }
+
   buildClouds() {
     while (this.cloudGroup.children.length) {
       const c = this.cloudGroup.children[0] as THREE.Mesh;
@@ -2242,6 +2284,7 @@ export class VoxelEngine {
 
       const positions: number[] = [],
         normals: number[] = [],
+        uvs: number[] = [],
         indices: number[] = [];
       let vi = 0;
 
@@ -2299,6 +2342,8 @@ export class VoxelEngine {
               ny3,
               nz3,
             );
+            // one full tile per block face → chunky pixel-art blocks
+            uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
             indices.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
             vi += 4;
           };
@@ -2419,10 +2464,12 @@ export class VoxelEngine {
         new THREE.Float32BufferAttribute(positions, 3),
       );
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
       geo.setIndex(indices);
 
       const mat = new THREE.MeshLambertMaterial({
         color: 0xffffff,
+        map: this.getCloudTexture(),
         transparent: true,
         opacity: this.cfg.cloudOpa,
         depthWrite: false,
@@ -5750,6 +5797,8 @@ export class VoxelEngine {
     this.clearPlayerAvatar();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
+    this.cloudTex?.dispose();
+    this.cloudTex = null;
     // model instances share cached templates — detach only, don't dispose
     for (const m of this.authoredMixers) m.stopAllAction();
     this.authoredMixers = [];
