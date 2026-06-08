@@ -49,6 +49,8 @@ const SECTIONS: Section[] = [
       { keys: "Shift", label: "Sprint" },
       { keys: "E", label: "Board / drive / leave a boat" },
       { keys: "Left-click", label: "Attack (uses stamina)" },
+      { keys: "Right-click", label: "Aim down sights (zoom) — hold" },
+      { keys: "LMB while aiming", label: "Fire a ranged shot" },
       { keys: "F", label: "Parry — negates a blow & staggers" },
       { keys: "Q", label: "Dodge-roll (i-frames)" },
       { keys: "V", label: "Toggle first / third-person view" },

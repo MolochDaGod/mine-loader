@@ -30,6 +30,14 @@ const ATTACK_HIT_AT = 0.18; // when in the swing the blow lands
 const ATTACK_CD = 0.12; // small gap after a swing before the next
 const ATTACK_REACH = 3.0; // melee range (world units)
 const ATTACK_ARC = 0.45; // dot() threshold — how wide the swing cone is
+/* ---- third-person camera + ranged aiming (Play mode) ---- */
+const CAM_SHOULDER = 0.7; // lateral over-the-shoulder camera offset (third-person)
+const BASE_FOV = 58; // default play camera FOV
+const ADS_FOV = 38; // zoomed FOV while aiming a ranged shot
+const RANGED_DMG = 16; // projectile hit damage
+const RANGED_COST = 14; // stamina per ranged shot
+const RANGED_CD = 0.45; // gap between ranged shots (seconds)
+const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
 const DODGE_DUR = 0.4; // Q: roll length
@@ -65,6 +73,8 @@ export interface CombatState {
   lockOn: boolean;
   /** name of the locked target (null when not locked) */
   lockName: string | null;
+  /** ranged aim mode (ADS) is held — drives the precise crosshair + zoom UI */
+  ads: boolean;
 }
 
 type FoeState =
@@ -800,6 +810,18 @@ export class VoxelEngine {
   private lockTarget: Foe | null = null;
   private aimingFoe = false;
   private lockMarker: THREE.Mesh | null = null;
+  // ranged aiming: ADS hold (RMB) zooms the FOV; left-click while held fires a
+  // projectile toward the crosshair. Projectiles share one geo/material.
+  private adsActive = false;
+  private rangedCd = 0;
+  private projectiles: {
+    mesh: THREE.Mesh;
+    vel: THREE.Vector3;
+    life: number;
+    dmg: number;
+  }[] = [];
+  private projGeo: THREE.SphereGeometry | null = null;
+  private projMat: THREE.MeshBasicMaterial | null = null;
 
   /* ---------- souls-style combat (Play mode) ---------- */
   private foes: Foe[] = [];
@@ -2428,9 +2450,15 @@ export class VoxelEngine {
     const orb = this.orb;
     cv.addEventListener("mousedown", (e) => {
       if (this.mode === "play") {
-        // left click = melee swing (only once pointer-locked into the fight)
-        if (e.button === 0 && this.pointerLocked && !this.playDead)
-          this.performAttack();
+        if (this.pointerLocked && !this.playDead) {
+          // right click = hold to aim (ADS zoom); left click fires a projectile
+          // while aiming, otherwise a melee swing
+          if (e.button === 2) this.adsActive = true;
+          else if (e.button === 0) {
+            if (this.adsActive) this.fireProjectile();
+            else this.performAttack();
+          }
+        }
         return;
       }
       if (e.button === 0) orb.ldown = true;
@@ -2509,8 +2537,10 @@ export class VoxelEngine {
     );
   }
   private lt: Touch[] = [];
-  private onMouseUp = () => {
+  private onMouseUp = (e: MouseEvent) => {
     this.orb.ldown = this.orb.rdown = false;
+    // releasing the right button ends ranged aim (ADS)
+    if (this.mode === "play" && e.button === 2) this.adsActive = false;
   };
   private onMouseMove = (e: MouseEvent) => {
     if (this.mode === "play") return;
@@ -3443,10 +3473,12 @@ export class VoxelEngine {
   };
   private onPointerMove2 = (e: PointerEvent) => {
     if (this.mode === "play" && this.pointerLocked) {
-      this.playYaw -= e.movementX * 0.0025;
+      // halve look sensitivity while aiming (ADS) for precise shots
+      const sens = this.adsActive ? 0.00125 : 0.0025;
+      this.playYaw -= e.movementX * sens;
       this.playPitch = Math.max(
         -1.4,
-        Math.min(1.4, this.playPitch - e.movementY * 0.0025),
+        Math.min(1.4, this.playPitch - e.movementY * sens),
       );
       return;
     }
@@ -4076,18 +4108,70 @@ export class VoxelEngine {
     if (!a || !anim) return;
     a.visible = this.camView === "third";
     a.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
-    // face the horizontal look heading (engine convention: rot.y = -ang + PI/2)
-    const ang = Math.atan2(-Math.cos(this.playYaw), -Math.sin(this.playYaw));
-    a.rotation.y = -ang + Math.PI / 2;
+    const sp2 =
+      this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
+    const speed = Math.sqrt(sp2);
+    // Facing: when locked-on or aiming a shot, keep the body square to the look
+    // heading (strafe/circle behaviour). Otherwise face the actual movement
+    // direction so strafing/backpedaling no longer look like moonwalking. Turn
+    // is smoothed so quick direction flips don't snap.
+    let hx: number, hz: number;
+    if (this.lockTarget || this.adsActive || speed < 0.5) {
+      hx = -Math.sin(this.playYaw);
+      hz = -Math.cos(this.playYaw);
+    } else {
+      hx = this.playVel.x;
+      hz = this.playVel.z;
+    }
+    const ang = Math.atan2(hz, hx); // engine convention: rot.y = -ang + PI/2
+    a.rotation.y = this.lerpAngle(
+      a.rotation.y,
+      -ang + Math.PI / 2,
+      Math.min(1, dt * 12),
+    );
     if (!anim.busy && !this.playDead) {
-      const sp2 =
-        this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
-      if (this.playInWater) anim.setBase(["Swim", "Walk", "Idle"]);
-      else if (sp2 > 45) anim.setBase(["Run", "SwordRun", "Walk"]);
-      else if (sp2 > 0.6) anim.setBase(["Walk", "Run"]);
-      else anim.setBase("Idle");
+      let nominal = 5; // clip's nominal ground speed (units/sec)
+      if (this.playInWater) {
+        anim.setBase(["Swim", "Walk", "Idle"]);
+        nominal = 4;
+      } else if (sp2 > 45) {
+        anim.setBase(["Run", "SwordRun", "Walk"]);
+        nominal = 9;
+      } else if (sp2 > 0.6) {
+        anim.setBase(["Walk", "Run"]);
+        nominal = 5;
+      } else {
+        anim.setBase("Idle");
+      }
+      // foot-slide fix: match playback rate to real ground speed
+      anim.setBaseTimeScale(
+        speed > 0.5 ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.8) : 1,
+      );
     }
     anim.update(dt);
+  }
+
+  /** World-space point under the screen-center crosshair: the camera's own
+   *  forward ray (which already includes the over-the-shoulder offset), so aim
+   *  is honest to what the player sees regardless of camera view. */
+  private aimPoint(dist = 60): THREE.Vector3 {
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    return this.camera.position.clone().addScaledVector(d, dist);
+  }
+
+  /** Normalized horizontal heading from the player toward the crosshair point —
+   *  used for the melee cone + "can hit" feedback so they track the reticle. */
+  private aimForward(): THREE.Vector3 {
+    const p = this.aimPoint();
+    const d = new THREE.Vector3(p.x - this.playPos.x, 0, p.z - this.playPos.z);
+    if (d.lengthSq() < 1e-6)
+      return new THREE.Vector3(
+        -Math.sin(this.playYaw),
+        0,
+        -Math.cos(this.playYaw),
+      );
+    return d.normalize();
   }
 
   /** Toggle first/third-person. Third-person shows the avatar + hides the held
@@ -4199,8 +4283,9 @@ export class VoxelEngine {
   /** True when a living foe sits inside the melee reach + swing arc (drives the
    *  crosshair "can hit" feedback). */
   private computeAiming(): boolean {
-    const fx = -Math.sin(this.playYaw);
-    const fz = -Math.cos(this.playYaw);
+    const fwd = this.aimForward();
+    const fx = fwd.x;
+    const fz = fwd.z;
     for (const f of this.foes) {
       if (f.state === "dead") continue;
       const dx = f.holder.position.x - this.playPos.x;
@@ -4306,6 +4391,10 @@ export class VoxelEngine {
     this.onPrompt?.(null);
     this.lockTarget = null;
     this.aimingFoe = false;
+    this.adsActive = false;
+    this.clearProjectiles();
+    this.camera.fov = BASE_FOV;
+    this.camera.updateProjectionMatrix();
     this.camDistCur = this.camDist;
     if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
     void this.buildPlayerAvatar();
@@ -4330,6 +4419,10 @@ export class VoxelEngine {
     this.onPrompt?.(null);
     this.lockTarget = null;
     this.aimingFoe = false;
+    this.adsActive = false;
+    this.clearProjectiles();
+    this.camera.fov = BASE_FOV;
+    this.camera.updateProjectionMatrix();
     if (this.lockMarker) this.lockMarker.visible = false;
     this.clearPlayerAvatar();
     this.clearFoes();
@@ -4484,18 +4577,37 @@ export class VoxelEngine {
     );
     if (this.camView === "third") {
       // orbit the camera behind the head along the look direction, pulled in by
-      // terrain so it never clips through the world
+      // terrain so it never clips through the world. A lateral shoulder offset
+      // (applied to BOTH camera + look target, so they cancel in the forward
+      // direction) shifts the avatar off-center without skewing the aim ray.
+      const right = new THREE.Vector3(
+        Math.cos(this.playYaw),
+        0,
+        -Math.sin(this.playYaw),
+      );
+      const sx = right.x * CAM_SHOULDER;
+      const sz = right.z * CAM_SHOULDER;
       const dist = this.cameraCollide(eye, dir, this.camDist);
       this.camDistCur += (dist - this.camDistCur) * Math.min(1, dt * 12);
       this.camera.position.set(
-        eye.x - dir.x * this.camDistCur,
+        eye.x - dir.x * this.camDistCur + sx,
         eye.y - dir.y * this.camDistCur + 0.4,
-        eye.z - dir.z * this.camDistCur,
+        eye.z - dir.z * this.camDistCur + sz,
       );
-      this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+      this.camera.lookAt(
+        eye.x + dir.x + sx,
+        eye.y + dir.y,
+        eye.z + dir.z + sz,
+      );
     } else {
       this.camera.position.copy(eye);
       this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    }
+    // ranged aim (ADS) zooms the FOV in/out smoothly
+    const targetFov = this.adsActive ? ADS_FOV : BASE_FOV;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 10);
+      this.camera.updateProjectionMatrix();
     }
     // drive the visible player avatar (third-person body)
     this.updatePlayerAvatar(dt);
@@ -4538,6 +4650,7 @@ export class VoxelEngine {
       }
     }
     this.updateFoes(dt);
+    this.updateProjectiles(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -4576,6 +4689,8 @@ export class VoxelEngine {
     this.boatSpeed = 0;
     best.position.y = this.waterLevel;
     if (this.heldHolder) this.heldHolder.visible = false;
+    // boarding cancels ranged aim (can't fire while rowing)
+    this.adsActive = false;
   }
 
   /** Step off the boat onto the nearest walkable land cell (or just splash into
@@ -4647,6 +4762,7 @@ export class VoxelEngine {
     this.aimingFoe = false;
     this.updateLockMarker();
     this.updateFoes(dt);
+    this.updateProjectiles(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -5049,11 +5165,7 @@ export class VoxelEngine {
 
   /** Apply the swing's hit to every foe inside the reach + arc cone (cleave). */
   private applyMeleeHit() {
-    const fwd = new THREE.Vector3(
-      -Math.sin(this.playYaw),
-      0,
-      -Math.cos(this.playYaw),
-    ).normalize();
+    const fwd = this.aimForward();
     const dmg = this.weaponDamage();
     for (const f of this.foes) {
       if (f.state === "dead") continue;
@@ -5067,6 +5179,82 @@ export class VoxelEngine {
       }
       this.damageFoe(f, dmg);
     }
+  }
+
+  /** Left-click while aiming (ADS): fire a projectile from the eye toward the
+   *  crosshair point. Stamina-gated + rate-limited; shares one geo/material. */
+  private fireProjectile() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (this.rangedCd > 0) return;
+    if (this.playStamina < RANGED_COST) return;
+    this.playStamina -= RANGED_COST;
+    this.rangedCd = RANGED_CD;
+    if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
+    if (!this.projMat)
+      this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    const dir = this.aimPoint().sub(eye).normalize();
+    const mesh = new THREE.Mesh(this.projGeo, this.projMat);
+    mesh.position.copy(eye).addScaledVector(dir, 0.8);
+    mesh.renderOrder = 998;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      vel: dir.multiplyScalar(PROJ_SPEED),
+      life: 2.5,
+      dmg: RANGED_DMG,
+    });
+    // cast pose on the avatar; the shot is loud — nearby foes investigate
+    this.playerAnimator?.playOnce(["MagicCast", "SwordAttack", "Punch"], {
+      fit: 0.5,
+      fade: 0.08,
+    });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 16);
+    this.emitCombat(true);
+  }
+
+  /** Advance live projectiles: move, test foe/terrain hits, expire by lifetime.
+   *  Meshes share cached geo/material — detach only, never dispose per-shot. */
+  private updateProjectiles(dt: number) {
+    if (this.rangedCd > 0) this.rangedCd = Math.max(0, this.rangedCd - dt);
+    if (this.projectiles.length === 0) return;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.life -= dt;
+      let hit = false;
+      for (const f of this.foes) {
+        if (f.state === "dead") continue;
+        const dx = f.holder.position.x - p.mesh.position.x;
+        const dy = f.holder.position.y + 1.0 - p.mesh.position.y;
+        const dz = f.holder.position.z - p.mesh.position.z;
+        const r = f.isBoss ? 2.4 : 1.1;
+        if (dx * dx + dy * dy + dz * dz < r * r) {
+          this.damageFoe(f, p.dmg);
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) {
+        const px = Math.round(p.mesh.position.x);
+        const pz = Math.round(p.mesh.position.z);
+        if (p.mesh.position.y <= this.surfaceY(px, pz) + 0.1) hit = true;
+        else if (this.solidAtCell(px, Math.round(p.mesh.position.y), pz))
+          hit = true;
+      }
+      if (hit || p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  /** Remove all in-flight projectiles (on exit/respawn/dispose). */
+  private clearProjectiles() {
+    for (const p of this.projectiles) this.scene.remove(p.mesh);
+    this.projectiles = [];
+    this.rangedCd = 0;
   }
 
   /** Pick + play the right attack one-shot for a foe (weapon style / boss AOE),
@@ -5168,6 +5356,7 @@ export class VoxelEngine {
       this.playDead = true;
       this.playRespawnT = 2.6;
       this.lockTarget = null;
+      this.adsActive = false;
       this.playerAnimator?.playOnce("Death", { hold: true, fade: 0.15 });
       // dying boots the player out of any boat so death/respawn isn't overridden
       // by the mounted-camera path the next frame
@@ -5198,6 +5387,8 @@ export class VoxelEngine {
     this.playAttackT = 0;
     this.playParryT = 0;
     this.lockTarget = null;
+    this.adsActive = false;
+    this.clearProjectiles();
     this.camDistCur = this.camDist;
     // recover the avatar from a clamped Death pose back to a standing Idle
     this.playerAnimator?.forceBase("Idle");
@@ -5297,6 +5488,7 @@ export class VoxelEngine {
       aiming: this.aimingFoe,
       lockOn: this.lockTarget !== null,
       lockName: this.lockTarget ? this.lockTarget.name : null,
+      ads: this.adsActive,
     });
   }
 
@@ -5550,6 +5742,11 @@ export class VoxelEngine {
       (this.lockMarker.material as THREE.Material).dispose();
       this.lockMarker = null;
     }
+    this.clearProjectiles();
+    this.projGeo?.dispose();
+    this.projMat?.dispose();
+    this.projGeo = null;
+    this.projMat = null;
     this.clearPlayerAvatar();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);

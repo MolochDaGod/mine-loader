@@ -283,6 +283,16 @@ export default function Game() {
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (
         <>
+          {/* zoom vignette while aiming a ranged shot (ADS) */}
+          {combat?.ads && (
+            <div
+              className="pointer-events-none absolute inset-0 z-10"
+              style={{
+                background:
+                  "radial-gradient(circle at center, transparent 30%, rgba(0,0,0,0.55) 100%)",
+              }}
+            />
+          )}
           {/* crosshair — turns hot (red) when an enemy is inside the swing arc */}
           <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-4 w-4 -translate-x-1/2 -translate-y-1/2">
             <div
@@ -298,6 +308,10 @@ export default function Game() {
             {combat?.aiming && (
               <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-red-500" />
             )}
+            {/* precise center dot while aiming a ranged shot */}
+            {combat?.ads && (
+              <div className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-300 shadow-[0_0_4px_rgba(103,221,255,0.9)]" />
+            )}
           </div>
           {/* lock-on reticle + target name */}
           {combat?.lockOn && (
@@ -311,8 +325,8 @@ export default function Game() {
             </div>
           )}
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            WASD move · Mouse look · Click attack · F parry · Q dodge · R lock-on
-            · V view · Space jump/swim · E boat
+            WASD move · Mouse look · Click attack · RMB aim · F parry · Q dodge ·
+            R lock-on · V view · Space jump/swim · E boat
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">

@@ -133,6 +133,13 @@ export class CharacterAnimator {
     return this.oneShot !== null;
   }
 
+  /** Scale the looping base clip's playback rate (used to match locomotion
+   *  playback to real ground speed so feet don't skate). No-op while a one-shot
+   *  is masking the base, and reset to 1 whenever setBase swaps clips. */
+  setBaseTimeScale(ts: number): void {
+    if (this.base && !this.oneShot) this.base.setEffectiveTimeScale(ts);
+  }
+
   /** Hard-reset to a looping base, clearing any one-shot/clamp/freeze. Used on
    *  enter/exit Play so a clamped Death pose returns cleanly to standing. */
   forceBase(name: string | string[], fade = 0.15): void {
