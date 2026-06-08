@@ -617,6 +617,19 @@ export class VoxelEngine {
   private movers: PathMover[] = [];
   private firedTriggers = new Set<string>();
   private insideTriggers = new Set<string>();
+  // Editor context saved when entering Play so it can be restored on exit:
+  // the orbit camera, the selected object, and whether we came from the editor.
+  private playReturnOrb: {
+    theta: number;
+    phi: number;
+    radius: number;
+    target: THREE.Vector3;
+  } | null = null;
+  private playReturnSelection: string | null = null;
+  private playReturnToEditor = false;
+  // Set true when Play actually mutates authored objects (path/patrol movement
+  // or a spawn trigger). Lets exit skip the authored rebuild when nothing moved.
+  private playDirty = false;
 
   // first-person held item (tool/weapon view-model), parented to the camera
   private heldHolder: THREE.Group | null = null;
@@ -3603,7 +3616,7 @@ export class VoxelEngine {
   setMode(mode: EngineMode) {
     if (mode === this.mode) return;
     if (mode === "play") {
-      this.enterPlay();
+      this.enterPlay(this.mode);
       return;
     }
     if (this.mode === "play") {
@@ -3644,7 +3657,18 @@ export class VoxelEngine {
     c.current = next;
   }
 
-  private enterPlay() {
+  private enterPlay(from: EngineMode) {
+    // Snapshot the editor context so exiting Play restores exactly where the
+    // player left off (camera/orbit + current selection), not a reset world.
+    this.playReturnToEditor = from === "editor";
+    this.playReturnOrb = {
+      theta: this.orb.theta,
+      phi: this.orb.phi,
+      radius: this.orb.radius,
+      target: this.orb.target.clone(),
+    };
+    this.playReturnSelection = this.playReturnToEditor ? this.selectedId : null;
+    this.playDirty = false;
     this.mode = "play";
     if (this.gizmoGroup) this.gizmoGroup.visible = false;
     this.selectedId = null;
@@ -3654,6 +3678,11 @@ export class VoxelEngine {
     this.insideTriggers.clear();
     this.playKeys = Object.create(null);
     this.setupMovers();
+    // Path movers and patrolling NPCs reposition authored nodes during play, so
+    // the authored objects must be rebuilt on exit to return to their pose.
+    if (this.movers.length > 0) this.playDirty = true;
+    else if (this.scene_?.npcs.some((n) => n.behavior === "patrol"))
+      this.playDirty = true;
     const sp = this.scene_?.spawn;
     const cx = this.genCHUNK / 2,
       cz = this.genCHUNK / 2;
@@ -3680,11 +3709,32 @@ export class VoxelEngine {
     this.movers = [];
     this.firedTriggers.clear();
     this.insideTriggers.clear();
-    // restore authored objects (clears trigger-spawned clones, resets movers)
-    void this.respawnAuthored();
+    // Only rebuild authored objects if Play actually moved or spawned them.
+    // When nothing changed this skip keeps the editor/play loop instant.
+    if (this.playDirty) void this.respawnAuthored();
+    this.playDirty = false;
+    // Restore the editor orbit camera the player left on (Play moves the camera
+    // imperatively without touching the orbit, so this returns them to it).
+    if (this.playReturnOrb) {
+      this.orb.theta = this.playReturnOrb.theta;
+      this.orb.phi = this.playReturnOrb.phi;
+      this.orb.radius = this.playReturnOrb.radius;
+      this.orb.target.copy(this.playReturnOrb.target);
+      this.playReturnOrb = null;
+    }
+    // Restore the selection from before Play (only when returning to the editor).
+    this.selectedId =
+      to === "editor" && this.playReturnToEditor
+        ? this.playReturnSelection
+        : null;
+    this.playReturnSelection = null;
+    this.playReturnToEditor = false;
     if (this.gizmoGroup) this.gizmoGroup.visible = to === "editor";
     this.refreshSelectionBox();
     if (this.onModeChange) this.onModeChange(to);
+    // Re-emit the selection so the editor inspector reopens on the same object.
+    if (to === "editor" && this.onSelect)
+      this.onSelect(this.findObject(this.selectedId));
   }
 
   /* ---------- play update ---------- */
@@ -3855,6 +3905,8 @@ export class VoxelEngine {
       this.playPos.set(t.teleport.x, t.teleport.y, t.teleport.z);
       this.playVel.set(0, 0, 0);
     } else if (t.event === "spawn" && t.spawnModel) {
+      // a spawned clone mutates the authored group → rebuild on exit
+      this.playDirty = true;
       void this.spawnAuthoredProp({
         id: newId("spawned"),
         kind: "prop",

@@ -18,6 +18,20 @@ gravity and per-axis AABB collision vs terrain blocks **and** authored box
 colliders. Triggers fire on entry; path-bound objects move. Mover/trigger state
 resets each time play mode is entered.
 
+## Editor↔Play preserves context (no regen on mode switch)
+**Rule:** Switching modes never calls `generate()` — the world is built once and
+modes just toggle. `enterPlay` snapshots the editor orbit camera + selectedId;
+`exitPlay` restores them so returning to the editor lands exactly where you left
+(camera, selection, reopened inspector via re-emitted `onSelect`). Play moves the
+camera imperatively without touching `this.orb`, so the orbit is preserved by
+default — the snapshot/restore is the explicit guarantee.
+**Why:** A full regen on every play↔edit toggle reset the camera/selection and
+made iterating frustrating.
+**How to apply:** `exitPlay` only runs `respawnAuthored()` when `playDirty` is set
+— i.e. play actually moved authored nodes (path movers / patrol NPCs) or a spawn
+trigger added a clone. When nothing moved, skip the rebuild so re-entry is instant.
+Any new play-time mutation of authored objects must set `playDirty = true`.
+
 ## Invariant 1 — dispose() must remove ALL global listeners
 **Rule:** The engine registers keydown/keyup/pointerlockchange/pointerup/
 pointermove (window/document) in addition to mouse/visibility. `dispose()` must
