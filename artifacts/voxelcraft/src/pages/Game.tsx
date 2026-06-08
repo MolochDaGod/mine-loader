@@ -12,6 +12,12 @@ import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { CombatHUD } from "@/components/CombatHUD";
 import { HOTBAR_SIZE } from "@/lib/items";
+import { Crosshair } from "@/components/Crosshair";
+import {
+  CROSSHAIR_HEX,
+  resolveCrosshair,
+  type CrosshairColor,
+} from "@/lib/crosshairs";
 import type {
   EditorTool,
   SceneObject,
@@ -52,6 +58,7 @@ export default function Game() {
     acceptQuest,
     player,
     setPlayer,
+    crosshair,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -294,30 +301,36 @@ export default function Game() {
               }}
             />
           )}
-          {/* crosshair — turns hot (red) when an enemy is inside the swing arc */}
-          <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-4 w-4 -translate-x-1/2 -translate-y-1/2">
-            <div
-              className={`absolute left-1/2 top-0 h-full w-px -translate-x-1/2 transition-colors ${
-                combat?.aiming ? "bg-red-500" : "bg-white/70"
-              }`}
-            />
-            <div
-              className={`absolute top-1/2 left-0 h-px w-full -translate-y-1/2 transition-colors ${
-                combat?.aiming ? "bg-red-500" : "bg-white/70"
-              }`}
-            />
-            {combat?.aiming && (
-              <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-red-500" />
-            )}
-            {/* precise center dot while aiming a ranged shot */}
-            {combat?.ads && (
-              <div className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-300 shadow-[0_0_4px_rgba(103,221,255,0.9)]" />
-            )}
-          </div>
-          {/* lock-on reticle + target name */}
+          {/* image crosshair — shape follows context (melee / precise ADS),
+              color follows the player's choice (red when an enemy is in arc) */}
+          {(() => {
+            // weapons/tools carry a 3D model; blocks/food don't — a non-weapon
+            // held item shows a minimal placing pointer instead of the reticle
+            const heldIsTool = !!inventory[heldSlot]?.model;
+            const ctx = combat?.ads
+              ? "ads"
+              : combat?.aiming
+                ? "hot"
+                : heldIsTool
+                  ? "default"
+                  : "place";
+            const { style, color } = resolveCrosshair(crosshair, ctx);
+            return (
+              <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
+                <Crosshair style={style} color={color} size={combat?.ads ? 32 : 40} />
+              </div>
+            );
+          })()}
+          {/* lock-on reticle + target name (tinted to the chosen color) */}
           {combat?.lockOn && (
             <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
-              <div className="h-7 w-7 rotate-45 rounded-sm border-2 border-amber-400/90 shadow-[0_0_8px_rgba(251,191,36,0.6)]" />
+              <div
+                className="h-7 w-7 rotate-45 rounded-sm border-2"
+                style={{
+                  borderColor: CROSSHAIR_HEX[crosshair.color as CrosshairColor],
+                  boxShadow: `0 0 8px ${CROSSHAIR_HEX[crosshair.color as CrosshairColor]}99`,
+                }}
+              />
               {combat.lockName && (
                 <div className="absolute left-1/2 top-8 -translate-x-1/2 whitespace-nowrap rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-amber-300">
                   🔒 {combat.lockName}

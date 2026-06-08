@@ -2,6 +2,7 @@ import { useGame } from "@/hooks/useGame";
 import { HOTBAR_SIZE, INVENTORY_SIZE } from "@/lib/items";
 import { useModelIcon } from "@/lib/modelIcon";
 import type { InventoryItem } from "@/lib/gameTypes";
+import { CrosshairPicker } from "@/components/CrosshairPicker";
 
 function Slot({
   item,
@@ -82,6 +83,9 @@ export function InventoryPanel() {
         <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
           Select a slot to equip — held in your hand in Play mode (keys 1–9 / scroll).
         </p>
+      </div>
+      <div className="border-t border-black/40 pt-3">
+        <CrosshairPicker />
       </div>
     </div>
   );

@@ -41,6 +41,11 @@ export interface WorldState {
   dayCount: number;
 }
 
+export interface CrosshairPref {
+  color: string;
+  style: string;
+}
+
 export interface GameSave {
   player: PlayerState;
   world: WorldState;
@@ -48,6 +53,8 @@ export interface GameSave {
   quests: QuestEntry[];
   engineConfig: Partial<EngineConfig>;
   scene?: SceneDoc;
+  /** chosen Play-mode crosshair (color + base style); optional for back-compat */
+  crosshair?: CrosshairPref;
   savedAt: number;
 }
 

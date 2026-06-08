@@ -1,0 +1,69 @@
+{
+  "id": "slash_fire",
+  "name": "Flame Slash",
+  "category": "combat",
+  "source": "grudge-rpg-combat",
+  "description": "Fire-infused weapon slash — arc leaves burning embers and smoke trail",
+  "colors": {
+    "primary": "#ff4400",
+    "secondary": "#ffcc00"
+  },
+  "timing": {
+    "duration": 0.5,
+    "loop": false,
+    "speed": 2
+  },
+  "shader": "fire",
+  "particles": {
+    "count": 10,
+    "size": 0.04,
+    "opacity": 0.9,
+    "blending": "additive",
+    "distribution": "arc",
+    "embers": {
+      "count": 40,
+      "size": 0.015,
+      "velocityY": [
+        0.5,
+        2
+      ],
+      "gravity": -3,
+      "lifetime": 1.5
+    }
+  },
+  "geometry": {
+    "type": "arc",
+    "radius": 1.8,
+    "arcAngle": 2.4,
+    "width": 0.1,
+    "segments": 48,
+    "taper": true
+  },
+  "bloom": {
+    "strength": 2.5,
+    "radius": 0.5,
+    "threshold": 0.1
+  },
+  "light": {
+    "color": "#ff4400",
+    "intensity": 4,
+    "distance": 6,
+    "decay": true
+  },
+  "uniforms": {
+    "uIntensity": {
+      "value": 2,
+      "min": 0,
+      "max": 5
+    }
+  },
+  "tags": [
+    "combat",
+    "melee",
+    "slash",
+    "fire",
+    "enchanted",
+    "warrior",
+    "rpg"
+  ]
+}

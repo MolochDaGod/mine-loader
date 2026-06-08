@@ -19,6 +19,10 @@ import type {
   WorldState,
 } from "@/lib/gameTypes";
 import {
+  normalizeCrosshair,
+  type CrosshairPref,
+} from "@/lib/crosshairs";
+import {
   clearAccount,
   loadAccount,
   loadSave,
@@ -40,6 +44,9 @@ interface GameContextValue {
   /** active hotbar slot (0..HOTBAR_SIZE-1) — the item held in Play mode */
   heldSlot: number;
   setHeldSlot: Dispatch<SetStateAction<number>>;
+  /** player's chosen Play-mode crosshair (color + base style), persisted */
+  crosshair: CrosshairPref;
+  setCrosshair: (next: CrosshairPref) => void;
   login: (username: string, guest: boolean, initialWorld?: WorldFile) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
@@ -70,6 +77,24 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [heldSlot, setHeldSlot] = useState(0);
   const saveRef = useRef(save);
   saveRef.current = save;
+
+  const crosshair = useMemo(
+    () => normalizeCrosshair(save.crosshair),
+    [save.crosshair],
+  );
+  const setCrosshair = useCallback(
+    (next: CrosshairPref) => {
+      const merged = { ...saveRef.current, crosshair: normalizeCrosshair(next) };
+      saveRef.current = merged;
+      setSave(merged);
+      if (account) {
+        const stamped = { ...merged, savedAt: Date.now() };
+        writeSave(account.username, stamped);
+        setLastSavedAt(stamped.savedAt);
+      }
+    },
+    [account],
+  );
 
   const persist = useCallback(
     (next: GameSave) => {
@@ -201,6 +226,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       lastSavedAt,
       heldSlot,
       setHeldSlot,
+      crosshair,
+      setCrosshair,
       login,
       logout,
       setPlayer,
@@ -213,7 +240,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

@@ -1,6 +1,7 @@
 import type { AccountState, GameSave, PlayerState, WorldState } from "./gameTypes";
 import { STARTING_INVENTORY } from "./items";
 import { emptyScene } from "./editorTypes";
+import { DEFAULT_CROSSHAIR } from "./crosshairs";
 
 const ACCOUNT_KEY = "voxelrealms.account";
 const SAVE_PREFIX = "voxelrealms.save.";
@@ -73,6 +74,7 @@ export function newGameSave(name: string): GameSave {
     quests: [],
     engineConfig: {},
     scene: emptyScene(),
+    crosshair: { ...DEFAULT_CROSSHAIR },
     savedAt: Date.now(),
   };
 }
