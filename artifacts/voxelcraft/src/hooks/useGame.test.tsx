@@ -1,0 +1,80 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { GameProvider, useGame } from "./useGame";
+import { emptyScene, type SceneDoc } from "@/lib/editorTypes";
+import { loadSave } from "@/lib/storage";
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <GameProvider>{children}</GameProvider>;
+}
+
+function sceneWithBlock(): SceneDoc {
+  return {
+    ...emptyScene(),
+    blockEdits: [{ x: 1, y: 2, z: 3, type: "stone" }],
+  };
+}
+
+describe("useGame scene persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("persists editor changes when exiting (flushScene then logout)", () => {
+    const { result } = renderHook(() => useGame(), { wrapper });
+
+    act(() => result.current.login("Tester", false));
+
+    const edited = sceneWithBlock();
+
+    // Simulate the Game page Exit flow: synchronously flush the live scene,
+    // then immediately log out — both in the same handler/tick.
+    act(() => {
+      result.current.flushScene(edited);
+      result.current.logout();
+    });
+
+    const saved = loadSave("Tester");
+    expect(saved).not.toBeNull();
+    const scene = saved!.scene!;
+    expect(scene.blockEdits).toHaveLength(1);
+    expect(scene.blockEdits[0]).toMatchObject({
+      x: 1,
+      y: 2,
+      z: 3,
+      type: "stone",
+    });
+  });
+
+  it("write-through is synchronous so a stale async save cannot drop edits", () => {
+    const { result } = renderHook(() => useGame(), { wrapper });
+
+    act(() => result.current.login("Tester", false));
+
+    const edited = sceneWithBlock();
+
+    // flushScene must update the internal save ref synchronously. A subsequent
+    // saveGame() in the SAME tick (e.g. the 20s autosave firing right after an
+    // edit) reads that ref — if flushScene only did an async setState, this
+    // would persist the stale (empty) scene and silently drop the edit.
+    act(() => {
+      result.current.flushScene(edited);
+      result.current.saveGame();
+    });
+
+    const saved = loadSave("Tester");
+    expect(saved!.scene!.blockEdits).toHaveLength(1);
+  });
+
+  it("flushScene writes to storage immediately, before any re-render", () => {
+    const { result } = renderHook(() => useGame(), { wrapper });
+
+    act(() => result.current.login("Tester", false));
+
+    act(() => result.current.flushScene(sceneWithBlock()));
+
+    // The edit is already on disk right after the flush call.
+    expect(loadSave("Tester")!.scene!.blockEdits).toHaveLength(1);
+  });
+});

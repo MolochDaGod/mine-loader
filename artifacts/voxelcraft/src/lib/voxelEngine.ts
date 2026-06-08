@@ -534,14 +534,18 @@ export class VoxelEngine {
   // model entities/props
   private entityGroup: THREE.Group | null = null;
   private propGroup: THREE.Group | null = null;
+  // Patrolling enemies (static FBX meshes — movement is transform-only). They
+  // roam with a wander state machine that follows the terrain surface and turns
+  // away from cliffs/water, so they no longer walk in rigid circles or clip
+  // through hills.
   private patrols: {
     holder: THREE.Group;
-    cx: number;
-    cz: number;
-    baseY: number;
-    radius: number;
+    homeX: number;
+    homeZ: number;
+    roam: number;
     speed: number;
-    phase: number;
+    dir: number;
+    timer: number;
   }[] = [];
   // Animated wandering wildlife (GLB animals). Each owns an AnimationMixer and
   // a simple roam state machine (idle <-> walk within a home radius).
@@ -591,6 +595,7 @@ export class VoxelEngine {
   private typeNames: string[] = [];
   private typeIdMap: Record<string, number> = Object.create(null);
   private heights: Int32Array | null = null;
+  private waterLevel = 0;
   private genCHUNK = 0;
   private getBlockFn:
     | ((x: number, y: number, z: number) => string | null)
@@ -2434,12 +2439,12 @@ export class VoxelEngine {
       if (patrol)
         this.patrols.push({
           holder: inst.holder,
-          cx: ix + 0.5,
-          cz: iz + 0.5,
-          baseY: y,
-          radius: patrol.radius,
-          speed: patrol.speed,
-          phase: rng() * Math.PI * 2,
+          homeX: ix + 0.5,
+          homeZ: iz + 0.5,
+          roam: Math.max(3, patrol.radius * 2),
+          speed: 1.2 + patrol.speed * 2,
+          dir: rng() * Math.PI * 2,
+          timer: 1 + rng() * 3,
         });
       charCount++;
     };
@@ -2612,6 +2617,7 @@ export class VoxelEngine {
       this.typeNames = typeNames;
       this.genCHUNK = CHUNK;
       this.heights = result.heights;
+      this.waterLevel = result.WATER;
       this.typeIdMap = Object.create(null);
       for (let i = 0; i < typeNames.length; i++) this.typeIdMap[typeNames[i]] = i;
       this.tileMeshes.clear();
@@ -2804,19 +2810,39 @@ export class VoxelEngine {
     // frustum-culls off-screen meshes; this also drops things behind the fog.)
     if (this.frameCount % 6 === 0) this.cullDistant();
 
-    // move patrolling characters along a circular path (transform-only; the
-    // bundled meshes have no skeleton, so there is no per-bone animation)
+    // patrolling enemies wander around their home point, following the terrain
+    // surface and turning away from cliffs/water (transform-only; the bundled
+    // FBX meshes have no skeleton, so there is no per-bone animation)
     if (this.patrols.length) {
-      const t = now * 0.001;
       for (let i = 0; i < this.patrols.length; i++) {
         const p = this.patrols[i];
         // don't bother repositioning a patroller that's culled out of view
         if (!p.holder.visible) continue;
-        const a = p.phase + t * p.speed;
-        p.holder.position.x = p.cx + Math.cos(a) * p.radius;
-        p.holder.position.z = p.cz + Math.sin(a) * p.radius;
-        p.holder.position.y = p.baseY;
-        p.holder.rotation.y = -a + Math.PI / 2;
+        p.timer -= dt;
+        if (p.timer <= 0) {
+          p.dir = Math.random() * Math.PI * 2;
+          p.timer = 2 + Math.random() * 4;
+        }
+        const nx = p.holder.position.x + Math.cos(p.dir) * p.speed * dt;
+        const nz = p.holder.position.z + Math.sin(p.dir) * p.speed * dt;
+        const dx = nx - p.homeX;
+        const dz = nz - p.homeZ;
+        if (dx * dx + dz * dz > p.roam * p.roam) {
+          // strayed too far — steer back toward home
+          p.dir = Math.atan2(
+            p.homeZ - p.holder.position.z,
+            p.homeX - p.holder.position.x,
+          );
+        } else if (this.canWalkTo(p.holder.position.x, p.holder.position.z, nx, nz)) {
+          p.holder.position.x = nx;
+          p.holder.position.z = nz;
+          p.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        } else {
+          // cliff / water / edge ahead — turn and pick a new heading next tick
+          p.dir += Math.PI * (0.5 + Math.random() * 0.5);
+          p.timer = Math.min(p.timer, 0.4);
+        }
+        p.holder.rotation.y = -p.dir + Math.PI / 2;
       }
     }
 
@@ -2849,10 +2875,13 @@ export class VoxelEngine {
           const dz = nz - c.homeZ;
           if (dx * dx + dz * dz > c.roam * c.roam) {
             c.dir = Math.atan2(c.homeZ - c.holder.position.z, c.homeX - c.holder.position.x);
-          } else {
+          } else if (this.canWalkTo(c.holder.position.x, c.holder.position.z, nx, nz)) {
             c.holder.position.x = nx;
             c.holder.position.z = nz;
             c.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+          } else {
+            // cliff / water / edge ahead — turn away
+            c.dir += Math.PI * (0.5 + Math.random() * 0.5);
           }
           c.holder.rotation.y = -c.dir + Math.PI / 2;
         }
@@ -3653,6 +3682,30 @@ export class VoxelEngine {
     const ix = Math.max(0, Math.min(this.genCHUNK - 1, x));
     const iz = Math.max(0, Math.min(this.genCHUNK - 1, z));
     return this.heights[iz * this.genCHUNK + ix];
+  }
+
+  /**
+   * Lightweight ground walkability check used by wandering NPCs/critters.
+   * Rejects a step that would leave the map, climb/drop a cliff steeper than one
+   * voxel, or wade into water — so movers follow the terrain instead of clipping
+   * through hills or wandering into the sea.
+   */
+  private canWalkTo(
+    fromX: number,
+    fromZ: number,
+    toX: number,
+    toZ: number,
+  ): boolean {
+    if (!this.heights || !this.genCHUNK) return true;
+    const ix = Math.round(toX);
+    const iz = Math.round(toZ);
+    if (ix < 0 || iz < 0 || ix >= this.genCHUNK || iz >= this.genCHUNK)
+      return false;
+    const h1 = this.surfaceY(ix, iz);
+    if (h1 <= this.waterLevel) return false; // don't walk into water
+    const h0 = this.surfaceY(Math.round(fromX), Math.round(fromZ));
+    if (Math.abs(h1 - h0) > 1) return false; // too steep — a cliff
+    return true;
   }
 
   /** Cross-fade a critter to the first available clip from a preference list.
