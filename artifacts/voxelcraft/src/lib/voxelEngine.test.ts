@@ -25,7 +25,30 @@ vi.mock("three", async (importOriginal) => {
 });
 
 import { VoxelEngine, type EngineMode } from "./voxelEngine";
-import { emptyScene } from "./editorTypes";
+import { emptyScene, type SceneDoc, type TriggerObject } from "./editorTypes";
+
+/**
+ * Trigger checks read the (private) player position and run the (private)
+ * per-frame `checkTriggers` step. The render loop that normally drives both is
+ * RAF-bound and needs a real player walking the terrain, so for headless unit
+ * coverage we reach the two internals directly: place the player, then step the
+ * trigger check — exactly what one animation frame of Play mode does.
+ */
+type EngineTestHooks = {
+  playPos: { set(x: number, y: number, z: number): void };
+  checkTriggers: () => void;
+  firedTriggers: Set<string>;
+  insideTriggers: Set<string>;
+};
+function hooks(engine: VoxelEngine): EngineTestHooks {
+  return engine as unknown as EngineTestHooks;
+}
+
+/** Move the player to a point and run one trigger-check step. */
+function step(engine: VoxelEngine, x: number, y: number, z: number) {
+  hooks(engine).playPos.set(x, y, z);
+  hooks(engine).checkTriggers();
+}
 
 /** Track every add/remove on window + document so we can assert symmetry. */
 type ListenerKey = string;
@@ -164,5 +187,149 @@ describe("VoxelEngine lifecycle", () => {
     expect(() =>
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "w" })),
     ).not.toThrow();
+  });
+});
+
+describe("VoxelEngine Play-mode triggers", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  /** A scene whose spawn sits outside every trigger box. */
+  function sceneWith(triggers: TriggerObject[]): SceneDoc {
+    const s = emptyScene();
+    s.triggers = triggers;
+    s.spawn = { x: 0, y: 50, z: 0 };
+    return s;
+  }
+
+  function trigger(over: Partial<TriggerObject> & { id: string }): TriggerObject {
+    return {
+      kind: "trigger",
+      pos: { x: 100, y: 50, z: 100 },
+      size: { x: 4, y: 4, z: 4 },
+      event: "message",
+      message: "hello",
+      once: false,
+      ...over,
+    };
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("fires onTrigger with the full event payload when the player enters a volume", () => {
+    const t = trigger({
+      id: "t_msg",
+      event: "message",
+      message: "Welcome, traveler!",
+      pos: { x: 100, y: 50, z: 100 },
+      size: { x: 4, y: 4, z: 4 },
+    });
+    engine.setScene(sceneWith([t]));
+
+    const fired: TriggerObject[] = [];
+    engine.onTrigger = (x) => fired.push(x);
+
+    engine.setMode("play");
+    // Player spawns outside the box → no trigger yet.
+    hooks(engine).checkTriggers();
+    expect(fired).toHaveLength(0);
+
+    // Walk into the volume → trigger fires once with its payload.
+    step(engine, 100, 50, 100);
+    expect(fired).toHaveLength(1);
+    expect(fired[0]).toBe(t);
+    expect(fired[0].event).toBe("message");
+    expect(fired[0].message).toBe("Welcome, traveler!");
+  });
+
+  it("fires quest and teleport triggers with their authored fields", () => {
+    const quest = trigger({
+      id: "t_quest",
+      event: "quest",
+      questTitle: "Find the Lost Sword",
+      questNpcId: "smith",
+      pos: { x: 20, y: 50, z: 20 },
+    });
+    const tp = trigger({
+      id: "t_tp",
+      event: "teleport",
+      teleport: { x: 200, y: 60, z: 200 },
+      pos: { x: 40, y: 50, z: 40 },
+    });
+    engine.setScene(sceneWith([quest, tp]));
+
+    const fired: TriggerObject[] = [];
+    engine.onTrigger = (x) => fired.push(x);
+
+    engine.setMode("play");
+
+    step(engine, 20, 50, 20);
+    expect(fired.at(-1)?.event).toBe("quest");
+    expect(fired.at(-1)?.questTitle).toBe("Find the Lost Sword");
+    expect(fired.at(-1)?.questNpcId).toBe("smith");
+
+    step(engine, 40, 50, 40);
+    const last = fired.at(-1)!;
+    expect(last.event).toBe("teleport");
+    expect(last.teleport).toEqual({ x: 200, y: 60, z: 200 });
+  });
+
+  it("re-fires a non-once trigger every time the player re-enters", () => {
+    const t = trigger({ id: "t_repeat", once: false });
+    engine.setScene(sceneWith([t]));
+    const fired: TriggerObject[] = [];
+    engine.onTrigger = (x) => fired.push(x);
+    engine.setMode("play");
+
+    step(engine, 100, 50, 100); // enter
+    step(engine, 0, 50, 0); // leave
+    step(engine, 100, 50, 100); // re-enter
+    expect(fired).toHaveLength(2);
+  });
+
+  it("fires a once trigger only a single time even across re-entries", () => {
+    const t = trigger({ id: "t_once", once: true });
+    engine.setScene(sceneWith([t]));
+    const fired: TriggerObject[] = [];
+    engine.onTrigger = (x) => fired.push(x);
+    engine.setMode("play");
+
+    step(engine, 100, 50, 100); // enter → fires
+    step(engine, 100, 50, 100); // still inside → no re-fire
+    step(engine, 0, 50, 0); // leave
+    step(engine, 100, 50, 100); // re-enter → still suppressed (once)
+    expect(fired).toHaveLength(1);
+  });
+
+  it("resets fired/inside trigger state on each entry into Play mode", () => {
+    const t = trigger({ id: "t_reset", once: true });
+    engine.setScene(sceneWith([t]));
+    const fired: TriggerObject[] = [];
+    engine.onTrigger = (x) => fired.push(x);
+
+    engine.setMode("play");
+    step(engine, 100, 50, 100); // fires once
+    expect(fired).toHaveLength(1);
+    expect(hooks(engine).firedTriggers.has("t_reset")).toBe(true);
+
+    engine.setMode("editor");
+    // Leaving Play clears the latched state.
+    expect(hooks(engine).firedTriggers.size).toBe(0);
+    expect(hooks(engine).insideTriggers.size).toBe(0);
+
+    // Re-entering Play lets the once trigger fire again — state was reset.
+    engine.setMode("play");
+    step(engine, 100, 50, 100);
+    expect(fired).toHaveLength(2);
   });
 });
