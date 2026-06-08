@@ -517,6 +517,8 @@ function Inspector({
               <option value="idle">Idle</option>
               <option value="patrol">Patrol (circle)</option>
               <option value="path">Follow Path</option>
+              <option value="enemy">Enemy (hostile)</option>
+              <option value="boss">Boss (hostile)</option>
             </select>
           </Field>
           {selected.behavior === "patrol" && (

@@ -32,7 +32,7 @@ export interface PropObject {
   speed?: number;
 }
 
-export type NpcBehavior = "idle" | "patrol" | "path";
+export type NpcBehavior = "idle" | "patrol" | "path" | "enemy" | "boss";
 
 export interface NpcObject {
   id: string;

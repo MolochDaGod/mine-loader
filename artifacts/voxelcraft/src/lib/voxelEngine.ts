@@ -19,6 +19,85 @@ const PLAYER_R = 0.3;
 const PLAYER_H = 1.7;
 const PLAYER_EYE = 1.5;
 
+/* ---- souls-style melee combat tuning (Play mode) ---- */
+const STAMINA_MAX = 100;
+const STAMINA_REGEN = 26; // per second
+const ATTACK_COST = 20;
+const DODGE_COST = 28;
+const ATTACK_DUR = 0.42; // swing length (seconds)
+const ATTACK_HIT_AT = 0.18; // when in the swing the blow lands
+const ATTACK_CD = 0.12; // small gap after a swing before the next
+const ATTACK_REACH = 3.0; // melee range (world units)
+const ATTACK_ARC = 0.45; // dot() threshold — how wide the swing cone is
+const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
+const PARRY_CD = 0.55;
+const DODGE_DUR = 0.4; // Q: roll length
+const DODGE_IFRAMES = 0.32; // invulnerable window inside the roll
+const DODGE_CD = 0.7;
+const DODGE_SPEED = 13; // roll velocity
+
+/** Snapshot of play-mode combat state, pushed to React via onCombat. */
+export interface CombatBossInfo {
+  name: string;
+  hp: number;
+  maxHp: number;
+  stage: number;
+}
+export interface CombatState {
+  active: boolean;
+  health: number;
+  maxHealth: number;
+  stamina: number;
+  maxStamina: number;
+  parryReady: boolean;
+  parryActive: boolean;
+  dodgeReady: boolean;
+  attacking: boolean;
+  hurt: boolean;
+  dead: boolean;
+  boss: CombatBossInfo | null;
+}
+
+type FoeState =
+  | "idle"
+  | "chase"
+  | "windup"
+  | "strike"
+  | "recover"
+  | "stagger"
+  | "dead";
+
+/** Runtime combat agent built on enterPlay from procedural patrols + authored
+ *  enemy/boss NPCs. References an existing holder/node (never owns geometry). */
+interface Foe {
+  holder: THREE.Object3D;
+  authored: boolean; // authored node (rebuilt on exit) vs procedural patrol
+  isBoss: boolean;
+  name: string;
+  homeX: number;
+  homeZ: number;
+  baseScale: number;
+  hp: number;
+  maxHp: number;
+  stagger: number;
+  staggerMax: number;
+  state: FoeState;
+  stateT: number;
+  attackCd: number;
+  dir: number;
+  hitDone: boolean;
+  stage: number;
+  flashT: number;
+  deadT: number;
+  aggro: number;
+  reach: number;
+  speed: number;
+  dmg: number;
+  windup: number;
+  aoe: boolean;
+  aoeRadius: number;
+}
+
 /* =====================================================
    CONSTANTS & DEFAULTS
 ===================================================== */
@@ -546,6 +625,10 @@ export class VoxelEngine {
     speed: number;
     dir: number;
     timer: number;
+    // combat metadata (procedural enemies become Play-mode foes)
+    isBoss?: boolean;
+    bossName?: string;
+    baseScale?: number;
   }[] = [];
   // Animated wandering wildlife (GLB animals). Each owns an AnimationMixer and
   // a simple roam state machine (idle <-> walk within a home radius).
@@ -642,6 +725,26 @@ export class VoxelEngine {
   private heldToken = 0;
   private heldBob = 0;
 
+  /* ---------- souls-style combat (Play mode) ---------- */
+  private foes: Foe[] = [];
+  private playHealth = 20;
+  private playMaxHealth = 20;
+  private playStamina = STAMINA_MAX;
+  private playAttackT = 0; // remaining swing time (>0 while swinging)
+  private playAttackCd = 0;
+  private playAttackHit = false; // blow already applied this swing
+  private playParryT = 0; // remaining parry window
+  private playParryCd = 0;
+  private playDodgeT = 0; // remaining roll time
+  private playDodgeCd = 0;
+  private playDodgeDir = new THREE.Vector3();
+  private playHurtT = 0; // hurt flash timer
+  private playDead = false;
+  private playRespawnT = 0;
+  private combatEmitAcc = 0;
+  // boss telegraph ring (lazily built; shows the AOE slam radius on the ground)
+  private bossRing: THREE.Mesh | null = null;
+
   // undo / redo
   private undoStack: SceneDoc[] = [];
   private redoStack: SceneDoc[] = [];
@@ -651,6 +754,8 @@ export class VoxelEngine {
   onSelect?: (obj: SceneObject | null) => void;
   onTrigger?: (t: TriggerObject) => void;
   onModeChange?: (mode: EngineMode) => void;
+  /** Play-mode combat snapshot (stamina/health/boss/etc), throttled. */
+  onCombat?: (s: CombatState) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -2240,7 +2345,12 @@ export class VoxelEngine {
     const cv = this.canvas;
     const orb = this.orb;
     cv.addEventListener("mousedown", (e) => {
-      if (this.mode === "play") return;
+      if (this.mode === "play") {
+        // left click = melee swing (only once pointer-locked into the fight)
+        if (e.button === 0 && this.pointerLocked && !this.playDead)
+          this.performAttack();
+        return;
+      }
       if (e.button === 0) orb.ldown = true;
       if (e.button === 2) orb.rdown = true;
       orb.mx = e.clientX;
@@ -2544,6 +2654,41 @@ export class VoxelEngine {
       }
     }
 
+    // BOSS — one oversized champion guards the first enemy zone. It scales an
+    // existing character up (transform only, never mutating shared template
+    // materials) so it reads as a distinct, dangerous foe in Play mode.
+    if (result.enemies.length > 0) {
+      const e = result.enemies[0];
+      const def = defByKey("hero");
+      const t = tmpl.get("hero");
+      if (def && t && charCount < MAX_CHARS) {
+        const ix = clampI(e.x);
+        const iz = clampI(e.z);
+        if (heights[iz * CHUNK + ix] > result.WATER) {
+          const inst = instantiate(def, t);
+          const y = yTop(ix, iz);
+          const bossScale = 2.4;
+          inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+          inst.holder.scale.multiplyScalar(bossScale);
+          inst.holder.rotation.y = rng() * Math.PI * 2;
+          this.entityGroup!.add(inst.holder);
+          this.patrols.push({
+            holder: inst.holder,
+            homeX: ix + 0.5,
+            homeZ: iz + 0.5,
+            roam: 6,
+            speed: 1.6,
+            dir: rng() * Math.PI * 2,
+            timer: 1 + rng() * 3,
+            isBoss: true,
+            bossName: "The Hollow Knight",
+            baseScale: inst.holder.scale.x,
+          });
+          charCount++;
+        }
+      }
+    }
+
     // BIOME SCATTER — palms/boats on beaches, rocks on mountains, sparse plains rocks
     const step = Math.max(2, Math.floor(CHUNK / 48));
     for (let z = 2; z < CHUNK - 2; z += step)
@@ -2812,8 +2957,10 @@ export class VoxelEngine {
 
     // patrolling enemies wander around their home point, following the terrain
     // surface and turning away from cliffs/water (transform-only; the bundled
-    // FBX meshes have no skeleton, so there is no per-bone animation)
-    if (this.patrols.length) {
+    // FBX meshes have no skeleton, so there is no per-bone animation).
+    // In Play mode the combat foe AI (updateFoes) drives these holders instead,
+    // so the idle wander is suppressed.
+    if (this.patrols.length && this.mode !== "play") {
       for (let i = 0; i < this.patrols.length; i++) {
         const p = this.patrols[i];
         // don't bother repositioning a patroller that's culled out of view
@@ -3769,8 +3916,24 @@ export class VoxelEngine {
     this.lastPlayTime = performance.now();
     this.heldBob = 0;
     if (this.heldHolder) this.heldHolder.visible = true;
+    // reset & build combat: entering Play heals to full and arms all foes
+    this.playHealth = this.playMaxHealth;
+    this.playStamina = STAMINA_MAX;
+    this.playAttackT = 0;
+    this.playAttackCd = 0;
+    this.playAttackHit = false;
+    this.playParryT = 0;
+    this.playParryCd = 0;
+    this.playDodgeT = 0;
+    this.playDodgeCd = 0;
+    this.playHurtT = 0;
+    this.playDead = false;
+    this.playRespawnT = 0;
+    this.combatEmitAcc = 0;
+    this.buildFoes();
     this.canvas.requestPointerLock?.();
     if (this.onModeChange) this.onModeChange("play");
+    this.emitCombat(true);
   }
 
   private exitPlay(to: "editor" | "view") {
@@ -3781,6 +3944,7 @@ export class VoxelEngine {
     this.movers = [];
     this.firedTriggers.clear();
     this.insideTriggers.clear();
+    this.clearFoes();
     // Only rebuild authored objects if Play actually moved or spawned them.
     // When nothing changed this skip keeps the editor/play loop instant.
     if (this.playDirty) void this.respawnAuthored();
@@ -3812,7 +3976,20 @@ export class VoxelEngine {
   /* ---------- play update ---------- */
   private onKeyDown = (e: KeyboardEvent) => {
     if (this.mode !== "play") return;
-    this.playKeys[e.key.toLowerCase()] = true;
+    const k = e.key.toLowerCase();
+    // Discrete combat actions — guarded by cooldowns so key auto-repeat can't
+    // refire them. (Held movement keys stay in playKeys, polled in updatePlay.)
+    if (!this.playDead) {
+      if (k === "f") {
+        this.tryParry();
+        return;
+      }
+      if (k === "q") {
+        this.tryDodge();
+        return;
+      }
+    }
+    this.playKeys[k] = true;
     if (e.key === " ") e.preventDefault();
   };
   private onKeyUp = (e: KeyboardEvent) => {
@@ -3834,10 +4011,22 @@ export class VoxelEngine {
     if (this.playKeys["d"]) move.add(right);
     if (this.playKeys["a"]) move.sub(right);
     if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
-    this.playVel.x = move.x;
-    this.playVel.z = move.z;
+    // tick combat timers / stamina / death-respawn first so the rest of the
+    // frame (movement override, foe AI) sees fresh state
+    this.tickCombat(dt);
+    if (this.playDodgeT > 0) {
+      // roll: ignore steering input, slide along the locked roll direction
+      this.playVel.x = this.playDodgeDir.x * DODGE_SPEED;
+      this.playVel.z = this.playDodgeDir.z * DODGE_SPEED;
+    } else if (this.playDead) {
+      this.playVel.x = 0;
+      this.playVel.z = 0;
+    } else {
+      this.playVel.x = move.x;
+      this.playVel.z = move.z;
+    }
     this.playVel.y -= 25 * dt;
-    if (this.playKeys[" "] && this.playOnGround) {
+    if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
       this.playVel.y = 8.5;
       this.playOnGround = false;
     }
@@ -3866,17 +4055,490 @@ export class VoxelEngine {
     // position the held view-model in the lower-right of view, with a subtle
     // walking bob when moving on the ground
     if (this.heldHolder) {
-      const moving =
-        this.playOnGround &&
-        this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z > 0.5;
-      this.heldBob += dt * (moving ? 9 : 0);
-      const bobY = moving ? Math.sin(this.heldBob) * 0.015 : 0;
-      const bobX = moving ? Math.cos(this.heldBob * 0.5) * 0.01 : 0;
-      this.heldHolder.position.set(0.32 + bobX, -0.28 + bobY, -0.6);
+      if (this.playAttackT > 0) {
+        // overhead chop: 0->1 progress drives a quick down-and-up arc
+        const prog = 1 - this.playAttackT / ATTACK_DUR;
+        const swing = Math.sin(Math.min(1, prog) * Math.PI); // 0..1..0
+        this.heldHolder.rotation.set(
+          THREE.MathUtils.degToRad(8) + swing * 1.5,
+          THREE.MathUtils.degToRad(-28) - swing * 0.5,
+          THREE.MathUtils.degToRad(28),
+        );
+        this.heldHolder.position.set(0.32 - swing * 0.18, -0.28 + swing * 0.1, -0.6);
+      } else {
+        // parry raises the guard; otherwise idle/walk bob
+        const guard = this.playParryT > 0 ? 1 : 0;
+        const moving =
+          guard === 0 &&
+          this.playOnGround &&
+          this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z > 0.5;
+        this.heldBob += dt * (moving ? 9 : 0);
+        const bobY = moving ? Math.sin(this.heldBob) * 0.015 : 0;
+        const bobX = moving ? Math.cos(this.heldBob * 0.5) * 0.01 : 0;
+        this.heldHolder.rotation.set(
+          THREE.MathUtils.degToRad(8) - guard * 0.5,
+          THREE.MathUtils.degToRad(-28) + guard * 0.4,
+          THREE.MathUtils.degToRad(28),
+        );
+        this.heldHolder.position.set(
+          0.32 + bobX - guard * 0.12,
+          -0.28 + bobY + guard * 0.12,
+          -0.6,
+        );
+      }
     }
+    this.updateFoes(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
+    this.emitCombat(false, dt);
+  }
+
+  /* =====================================================
+     COMBAT (Play mode) — souls-style melee
+  ===================================================== */
+
+  /** React sets the player's max health from the save so Play heals to the
+   *  correct value (defaults to 20). */
+  setCombatMaxHealth(max: number) {
+    if (Number.isFinite(max) && max > 0) this.playMaxHealth = Math.round(max);
+  }
+
+  /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
+   *  and authored enemy/boss NPCs. References existing holders/nodes — never
+   *  owns geometry. Re-run on every enterPlay so foes revive for a rematch. */
+  private buildFoes() {
+    this.foes = [];
+    for (const p of this.patrols) {
+      const boss = !!p.isBoss;
+      p.holder.visible = true;
+      p.holder.rotation.x = 0;
+      if (boss && p.baseScale) p.holder.scale.setScalar(p.baseScale);
+      p.holder.position.set(
+        p.homeX,
+        this.surfaceY(Math.round(p.homeX), Math.round(p.homeZ)) + 1,
+        p.homeZ,
+      );
+      this.foes.push(this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy"));
+    }
+    // authored enemy / boss NPCs become hostile foes too
+    if (this.scene_) {
+      for (const n of this.scene_.npcs) {
+        if (n.behavior !== "enemy" && n.behavior !== "boss") continue;
+        const node = this.findNode(n.id);
+        if (!node) continue;
+        const boss = n.behavior === "boss";
+        this.foes.push(this.makeFoe(node, true, boss, boss ? "Boss" : "Enemy"));
+        this.playDirty = true; // authored nodes get rebuilt on exit
+      }
+    }
+  }
+
+  private makeFoe(
+    holder: THREE.Object3D,
+    authored: boolean,
+    isBoss: boolean,
+    name: string,
+  ): Foe {
+    return {
+      holder,
+      authored,
+      isBoss,
+      name,
+      homeX: holder.position.x,
+      homeZ: holder.position.z,
+      baseScale: holder.scale.x,
+      hp: isBoss ? 320 : 60,
+      maxHp: isBoss ? 320 : 60,
+      stagger: 0,
+      staggerMax: isBoss ? 120 : 45,
+      state: "idle",
+      stateT: 0,
+      attackCd: 0,
+      dir: 0,
+      hitDone: false,
+      stage: 1,
+      flashT: 0,
+      deadT: 0,
+      aggro: isBoss ? 55 : 18,
+      reach: isBoss ? 4.2 : 2.2,
+      speed: isBoss ? 3.2 : 2.6,
+      dmg: isBoss ? 5 : 2,
+      windup: isBoss ? 0.8 : 0.55,
+      aoe: false,
+      aoeRadius: isBoss ? 6 : 0,
+    };
+  }
+
+  /** Restore procedural foe holders (lean/scale/visibility) when leaving Play. */
+  private clearFoes() {
+    for (const f of this.foes) {
+      if (f.authored) continue; // authored nodes are rebuilt by respawnAuthored
+      f.holder.rotation.x = 0;
+      f.holder.visible = true;
+      f.holder.scale.setScalar(f.baseScale);
+    }
+    this.foes = [];
+    if (this.bossRing) this.bossRing.visible = false;
+  }
+
+  private updateFoes(dt: number) {
+    if (this.foes.length === 0) return;
+    const px = this.playPos.x;
+    const pz = this.playPos.z;
+    let bossTelegraphing = false;
+    for (const f of this.foes) {
+      if (f.flashT > 0) f.flashT = Math.max(0, f.flashT - dt);
+      if (f.state === "dead") {
+        f.deadT -= dt;
+        // sink + topple, then drop out of sight
+        f.holder.rotation.x = Math.min(1.4, f.holder.rotation.x + dt * 1.8);
+        f.holder.position.y -= dt * 0.8;
+        if (f.deadT <= 0) f.holder.visible = false;
+        continue;
+      }
+      const dx = px - f.holder.position.x;
+      const dz = pz - f.holder.position.z;
+      const dist = Math.hypot(dx, dz);
+      const angle = Math.atan2(dz, dx);
+      f.holder.rotation.y = -angle + Math.PI / 2;
+
+      if (f.state === "stagger") {
+        f.holder.rotation.x = -0.35;
+        f.stateT -= dt;
+        if (f.stateT <= 0) {
+          f.holder.rotation.x = 0;
+          f.state = "chase";
+        }
+        continue;
+      }
+      if (f.attackCd > 0) f.attackCd -= dt;
+
+      if (f.state === "idle") {
+        f.holder.rotation.x *= 0.85;
+        if (dist < f.aggro) f.state = "chase";
+        continue;
+      }
+
+      if (f.state === "chase") {
+        f.holder.rotation.x *= 0.85;
+        if (dist > f.aggro * 1.5) {
+          f.state = "idle";
+          continue;
+        }
+        if (dist <= f.reach && f.attackCd <= 0) {
+          f.state = "windup";
+          f.stateT = f.isBoss && f.stage >= 2 ? f.windup * 0.7 : f.windup;
+          f.hitDone = false;
+          // boss in stage 2 unleashes the telegraphed ground-slam AOE
+          f.aoe = f.isBoss && f.stage >= 2;
+        } else {
+          const step = f.speed * dt;
+          const nx = f.holder.position.x + Math.cos(angle) * step;
+          const nz = f.holder.position.z + Math.sin(angle) * step;
+          if (
+            dist > f.reach * 0.85 &&
+            this.canWalkTo(f.holder.position.x, f.holder.position.z, nx, nz)
+          ) {
+            f.holder.position.x = nx;
+            f.holder.position.z = nz;
+            f.holder.position.y =
+              this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+          }
+        }
+        continue;
+      }
+
+      if (f.state === "windup") {
+        // lean/raise back to telegraph the incoming blow
+        f.holder.rotation.x = Math.max(-0.5, f.holder.rotation.x - dt * 2.5);
+        if (f.aoe) {
+          bossTelegraphing = true;
+          const prog = 1 - f.stateT / (f.isBoss ? f.windup : 1);
+          this.showBossRing(f, Math.max(0.1, prog));
+        }
+        f.stateT -= dt;
+        if (f.stateT <= 0) {
+          f.state = "strike";
+          f.stateT = 0.18;
+          f.hitDone = false;
+        }
+        continue;
+      }
+
+      if (f.state === "strike") {
+        f.holder.rotation.x = Math.min(0.6, f.holder.rotation.x + dt * 6);
+        if (!f.hitDone) {
+          f.hitDone = true;
+          if (f.aoe) {
+            // unblockable slam — only a dodge i-frame avoids it
+            if (dist <= f.aoeRadius && !this.isPlayerInvuln())
+              this.damagePlayer(f.dmg + 2);
+          } else if (dist <= f.reach * 1.25 && !this.isPlayerInvuln()) {
+            if (this.playParryT > 0) {
+              // perfect parry: stagger the attacker, take no damage
+              f.state = "stagger";
+              f.stateT = 1.8;
+              f.stagger = 0;
+              f.holder.rotation.x = -0.35;
+              continue;
+            }
+            this.damagePlayer(f.dmg);
+          }
+        }
+        f.stateT -= dt;
+        if (f.stateT <= 0) {
+          f.state = "recover";
+          f.stateT = f.isBoss ? (f.stage >= 2 ? 0.5 : 0.9) : 0.8;
+          f.attackCd = f.isBoss ? (f.stage >= 2 ? 1.0 : 1.7) : 1.4;
+          if (f.aoe && this.bossRing) this.bossRing.visible = false;
+        }
+        continue;
+      }
+
+      if (f.state === "recover") {
+        f.holder.rotation.x *= 0.8;
+        f.stateT -= dt;
+        if (f.stateT <= 0) f.state = "chase";
+      }
+    }
+    if (!bossTelegraphing && this.bossRing) this.bossRing.visible = false;
+  }
+
+  /** Weapon damage by the held tool/weapon key (sword hits hardest). */
+  private weaponDamage(): number {
+    const k = (this.heldKey ?? "").toLowerCase();
+    if (k.includes("sword")) return 22;
+    if (k.includes("hammer") || k.includes("mace")) return 20;
+    if (k.includes("axe")) return 18;
+    if (k.includes("dagger") || k.includes("knife")) return 14;
+    if (k.includes("pick")) return 10;
+    if (k.includes("shovel") || k.includes("hoe")) return 8;
+    return 12; // bare-handed / generic tool
+  }
+
+  /** Left-click: start a stamina-gated melee swing. The blow lands mid-swing
+   *  (see tickCombat / applyMeleeHit). */
+  private performAttack() {
+    if (this.mode !== "play" || this.playDead) return;
+    if (this.playAttackT > 0 || this.playAttackCd > 0) return;
+    if (this.playStamina < ATTACK_COST) return;
+    this.playStamina -= ATTACK_COST;
+    this.playAttackT = ATTACK_DUR;
+    this.playAttackHit = false;
+    this.emitCombat(true);
+  }
+
+  /** Apply the swing's hit to every foe inside the reach + arc cone (cleave). */
+  private applyMeleeHit() {
+    const fwd = new THREE.Vector3(
+      -Math.sin(this.playYaw),
+      0,
+      -Math.cos(this.playYaw),
+    ).normalize();
+    const dmg = this.weaponDamage();
+    for (const f of this.foes) {
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - this.playPos.x;
+      const dz = f.holder.position.z - this.playPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > ATTACK_REACH + (f.isBoss ? 1.5 : 0)) continue;
+      if (dist > 0.001) {
+        const dot = (dx / dist) * fwd.x + (dz / dist) * fwd.z;
+        if (dot < ATTACK_ARC) continue;
+      }
+      this.damageFoe(f, dmg);
+    }
+  }
+
+  private damageFoe(f: Foe, dmg: number) {
+    if (f.state === "dead") return;
+    f.hp -= dmg;
+    f.flashT = 0.18;
+    f.stagger += dmg;
+    // boss enrages at half health: faster, AOE slams, brief flinch
+    if (f.isBoss && f.stage < 2 && f.hp <= f.maxHp * 0.5) {
+      f.stage = 2;
+      f.flashT = 0.5;
+      f.stagger = 0;
+    }
+    if (f.hp <= 0) {
+      f.hp = 0;
+      f.state = "dead";
+      f.deadT = 1.4;
+      if (f.aoe && this.bossRing) this.bossRing.visible = false;
+      this.emitCombat(true);
+      return;
+    }
+    if (f.stagger >= f.staggerMax) {
+      f.stagger = 0;
+      f.state = "stagger";
+      f.stateT = f.isBoss ? 2.2 : 1.6;
+    }
+    this.emitCombat(true);
+  }
+
+  /** F: open a brief parry window. A foe melee blow that lands inside it is
+   *  fully negated and staggers the attacker. */
+  private tryParry() {
+    if (this.mode !== "play" || this.playDead || this.playParryCd > 0) return;
+    this.playParryT = PARRY_WINDOW;
+    this.playParryCd = PARRY_CD;
+    this.emitCombat(true);
+  }
+
+  /** Q: stamina-gated dodge-roll with start-up i-frames. */
+  private tryDodge() {
+    if (this.mode !== "play" || this.playDead || this.playDodgeCd > 0) return;
+    if (this.playStamina < DODGE_COST) return;
+    this.playStamina -= DODGE_COST;
+    this.playDodgeT = DODGE_DUR;
+    this.playDodgeCd = DODGE_CD;
+    // roll along current input direction, or straight back when standing still
+    const fwd = new THREE.Vector3(
+      -Math.sin(this.playYaw),
+      0,
+      -Math.cos(this.playYaw),
+    );
+    const right = new THREE.Vector3(
+      Math.cos(this.playYaw),
+      0,
+      -Math.sin(this.playYaw),
+    );
+    const dir = new THREE.Vector3();
+    if (this.playKeys["w"]) dir.add(fwd);
+    if (this.playKeys["s"]) dir.sub(fwd);
+    if (this.playKeys["d"]) dir.add(right);
+    if (this.playKeys["a"]) dir.sub(right);
+    if (dir.lengthSq() < 0.001) dir.copy(fwd).multiplyScalar(-1);
+    dir.normalize();
+    this.playDodgeDir.copy(dir);
+    this.emitCombat(true);
+  }
+
+  private isPlayerInvuln(): boolean {
+    return (
+      this.playDodgeT > 0 && DODGE_DUR - this.playDodgeT < DODGE_IFRAMES
+    );
+  }
+
+  private damagePlayer(amount: number) {
+    if (this.playDead || this.isPlayerInvuln()) return;
+    this.playHealth = Math.max(0, this.playHealth - amount);
+    this.playHurtT = 0.4;
+    if (this.playHealth <= 0) {
+      this.playDead = true;
+      this.playRespawnT = 2.6;
+    }
+    this.emitCombat(true);
+  }
+
+  private respawnPlayer() {
+    const sp = this.scene_?.spawn;
+    const x = sp ? sp.x : this.genCHUNK / 2;
+    const z = sp ? sp.z : this.genCHUNK / 2;
+    const y = sp ? sp.y : this.surfaceY(Math.floor(x), Math.floor(z)) + 2;
+    this.playPos.set(x, y, z);
+    this.playVel.set(0, 0, 0);
+    this.playHealth = this.playMaxHealth;
+    this.playStamina = STAMINA_MAX;
+    this.playDead = false;
+    this.playDodgeT = 0;
+    this.playAttackT = 0;
+    this.playParryT = 0;
+    this.buildFoes(); // revive the arena for another attempt
+    this.emitCombat(true);
+  }
+
+  private tickCombat(dt: number) {
+    // stamina regen
+    if (this.playStamina < STAMINA_MAX)
+      this.playStamina = Math.min(STAMINA_MAX, this.playStamina + STAMINA_REGEN * dt);
+    // cooldowns / windows
+    if (this.playAttackCd > 0) this.playAttackCd = Math.max(0, this.playAttackCd - dt);
+    if (this.playParryCd > 0) this.playParryCd = Math.max(0, this.playParryCd - dt);
+    if (this.playParryT > 0) this.playParryT = Math.max(0, this.playParryT - dt);
+    if (this.playDodgeCd > 0) this.playDodgeCd = Math.max(0, this.playDodgeCd - dt);
+    if (this.playDodgeT > 0) this.playDodgeT = Math.max(0, this.playDodgeT - dt);
+    if (this.playHurtT > 0) this.playHurtT = Math.max(0, this.playHurtT - dt);
+    // swing: land the blow mid-arc, then start the recovery cooldown
+    if (this.playAttackT > 0) {
+      this.playAttackT = Math.max(0, this.playAttackT - dt);
+      if (!this.playAttackHit && ATTACK_DUR - this.playAttackT >= ATTACK_HIT_AT) {
+        this.playAttackHit = true;
+        this.applyMeleeHit();
+      }
+      if (this.playAttackT <= 0) this.playAttackCd = ATTACK_CD;
+    }
+    // death -> auto-respawn
+    if (this.playDead) {
+      this.playRespawnT -= dt;
+      if (this.playRespawnT <= 0) this.respawnPlayer();
+    }
+  }
+
+  /** Lazily build + show the boss ground-slam telegraph ring. progress 0..1
+   *  grows it out to the AOE radius so the player can read + dodge the slam. */
+  private showBossRing(f: Foe, progress: number) {
+    if (!this.bossRing) {
+      const geo = new THREE.RingGeometry(0.82, 1, 40);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff3322,
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.bossRing = new THREE.Mesh(geo, mat);
+      this.bossRing.rotation.x = -Math.PI / 2;
+      this.bossRing.renderOrder = 999;
+      this.scene.add(this.bossRing);
+    }
+    const r = f.aoeRadius * progress;
+    this.bossRing.scale.set(r, r, r);
+    this.bossRing.position.set(
+      f.holder.position.x,
+      this.surfaceY(Math.round(f.holder.position.x), Math.round(f.holder.position.z)) +
+        0.08,
+      f.holder.position.z,
+    );
+    (this.bossRing.material as THREE.MeshBasicMaterial).opacity =
+      0.3 + progress * 0.4;
+    this.bossRing.visible = true;
+  }
+
+  private emitCombat(force: boolean, dt = 0) {
+    if (!this.onCombat) return;
+    if (!force) {
+      this.combatEmitAcc += dt;
+      if (this.combatEmitAcc < 0.08) return;
+    }
+    this.combatEmitAcc = 0;
+    let boss: CombatBossInfo | null = null;
+    for (const f of this.foes) {
+      if (!f.isBoss || f.state === "dead") continue;
+      // show the boss bar once it's engaged (or the player is in range)
+      const dx = this.playPos.x - f.holder.position.x;
+      const dz = this.playPos.z - f.holder.position.z;
+      if (f.state !== "idle" || dx * dx + dz * dz < f.aggro * f.aggro) {
+        boss = { name: f.name, hp: f.hp, maxHp: f.maxHp, stage: f.stage };
+        break;
+      }
+    }
+    this.onCombat({
+      active: this.mode === "play",
+      health: this.playHealth,
+      maxHealth: this.playMaxHealth,
+      stamina: this.playStamina,
+      maxStamina: STAMINA_MAX,
+      parryReady: this.playParryCd <= 0,
+      parryActive: this.playParryT > 0,
+      dodgeReady: this.playDodgeCd <= 0 && this.playStamina >= DODGE_COST,
+      attacking: this.playAttackT > 0,
+      hurt: this.playHurtT > 0,
+      dead: this.playDead,
+      boss,
+    });
   }
 
   private solidAtCell(x: number, y: number, z: number): boolean {
@@ -4115,6 +4777,11 @@ export class VoxelEngine {
     window.removeEventListener("pointermove", this.onPointerMove2);
     if (document.pointerLockElement === this.canvas)
       document.exitPointerLock?.();
+    if (this.bossRing) {
+      this.bossRing.geometry.dispose();
+      (this.bossRing.material as THREE.Material).dispose();
+      this.bossRing = null;
+    }
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
     // model instances share cached templates — detach only, don't dispose

@@ -10,6 +10,7 @@ import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
 import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
+import { CombatHUD } from "@/components/CombatHUD";
 import { HOTBAR_SIZE } from "@/lib/items";
 import { Button } from "@/components/ui/button";
 import type {
@@ -17,7 +18,7 @@ import type {
   SceneObject,
   TriggerObject,
 } from "@/lib/editorTypes";
-import type { EngineMode } from "@/lib/voxelEngine";
+import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
@@ -49,6 +50,8 @@ export default function Game() {
     logout,
     saveGame,
     acceptQuest,
+    player,
+    setPlayer,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -76,6 +79,19 @@ export default function Game() {
   // The latest scene from the engine — persisted to the game save on exit.
   const liveScene = useRef(scene);
 
+  // Live combat snapshot from the engine (Play mode only). Health is mirrored
+  // into the persistent player save so the hearts HUD reflects combat damage.
+  const [combat, setCombat] = useState<CombatState | null>(null);
+  const lastHealthRef = useRef<number>(player.health);
+  const onCombat = (s: CombatState) => {
+    setCombat(s);
+    const h = Math.round(s.health);
+    if (h !== lastHealthRef.current) {
+      lastHealthRef.current = h;
+      setPlayer((p) => ({ ...p, health: Math.max(0, Math.min(p.maxHealth, h)) }));
+    }
+  };
+
   const showToast = (msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -101,6 +117,12 @@ export default function Game() {
   const switchMode = (next: EngineMode) => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
+    // entering Play heals to full at the player's current max health; resync the
+    // health-mirror ref so the first combat snapshot isn't skipped by a stale value
+    if (next === "play") {
+      eng.setCombatMaxHealth(player.maxHealth);
+      lastHealthRef.current = player.maxHealth;
+    }
     eng.setMode(next);
   };
 
@@ -182,7 +204,9 @@ export default function Game() {
         onModeChange={(m) => {
           setMode(m);
           if (m !== "editor") setSelected(null);
+          if (m !== "play") setCombat(null);
         }}
+        onCombat={onCombat}
       />
 
       {/* Top bar */}
@@ -251,6 +275,7 @@ export default function Game() {
 
       {mode === "play" && <HUD />}
       {mode === "play" && <PlayHotbar />}
+      {mode === "play" && <CombatHUD combat={combat} />}
 
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (
@@ -260,7 +285,7 @@ export default function Game() {
             <div className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-white/70" />
           </div>
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            WASD move · Mouse look · Space jump · Shift sprint · click to lock
+            WASD move · Mouse look · Click attack · F parry · Q dodge · Space jump
           </div>
         </>
       )}

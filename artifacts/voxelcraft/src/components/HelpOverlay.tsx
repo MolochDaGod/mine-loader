@@ -40,12 +40,16 @@ const SECTIONS: Section[] = [
     icon: "🎮",
     title: "Play",
     tint: "text-primary",
-    blurb: "Drop in first-person and walk your creation. Click to lock the mouse.",
+    blurb:
+      "Drop in first-person and walk your creation. Click to lock the mouse, then fight what roams the world.",
     rows: [
       { keys: "WASD", label: "Move around" },
       { keys: "Mouse", label: "Look" },
       { keys: "Space", label: "Jump" },
       { keys: "Shift", label: "Sprint" },
+      { keys: "Left-click", label: "Attack (uses stamina)" },
+      { keys: "F", label: "Parry — negates a blow & staggers" },
+      { keys: "Q", label: "Dodge-roll (i-frames)" },
       { keys: "1–9 / Wheel", label: "Switch hotbar item" },
     ],
   },

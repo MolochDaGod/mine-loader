@@ -5,7 +5,7 @@ import type {
   SceneObject,
   TriggerObject,
 } from "@/lib/editorTypes";
-import type { EngineMode } from "@/lib/voxelEngine";
+import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 
 export interface VoxelCanvasHandle {
   engine: VoxelEngine | null;
@@ -26,6 +26,7 @@ interface Props {
   onSelect?: (obj: SceneObject | null) => void;
   onTrigger?: (t: TriggerObject) => void;
   onModeChange?: (mode: EngineMode) => void;
+  onCombat?: (s: CombatState) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -44,6 +45,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onSelect,
     onTrigger,
     onModeChange,
+    onCombat,
   },
   ref,
 ) {
@@ -73,6 +75,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onSelect = onSelect;
     engine.onTrigger = onTrigger;
     engine.onModeChange = onModeChange;
+    engine.onCombat = onCombat;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;

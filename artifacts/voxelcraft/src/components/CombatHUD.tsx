@@ -1,0 +1,95 @@
+import type { CombatState } from "@/lib/voxelEngine";
+
+/**
+ * Play-mode combat overlay: stamina bar + parry/dodge readiness pips, the boss
+ * health bar (with stage), a hurt-flash vignette, and the death/respawn screen.
+ * Driven entirely by the engine's throttled onCombat snapshot. Hearts/health
+ * stay in the existing HUD (fed from the same snapshot via useGame).
+ */
+export function CombatHUD({ combat }: { combat: CombatState | null }) {
+  if (!combat || !combat.active) return null;
+  const staminaPct = Math.max(
+    0,
+    Math.min(100, (combat.stamina / combat.maxStamina) * 100),
+  );
+  const bossPct = combat.boss
+    ? Math.max(0, Math.min(100, (combat.boss.hp / combat.boss.maxHp) * 100))
+    : 0;
+
+  return (
+    <>
+      {/* hurt flash — red vignette when the player takes a hit */}
+      <div
+        className="pointer-events-none absolute inset-0 z-30 transition-opacity duration-200"
+        style={{
+          opacity: combat.hurt ? 1 : 0,
+          boxShadow: "inset 0 0 140px 40px rgba(220,20,20,0.55)",
+        }}
+      />
+
+      {/* boss health bar */}
+      {combat.boss && (
+        <div className="pointer-events-none absolute left-1/2 top-6 z-30 w-full max-w-2xl -translate-x-1/2 px-6">
+          <div className="mb-1 flex items-center justify-center gap-2">
+            <span className="font-mono text-sm font-black uppercase tracking-widest text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+              {combat.boss.name}
+            </span>
+            {combat.boss.stage >= 2 && (
+              <span className="rounded bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow">
+                Enraged
+              </span>
+            )}
+          </div>
+          <div className="relative h-4 w-full overflow-hidden rounded-sm border-2 border-black/70 bg-black/60">
+            <div
+              className="h-full bg-gradient-to-r from-red-800 via-red-600 to-red-500 transition-all duration-200"
+              style={{ width: `${bossPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* stamina bar + readiness pips, above the hearts */}
+      <div className="pointer-events-none absolute bottom-24 left-1/2 z-20 w-full max-w-xl -translate-x-1/2 px-4">
+        <div className="relative h-2.5 w-full overflow-hidden rounded-sm border-2 border-black/60 bg-black/50">
+          <div
+            className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-100"
+            style={{ width: `${staminaPct}%` }}
+          />
+        </div>
+        <div className="mt-1 flex items-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+          <span>STAMINA</span>
+          <span
+            className={`rounded px-1.5 py-0.5 ${
+              combat.parryReady ? "bg-sky-500/80 text-white" : "bg-black/40 text-white/40"
+            }`}
+          >
+            F Parry
+          </span>
+          <span
+            className={`rounded px-1.5 py-0.5 ${
+              combat.dodgeReady ? "bg-amber-500/80 text-black" : "bg-black/40 text-white/40"
+            }`}
+          >
+            Q Dodge
+          </span>
+          {combat.parryActive && (
+            <span className="rounded bg-sky-300 px-1.5 py-0.5 text-black">
+              PARRY!
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* death / respawn overlay */}
+      {combat.dead && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-2 bg-black/70">
+          <div className="font-mono text-4xl font-black uppercase tracking-widest text-red-500 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+            You Died
+          </div>
+          <div className="font-mono text-sm text-white/70">Respawning…</div>
+        </div>
+      )}
+    </>
+  );
+}
