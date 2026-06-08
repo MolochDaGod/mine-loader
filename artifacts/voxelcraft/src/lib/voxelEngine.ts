@@ -51,7 +51,7 @@ export interface EngineConfig {
 }
 
 export const DEFAULTS: EngineConfig = {
-  chunkIdx: 4,
+  chunkIdx: 6,
   waterLvl: 36,
   maxHeight: 128,
   noiseType: "simplex",

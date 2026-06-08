@@ -52,7 +52,7 @@ export function WorldControls({ onRegenerate, onTod, onToggleRotate, onToggleWir
           World Size — {CHUNK_SIZES[world.chunkIdx]} blocks
         </label>
         <Slider
-          min={0}
+          min={4}
           max={CHUNK_SIZES.length - 1}
           step={1}
           value={[world.chunkIdx]}
