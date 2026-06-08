@@ -26,7 +26,9 @@ app.use(
   }),
 );
 app.use(cors());
-app.use(express.json());
+// Worlds can carry large authored scenes; allow up to ~3 MB (route enforces a
+// tighter ~2 MB cap on the world data itself).
+app.use(express.json({ limit: "3mb" }));
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api", router);

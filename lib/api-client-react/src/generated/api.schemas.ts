@@ -33,6 +33,34 @@ export interface NpcChatReply {
   reply: string;
 }
 
+/**
+ * The full WorldFile JSON (gen params + authored scene)
+ */
+export type ShareWorldInputData = { [key: string]: unknown };
+
+export interface ShareWorldInput {
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  name: string;
+  /** The full WorldFile JSON (gen params + authored scene) */
+  data: ShareWorldInputData;
+}
+
+export interface ShareWorldReply {
+  code: string;
+  name: string;
+}
+
+export type SharedWorldReplyData = { [key: string]: unknown };
+
+export interface SharedWorldReply {
+  code: string;
+  name: string;
+  data: SharedWorldReplyData;
+}
+
 export interface ApiErrorResponse {
   error: string;
 }

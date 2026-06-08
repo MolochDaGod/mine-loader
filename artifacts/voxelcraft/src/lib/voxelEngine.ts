@@ -2901,6 +2901,25 @@ export class VoxelEngine {
     this.commitScene();
   }
 
+  /**
+   * Load a complete world (procedural params + authored scene). Unlike
+   * `loadScene`, this also regenerates the terrain at the world's own seed and
+   * applies its time of day, so a shared world looks identical to its creator's.
+   */
+  async loadWorld(
+    params: { seed: number; chunkIdx: number; tod: number },
+    scene: SceneDoc,
+  ) {
+    this.scene_ = scene;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.selectedId = null;
+    this.cfg.chunkIdx = params.chunkIdx;
+    await this.generate(params.seed, { skipLoading: true, keepCamera: true });
+    this.setTimeOfDay(params.tod);
+    this.commitScene();
+  }
+
   getScene(): SceneDoc | null {
     return this.scene_;
   }

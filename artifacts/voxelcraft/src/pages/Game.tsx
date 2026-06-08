@@ -279,6 +279,12 @@ export default function Game() {
               setTool={setTool}
               selected={selected}
               rev={sceneRev}
+              world={{
+                seed: world.seed,
+                chunkIdx: world.chunkIdx,
+                tod: world.tod,
+              }}
+              onToast={showToast}
             />
           ) : (
             <>

@@ -23,7 +23,10 @@ import type {
   ApiErrorResponse,
   HealthStatus,
   NpcChatInput,
-  NpcChatReply
+  NpcChatReply,
+  ShareWorldInput,
+  ShareWorldReply,
+  SharedWorldReply
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -187,4 +190,154 @@ export const useChatWithNpc = <TError = ErrorType<ApiErrorResponse>,
       > => {
       return useMutation(getChatWithNpcMutationOptions(options));
     }
+
+export const getShareWorldUrl = () => {
+
+
+
+
+  return `/api/worlds`
+}
+
+/**
+ * Saves an authored world server-side and returns a short share code
+ * @summary Store a shared world
+ */
+export const shareWorld = async (shareWorldInput: ShareWorldInput, options?: RequestInit): Promise<ShareWorldReply> => {
+
+  return customFetch<ShareWorldReply>(getShareWorldUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      shareWorldInput,)
+  }
+);}
+
+
+
+
+export const getShareWorldMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shareWorld>>, TError,{data: BodyType<ShareWorldInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof shareWorld>>, TError,{data: BodyType<ShareWorldInput>}, TContext> => {
+
+const mutationKey = ['shareWorld'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof shareWorld>>, {data: BodyType<ShareWorldInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  shareWorld(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ShareWorldMutationResult = NonNullable<Awaited<ReturnType<typeof shareWorld>>>
+    export type ShareWorldMutationBody = BodyType<ShareWorldInput>
+    export type ShareWorldMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Store a shared world
+ */
+export const useShareWorld = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shareWorld>>, TError,{data: BodyType<ShareWorldInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof shareWorld>>,
+        TError,
+        {data: BodyType<ShareWorldInput>},
+        TContext
+      > => {
+      return useMutation(getShareWorldMutationOptions(options));
+    }
+
+export const getGetSharedWorldUrl = (code: string,) => {
+
+
+
+
+  return `/api/worlds/${code}`
+}
+
+/**
+ * Returns a previously shared world by its share code
+ * @summary Fetch a shared world
+ */
+export const getSharedWorld = async (code: string, options?: RequestInit): Promise<SharedWorldReply> => {
+
+  return customFetch<SharedWorldReply>(getGetSharedWorldUrl(code),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSharedWorldQueryKey = (code: string,) => {
+    return [
+    `/api/worlds/${code}`
+    ] as const;
+    }
+
+
+export const getGetSharedWorldQueryOptions = <TData = Awaited<ReturnType<typeof getSharedWorld>>, TError = ErrorType<ApiErrorResponse>>(code: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSharedWorld>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSharedWorldQueryKey(code);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSharedWorld>>> = ({ signal }) => getSharedWorld(code, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(code), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSharedWorld>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSharedWorldQueryResult = NonNullable<Awaited<ReturnType<typeof getSharedWorld>>>
+export type GetSharedWorldQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary Fetch a shared world
+ */
+
+export function useGetSharedWorld<TData = Awaited<ReturnType<typeof getSharedWorld>>, TError = ErrorType<ApiErrorResponse>>(
+ code: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSharedWorld>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSharedWorldQueryOptions(code,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
 

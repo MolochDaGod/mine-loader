@@ -51,6 +51,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /worlds:
+    post:
+      operationId: shareWorld
+      tags: [worlds]
+      summary: Store a shared world
+      description: Saves an authored world server-side and returns a short share code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShareWorldInput"
+      responses:
+        "200":
+          description: Share created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareWorldReply"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /worlds/{code}:
+    get:
+      operationId: getSharedWorld
+      tags: [worlds]
+      summary: Fetch a shared world
+      description: Returns a previously shared world by its share code
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The shared world
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedWorldReply"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -87,6 +137,37 @@ components:
       properties:
         reply:
           type: string
+    ShareWorldInput:
+      type: object
+      required: [name, data]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        data:
+          description: The full WorldFile JSON (gen params + authored scene)
+          type: object
+          additionalProperties: true
+    ShareWorldReply:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+    SharedWorldReply:
+      type: object
+      required: [code, name, data]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
     ApiErrorResponse:
       type: object
       required: [error]

@@ -38,3 +38,37 @@ export const ChatWithNpcResponse = zod.object({
 })
 
 
+/**
+ * Saves an authored world server-side and returns a short share code
+ * @summary Store a shared world
+ */
+export const shareWorldBodyNameMax = 60;
+
+
+
+export const ShareWorldBody = zod.object({
+  "name": zod.string().min(1).max(shareWorldBodyNameMax),
+  "data": zod.record(zod.string(), zod.unknown()).describe('The full WorldFile JSON (gen params + authored scene)')
+})
+
+export const ShareWorldResponse = zod.object({
+  "code": zod.string(),
+  "name": zod.string()
+})
+
+
+/**
+ * Returns a previously shared world by its share code
+ * @summary Fetch a shared world
+ */
+export const GetSharedWorldParams = zod.object({
+  "code": zod.coerce.string()
+})
+
+export const GetSharedWorldResponse = zod.object({
+  "code": zod.string(),
+  "name": zod.string(),
+  "data": zod.record(zod.string(), zod.unknown())
+})
+
+

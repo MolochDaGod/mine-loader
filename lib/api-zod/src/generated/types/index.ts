@@ -12,3 +12,8 @@ export * from './npcChatInput';
 export * from './npcChatMessage';
 export * from './npcChatMessageRole';
 export * from './npcChatReply';
+export * from './sharedWorldReply';
+export * from './sharedWorldReplyData';
+export * from './shareWorldInput';
+export * from './shareWorldInputData';
+export * from './shareWorldReply';

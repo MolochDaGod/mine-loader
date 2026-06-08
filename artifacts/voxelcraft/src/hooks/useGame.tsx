@@ -27,6 +27,7 @@ import {
   writeSave,
 } from "@/lib/storage";
 import { emptyScene, normalizeScene, type SceneDoc } from "@/lib/editorTypes";
+import type { WorldFile } from "@/lib/worldShare";
 
 interface GameContextValue {
   account: AccountState | null;
@@ -39,7 +40,7 @@ interface GameContextValue {
   /** active hotbar slot (0..HOTBAR_SIZE-1) — the item held in Play mode */
   heldSlot: number;
   setHeldSlot: Dispatch<SetStateAction<number>>;
-  login: (username: string, guest: boolean) => void;
+  login: (username: string, guest: boolean, initialWorld?: WorldFile) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
   setWorld: (updater: (w: WorldState) => WorldState) => void;
@@ -79,18 +80,33 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [account],
   );
 
-  const login = useCallback((username: string, guest: boolean) => {
-    const acct: AccountState = { username, guest };
-    saveAccount(acct);
-    setAccount(acct);
-    const existing = loadSave(username);
-    const next = existing ?? newGameSave(username);
-    next.player.name = username;
-    next.scene = normalizeScene(next.scene);
-    setSave(next);
-    writeSave(username, { ...next, savedAt: Date.now() });
-    setLastSavedAt(Date.now());
-  }, []);
+  const login = useCallback(
+    (username: string, guest: boolean, initialWorld?: WorldFile) => {
+      const acct: AccountState = { username, guest };
+      saveAccount(acct);
+      setAccount(acct);
+      const existing = loadSave(username);
+      const next = existing ?? newGameSave(username);
+      next.player.name = username;
+      next.scene = normalizeScene(next.scene);
+      // Opening a shared world overrides the world params + authored scene so
+      // the player drops straight into the creator's world.
+      if (initialWorld) {
+        next.world = {
+          ...next.world,
+          name: initialWorld.name,
+          seed: initialWorld.world.seed,
+          chunkIdx: initialWorld.world.chunkIdx,
+          tod: initialWorld.world.tod,
+        };
+        next.scene = normalizeScene(initialWorld.scene);
+      }
+      setSave(next);
+      writeSave(username, { ...next, savedAt: Date.now() });
+      setLastSavedAt(Date.now());
+    },
+    [],
+  );
 
   const logout = useCallback(() => {
     if (account) writeSave(account.username, { ...saveRef.current, savedAt: Date.now() });

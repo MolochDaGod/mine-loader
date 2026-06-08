@@ -1,19 +1,51 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
+import { getSharedWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
+import { parseWorldFile, type WorldFile } from "@/lib/worldShare";
 import { Button } from "@/components/ui/button";
 
 export default function Login() {
   const { login } = useGame();
   const [, navigate] = useLocation();
   const [name, setName] = useState("");
+  const [shared, setShared] = useState<WorldFile | null>(null);
+  const [shareState, setShareState] = useState<"idle" | "loading" | "error">(
+    "idle",
+  );
+
+  // If the page was opened with a ?w=<code> share link, fetch that world so we
+  // can drop the player straight into it once they pick a name / play as guest.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("w");
+    if (!code) return;
+    let cancelled = false;
+    setShareState("loading");
+    getSharedWorld(code)
+      .then((res) => {
+        if (cancelled) return;
+        const wf = parseWorldFile(res.data);
+        if (wf) {
+          setShared(wf);
+          setShareState("idle");
+        } else {
+          setShareState("error");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setShareState("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const enter = (guest: boolean) => {
     const username = guest
       ? `Guest_${Math.floor(Math.random() * 9000 + 1000)}`
       : name.trim();
     if (!username) return;
-    login(username, guest);
+    login(username, guest, shared ?? undefined);
     navigate("/play");
   };
 
@@ -32,6 +64,22 @@ export default function Login() {
           </p>
         </div>
 
+        {shareState === "loading" && (
+          <div className="mb-4 rounded-md border border-card-border bg-background/60 px-3 py-2 text-center font-mono text-xs text-muted-foreground">
+            Loading shared world…
+          </div>
+        )}
+        {shareState === "error" && (
+          <div className="mb-4 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-center font-mono text-xs text-destructive">
+            That share link is invalid or expired.
+          </div>
+        )}
+        {shared && (
+          <div className="mb-4 rounded-md border border-accent/50 bg-accent/10 px-3 py-2 text-center font-mono text-xs text-accent">
+            🔗 You've been invited to <b>{shared.name}</b> — enter to explore it.
+          </div>
+        )}
+
         <div className="space-y-3">
           <div>
             <label className="mb-1 block font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -48,7 +96,7 @@ export default function Login() {
           </div>
 
           <Button className="w-full" size="lg" onClick={() => enter(false)} disabled={!name.trim()}>
-            ▶ Enter World
+            {shared ? "▶ Enter Shared World" : "▶ Enter World"}
           </Button>
           <Button variant="secondary" className="w-full" onClick={() => enter(true)}>
             Play as Guest
@@ -56,7 +104,9 @@ export default function Login() {
         </div>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          Your world auto-saves to this browser. Sign in with the same name to continue your adventure.
+          {shared
+            ? "Opening a shared world replaces your current world for this name."
+            : "Your world auto-saves to this browser. Sign in with the same name to continue your adventure."}
         </p>
       </div>
     </div>

@@ -1,16 +1,21 @@
 import { useRef, useState } from "react";
+import { useShareWorld } from "@workspace/api-client-react";
 import type { VoxelEngine } from "@/lib/voxelEngine";
 import {
   EDITOR_BLOCKS,
   TRIGGER_EVENTS,
-  normalizeScene,
   type EditorTool,
   type SceneObject,
-  type SceneDoc,
   type NpcBehavior,
   type TriggerEvent,
 } from "@/lib/editorTypes";
 import { CHARACTERS, PROPS, ANIMALS, TOOLS as TOOL_MODELS } from "@/lib/modelLibrary";
+import {
+  buildWorldFile,
+  parseWorldFile,
+  slugify,
+  type WorldFileParams,
+} from "@/lib/worldShare";
 import { NPC_DEFS } from "@/lib/npcs";
 import { Button } from "@/components/ui/button";
 
@@ -36,13 +41,28 @@ interface Props {
   selected: SceneObject | null;
   /** Bumps whenever the scene changes, so the inspector re-reads engine state. */
   rev: number;
+  /** Current world-generation params, embedded into exported/shared worlds. */
+  world: WorldFileParams;
+  /** Short status messages surfaced to the player. */
+  onToast: (msg: string) => void;
 }
 
-export function EditorUI({ engine, tool, setTool, selected, rev }: Props) {
+export function EditorUI({
+  engine,
+  tool,
+  setTool,
+  selected,
+  rev,
+  world,
+  onToast,
+}: Props) {
   const [blockType, setBlockType] = useState("grass");
   const [propModel, setPropModel] = useState(PROPS[0]?.key ?? "");
   const [npcModel, setNpcModel] = useState(CHARACTERS[0]?.key ?? "");
+  const [worldName, setWorldName] = useState("My World");
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const share = useShareWorld();
 
   const pickTool = (t: EditorTool) => {
     setTool(t);
@@ -52,29 +72,63 @@ export function EditorUI({ engine, tool, setTool, selected, rev }: Props) {
   const exportScene = () => {
     const scene = engine.getScene();
     if (!scene) return;
-    const blob = new Blob([JSON.stringify(scene, null, 2)], {
+    const file = buildWorldFile(worldName, world, scene);
+    const blob = new Blob([JSON.stringify(file, null, 2)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "voxel-scene.json";
+    a.download = `${slugify(file.name)}.world.json`;
     a.click();
     URL.revokeObjectURL(url);
+    onToast(`⬇ Exported "${file.name}"`);
   };
 
   const importScene = (file: File) => {
     const reader = new FileReader();
     reader.onload = () => {
+      let parsed: ReturnType<typeof parseWorldFile> = null;
       try {
-        const raw = JSON.parse(String(reader.result));
-        const scene: SceneDoc = normalizeScene(raw);
-        void engine.loadScene(scene);
+        parsed = parseWorldFile(JSON.parse(String(reader.result)));
       } catch {
-        /* invalid file — ignore */
+        parsed = null;
       }
+      if (!parsed) {
+        onToast("⚠ That file isn't a valid world.");
+        return;
+      }
+      setWorldName(parsed.name);
+      void engine.loadWorld(parsed.world, parsed.scene);
+      onToast(`⬆ Loaded "${parsed.name}"`);
     };
     reader.readAsText(file);
+  };
+
+  const shareLink = () => {
+    const scene = engine.getScene();
+    if (!scene || share.isPending) return;
+    const file = buildWorldFile(worldName, world, scene);
+    setShareUrl(null);
+    share.mutate(
+      { data: { name: file.name, data: file as unknown as Record<string, unknown> } },
+      {
+        onSuccess: (res) => {
+          const base = `${window.location.origin}${import.meta.env.BASE_URL}`;
+          const url = `${base}?w=${res.code}`;
+          setShareUrl(url);
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(url).then(
+              () => onToast("🔗 Share link copied to clipboard"),
+              () => onToast("🔗 Share link ready"),
+            );
+          } else {
+            onToast("🔗 Share link ready");
+          }
+        },
+        onError: () => onToast("⚠ Couldn't create a share link."),
+      },
+    );
   };
 
   return (
@@ -179,7 +233,17 @@ export function EditorUI({ engine, tool, setTool, selected, rev }: Props) {
 
       {/* Scene actions */}
       <div className="rounded-lg border border-card-border bg-card/85 p-2 backdrop-blur">
-        <div className="grid grid-cols-3 gap-1">
+        <Field label="World Name">
+          <input
+            type="text"
+            value={worldName}
+            maxLength={60}
+            onChange={(e) => setWorldName(e.target.value)}
+            placeholder="My World"
+            className={inputCls}
+          />
+        </Field>
+        <div className="mt-2 grid grid-cols-3 gap-1">
           <Button
             size="sm"
             variant="secondary"
@@ -188,17 +252,55 @@ export function EditorUI({ engine, tool, setTool, selected, rev }: Props) {
           >
             ⚑ Spawn
           </Button>
-          <Button size="sm" variant="secondary" onClick={exportScene}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={exportScene}
+            title="Download this world as a file"
+          >
             ⬇ Export
           </Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={() => fileRef.current?.click()}
+            title="Load a world from a file"
           >
             ⬆ Import
           </Button>
         </div>
+        <Button
+          size="sm"
+          className="mt-1 w-full"
+          onClick={shareLink}
+          disabled={share.isPending}
+          title="Create a link others can open to load this world"
+        >
+          {share.isPending ? "Creating link…" : "🔗 Share Link"}
+        </Button>
+        {shareUrl && (
+          <div className="mt-2 flex items-center gap-1 rounded-md border border-card-border bg-background p-1.5">
+            <input
+              readOnly
+              value={shareUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="min-w-0 flex-1 bg-transparent font-mono text-[10px] outline-none"
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-[10px]"
+              onClick={() => {
+                navigator.clipboard?.writeText(shareUrl).then(
+                  () => onToast("🔗 Copied"),
+                  () => undefined,
+                );
+              }}
+            >
+              Copy
+            </Button>
+          </div>
+        )}
         <input
           ref={fileRef}
           type="file"
