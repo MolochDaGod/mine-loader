@@ -27,6 +27,7 @@ interface Props {
   onTrigger?: (t: TriggerObject) => void;
   onModeChange?: (mode: EngineMode) => void;
   onCombat?: (s: CombatState) => void;
+  onPrompt?: (text: string | null) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -46,6 +47,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onTrigger,
     onModeChange,
     onCombat,
+    onPrompt,
   },
   ref,
 ) {
@@ -76,6 +78,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onTrigger = onTrigger;
     engine.onModeChange = onModeChange;
     engine.onCombat = onCombat;
+    engine.onPrompt = onPrompt;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;

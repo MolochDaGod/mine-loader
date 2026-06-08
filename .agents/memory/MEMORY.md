@@ -1,6 +1,7 @@
 - [Block texture atlas](block-atlas.md) — block faces come from one pixel-art atlas; identify tiles visually, and getTexKey must fall back to procedural keys when the atlas isn't loaded.
 - [World Editor + Play mode](voxel-editor.md) — editor/play live inside the engine class; dispose() must remove ALL listeners; persist scenes with flushScene() not setScene().
-- [3D model assets](voxel-model-assets.md) — FBX characters are static (no skeleton, can't animate); GLB animals are self-contained skinned meshes that DO animate via per-clone mixer (set frustumCulled=false).
+- [3D model assets](voxel-model-assets.md) — in-world humanoids now use the rigged box_hero GLB (not the static FBX); GLB animals are self-contained skinned meshes that DO animate via per-clone mixer (set frustumCulled=false).
+- [Character animator](character-animator.md) — CharacterAnimator drives box_hero humanoids; playOnce hold MUST be honored in handleFinished (Death pose), and buildFoes/clearFoes forceBase("Idle") on the view↔play edges.
 - [Voxel engine headless testing](voxel-testing.md) — vitest/jsdom: mock THREE.WebGLRenderer + stub 2D canvas getContext; tests guard dispose() listener cleanup and flushScene() sync write-through.
 - [NPC/critter movement](npc-movement.md) — self-moving entities must snap Y to surfaceY+1 each frame and gate steps via canWalkTo (cliff/water/edge) or they walk in circles and clip through terrain.
 - [Combat engine→React bridge](combat-hud-react-bridge.md) — throttled onCombat must use real frame dt (not fixed 0.016); resync the health-mirror ref on entering Play or the first snapshot is skipped.

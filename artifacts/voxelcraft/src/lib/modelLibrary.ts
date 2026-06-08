@@ -52,6 +52,12 @@ export const CHARACTERS: ModelDef[] = [
   { key: "villager3", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character03.fbx", targetHeight: 2.4, paletteOverride: "DungeonCrawler_Character.png" },
   { key: "villager4", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character04.fbx", targetHeight: 2.4, paletteOverride: "DungeonCrawler_Character.png" },
   { key: "villager5", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character05.fbx", targetHeight: 2.4, paletteOverride: "DungeonCrawler_Character.png" },
+  // Rigged, skeletally-animated humanoid: the "box" Mixamo character baked with
+  // a curated mixamorig clip set (Idle/Walk/Run/Punch/Kick/Hit/Death + sword/
+  // magic/rifle/bow attacks). Unlike the static FBX above, this IS skinned and
+  // carries clips, so its instances expose an AnimationMixer + named actions
+  // (see .local/bake_character.mjs for the bake). Used for villagers + foes.
+  { key: "box_hero", kind: "character", format: "glb", dir: "characters", file: "box_hero.glb", targetHeight: 2.4 },
 ];
 
 export const PROPS: ModelDef[] = [

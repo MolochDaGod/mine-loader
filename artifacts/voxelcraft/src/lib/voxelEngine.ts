@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CHARACTERS, PROPS, ANIMALS, TOOLS, getTemplate, instantiate } from "./modelLibrary";
+import { CharacterAnimator } from "./characterAnimator";
 import {
   cloneScene,
   newId,
@@ -101,6 +102,10 @@ interface Foe {
   lastSeenX: number;
   lastSeenZ: number;
   alert: number;
+  // skeletal animation (animated box_hero foes only; undefined for static
+  // authored meshes, which fall back to transform-only lean/topple)
+  animator?: CharacterAnimator;
+  style: AttackStyle;
 }
 
 /* =====================================================
@@ -115,6 +120,25 @@ const VIEW_DIST = 200;
 const FOG_NEAR = VIEW_DIST * 0.45;
 const FOG_FAR = VIEW_DIST;
 const CAMERA_FAR = VIEW_DIST + 40;
+// The baked "box_hero" Mixamo mesh faces -Z by default; the engine's facing
+// math (rotation.y = -dir + PI/2) assumes +Z-forward, so its inner model gets a
+// half-turn correction. Tuned visually.
+const HUMANOID_FACE_YAW = Math.PI;
+// per-role base tints for the (otherwise flat-gray) animated humanoid
+type HumanoidRole = "villager" | "zombie" | "hero" | "boss";
+type AttackStyle = "unarmed" | "sword" | "magic";
+const ROLE_TINT: Record<HumanoidRole, number> = {
+  villager: 0x6f9e6a,
+  zombie: 0x4f6b34,
+  hero: 0x8c97bf,
+  boss: 0x7c2230,
+};
+const ROLE_STYLE: Record<HumanoidRole, AttackStyle> = {
+  villager: "unarmed",
+  zombie: "unarmed",
+  hero: "sword",
+  boss: "magic",
+};
 
 export interface EngineConfig {
   chunkIdx: number;
@@ -653,6 +677,20 @@ export class VoxelEngine {
   // Mixers for animals placed via the editor (authored NPCs); rebuilt by
   // respawnAuthored, ticked alongside critters in the render loop.
   private authoredMixers: THREE.AnimationMixer[] = [];
+  // Animated humanoids (villagers + procedural enemies) built on the rigged
+  // box_hero GLB. Each owns a CharacterAnimator; mixers are ticked in the render
+  // loop and driven by the patrol wander (view) or combat AI (play).
+  private humanoids: {
+    holder: THREE.Group;
+    animator: CharacterAnimator;
+    role: HumanoidRole;
+    style: AttackStyle;
+  }[] = [];
+  // holder -> animator/style lookup so buildFoes can wire a foe to its rig
+  private foeAnim = new Map<THREE.Object3D, { animator: CharacterAnimator; style: AttackStyle }>();
+  // one cloned+tinted material per (role, source-material), reused across all
+  // instances and regenerations so tinting never leaks GPU materials
+  private tintCache = new Map<string, THREE.Material>();
   // Bumped on each respawnAuthored() so stale async spawns (whose getTemplate
   // resolved after a newer reset) can detect they're outdated and bail.
   private authoredToken = { id: 0 };
@@ -705,6 +743,15 @@ export class VoxelEngine {
   private playPos = new THREE.Vector3();
   private playVel = new THREE.Vector3();
   private playOnGround = false;
+  private playInWater = false;
+  // boat mounts: rowboat holders placed in the world, plus the one the player is
+  // currently driving (null when on foot) and its heading/throttle.
+  private boats: THREE.Object3D[] = [];
+  private mountedBoat: THREE.Object3D | null = null;
+  private boatHeading = 0;
+  private boatSpeed = 0;
+  // last contextual hint pushed to React (deduped so we only emit on change)
+  private lastPrompt: string | null = null;
   private pointerLocked = false;
   private lastPlayTime = 0;
   private movers: PathMover[] = [];
@@ -761,6 +808,8 @@ export class VoxelEngine {
   onModeChange?: (mode: EngineMode) => void;
   /** Play-mode combat snapshot (stamina/health/boss/etc), throttled. */
   onCombat?: (s: CombatState) => void;
+  /** Contextual play-mode hint (e.g. "Press E to board"); null clears it. */
+  onPrompt?: (text: string | null) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -2463,11 +2512,38 @@ export class VoxelEngine {
 
   /* ---------- GENERATE ---------- */
   /* ---------- MODEL ENTITIES / PROPS ---------- */
+  /** Tint a humanoid instance by role, reusing one cloned material per
+   *  (role, source-material) pair (cached on the engine) so repeated
+   *  regenerations don't pile up GPU materials. */
+  private tintHumanoid(model: THREE.Object3D, role: HumanoidRole, hex: number) {
+    model.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mesh.material = mats.map((mm) => {
+        const src = mm as THREE.Material;
+        const key = role + ":" + src.uuid;
+        let c = this.tintCache.get(key);
+        if (!c) {
+          c = (src as THREE.MeshStandardMaterial).clone();
+          (c as THREE.MeshStandardMaterial).color = new THREE.Color(hex);
+          this.tintCache.set(key, c);
+        }
+        return c;
+      });
+    });
+  }
+
   private clearWorldModels() {
     this.modelsToken.id++;
     this.patrols = [];
     for (const c of this.critters) c.mixer.stopAllAction();
     this.critters = [];
+    for (const h of this.humanoids) h.animator.dispose();
+    this.humanoids = [];
+    this.foeAnim.clear();
+    this.boats = [];
+    this.mountedBoat = null;
     // NOTE: instances share cached template geometry/materials — only detach,
     // never dispose, or the shared templates would be corrupted.
     this.entityGroup?.clear();
@@ -2534,6 +2610,9 @@ export class VoxelEngine {
       inst.holder.rotation.y = yaw;
       if (sJit) inst.holder.scale.multiplyScalar(1 + (rng() * 2 - 1) * sJit);
       this.propGroup!.add(inst.holder);
+      // rowboats are rideable mounts in Play mode — track their holders so the
+      // boarding code can find the nearest one.
+      if (key === "rowboat") this.boats.push(inst.holder);
       propCount++;
     };
 
@@ -2544,17 +2623,30 @@ export class VoxelEngine {
       patrol?: { radius: number; speed: number },
     ) => {
       if (charCount >= MAX_CHARS) return;
-      const def = defByKey(key);
-      const t = tmpl.get(key);
+      // All in-world humanoids now use the rigged, animated box_hero mesh; the
+      // requested key only selects the role tint + attack style.
+      const def = defByKey("box_hero");
+      const t = tmpl.get("box_hero");
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
       if (heights[iz * CHUNK + ix] <= result.WATER) return;
       const inst = instantiate(def, t);
+      if (!inst.mixer || !inst.actions) return;
+      const role: HumanoidRole =
+        key === "zombie" ? "zombie" : key === "hero" ? "hero" : "villager";
+      const model = inst.holder.children[0];
+      if (model) model.rotation.y += HUMANOID_FACE_YAW;
+      this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
       const y = yTop(ix, iz);
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
+      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      animator.setBase("Idle");
+      const style = ROLE_STYLE[role];
+      this.humanoids.push({ holder: inst.holder, animator, role, style });
+      this.foeAnim.set(inst.holder, { animator, style });
       if (patrol)
         this.patrols.push({
           holder: inst.holder,
@@ -2668,32 +2760,46 @@ export class VoxelEngine {
     // materials) so it reads as a distinct, dangerous foe in Play mode.
     if (result.enemies.length > 0) {
       const e = result.enemies[0];
-      const def = defByKey("hero");
-      const t = tmpl.get("hero");
+      const def = defByKey("box_hero");
+      const t = tmpl.get("box_hero");
       if (def && t && charCount < MAX_CHARS) {
         const ix = clampI(e.x);
         const iz = clampI(e.z);
         if (heights[iz * CHUNK + ix] > result.WATER) {
           const inst = instantiate(def, t);
-          const y = yTop(ix, iz);
-          const bossScale = 2.4;
-          inst.holder.position.set(ix + 0.5, y, iz + 0.5);
-          inst.holder.scale.multiplyScalar(bossScale);
-          inst.holder.rotation.y = rng() * Math.PI * 2;
-          this.entityGroup!.add(inst.holder);
-          this.patrols.push({
-            holder: inst.holder,
-            homeX: ix + 0.5,
-            homeZ: iz + 0.5,
-            roam: 6,
-            speed: 1.6,
-            dir: rng() * Math.PI * 2,
-            timer: 1 + rng() * 3,
-            isBoss: true,
-            bossName: "The Hollow Knight",
-            baseScale: inst.holder.scale.x,
-          });
-          charCount++;
+          if (inst.mixer && inst.actions) {
+            const y = yTop(ix, iz);
+            const bossScale = 2.4;
+            const model = inst.holder.children[0];
+            if (model) model.rotation.y += HUMANOID_FACE_YAW;
+            this.tintHumanoid(inst.holder, "boss", ROLE_TINT.boss);
+            inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+            inst.holder.scale.multiplyScalar(bossScale);
+            inst.holder.rotation.y = rng() * Math.PI * 2;
+            this.entityGroup!.add(inst.holder);
+            const animator = new CharacterAnimator(inst.mixer, inst.actions);
+            animator.setBase("Idle");
+            this.humanoids.push({
+              holder: inst.holder,
+              animator,
+              role: "boss",
+              style: "magic",
+            });
+            this.foeAnim.set(inst.holder, { animator, style: "magic" });
+            this.patrols.push({
+              holder: inst.holder,
+              homeX: ix + 0.5,
+              homeZ: iz + 0.5,
+              roam: 6,
+              speed: 1.6,
+              dir: rng() * Math.PI * 2,
+              timer: 1 + rng() * 3,
+              isBoss: true,
+              bossName: "The Hollow Knight",
+              baseScale: inst.holder.scale.x,
+            });
+            charCount++;
+          }
         }
       }
     }
@@ -2998,6 +3104,9 @@ export class VoxelEngine {
           p.dir += Math.PI * (0.5 + Math.random() * 0.5);
           p.timer = Math.min(p.timer, 0.4);
         }
+        // animated humanoids walk while patrolling (villagers aren't patrols, so
+        // they stay on their Idle base)
+        this.foeAnim.get(p.holder)?.animator.setBase(["Walk", "Run"]);
         p.holder.rotation.y = -p.dir + Math.PI / 2;
       }
     }
@@ -3041,6 +3150,17 @@ export class VoxelEngine {
           }
           c.holder.rotation.y = -c.dir + Math.PI / 2;
         }
+      }
+    }
+
+    // animated humanoids (villagers + procedural foes): advance their rigs. The
+    // STATE is driven elsewhere (patrol wander in view, updateFoes in play); here
+    // we only tick mixers, skipping anything culled out of view.
+    if (this.humanoids.length) {
+      for (let i = 0; i < this.humanoids.length; i++) {
+        const h = this.humanoids[i];
+        if (!h.holder.visible) continue;
+        h.animator.update(dt);
       }
     }
 
@@ -3939,6 +4059,11 @@ export class VoxelEngine {
     this.playDead = false;
     this.playRespawnT = 0;
     this.combatEmitAcc = 0;
+    this.playInWater = false;
+    this.mountedBoat = null;
+    this.boatSpeed = 0;
+    this.lastPrompt = null;
+    this.onPrompt?.(null);
     this.buildFoes();
     this.canvas.requestPointerLock?.();
     if (this.onModeChange) this.onModeChange("play");
@@ -3953,6 +4078,11 @@ export class VoxelEngine {
     this.movers = [];
     this.firedTriggers.clear();
     this.insideTriggers.clear();
+    this.mountedBoat = null;
+    this.boatSpeed = 0;
+    this.playInWater = false;
+    this.lastPrompt = null;
+    this.onPrompt?.(null);
     this.clearFoes();
     // Only rebuild authored objects if Play actually moved or spawned them.
     // When nothing changed this skip keeps the editor/play loop instant.
@@ -3988,7 +4118,12 @@ export class VoxelEngine {
     const k = e.key.toLowerCase();
     // Discrete combat actions — guarded by cooldowns so key auto-repeat can't
     // refire them. (Held movement keys stay in playKeys, polled in updatePlay.)
-    if (!this.playDead) {
+    if (k === "e") {
+      // board the nearest boat / dismount the current one
+      this.toggleBoat();
+      return;
+    }
+    if (!this.playDead && !this.mountedBoat) {
       if (k === "f") {
         this.tryParry();
         return;
@@ -4023,6 +4158,12 @@ export class VoxelEngine {
     // tick combat timers / stamina / death-respawn first so the rest of the
     // frame (movement override, foe AI) sees fresh state
     this.tickCombat(dt);
+    // driving a boat takes over the whole movement model (throttle/turn on the
+    // water plane); skip the on-foot walking/gravity path entirely.
+    if (this.mountedBoat) {
+      this.updateBoat(dt, now);
+      return;
+    }
     if (this.playDodgeT > 0) {
       // roll: ignore steering input, slide along the locked roll direction
       this.playVel.x = this.playDodgeDir.x * DODGE_SPEED;
@@ -4034,10 +4175,31 @@ export class VoxelEngine {
       this.playVel.x = move.x;
       this.playVel.z = move.z;
     }
-    this.playVel.y -= 25 * dt;
-    if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
-      this.playVel.y = 8.5;
-      this.playOnGround = false;
+    // water physics: a column is water where the terrain there sits below the
+    // water level; the player is submerged when their feet drop below it. In
+    // water we swap hard gravity for buoyancy + drag and let Space swim up.
+    const groundY = this.surfaceY(
+      Math.floor(this.playPos.x),
+      Math.floor(this.playPos.z),
+    );
+    const waterHere = this.cfg.showWater && groundY < this.waterLevel;
+    this.playInWater = waterHere && this.playPos.y < this.waterLevel + 0.4;
+    if (this.playInWater) {
+      // slower wading/swimming, horizontal drag
+      this.playVel.x *= 0.6;
+      this.playVel.z *= 0.6;
+      const depth = this.waterLevel - this.playPos.y; // >0 below the surface
+      this.playVel.y += Math.min(Math.max(depth, 0), 2) * 9 * dt; // buoyant lift
+      this.playVel.y -= 5 * dt; // mild residual gravity
+      this.playVel.y *= 0.82; // vertical water drag
+      if (!this.playDead && this.playKeys[" "]) this.playVel.y = 4.5; // swim up
+      this.playVel.y = Math.max(-4, Math.min(5, this.playVel.y));
+    } else {
+      this.playVel.y -= 25 * dt;
+      if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
+        this.playVel.y = 8.5;
+        this.playOnGround = false;
+      }
     }
     this.movePlayer(this.playVel.x * dt, 0, 0);
     this.movePlayer(0, 0, this.playVel.z * dt);
@@ -4100,7 +4262,140 @@ export class VoxelEngine {
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
+    this.updatePrompt();
     this.emitCombat(false, dt);
+  }
+
+  /* =====================================================
+     BOATS (Play mode) — rideable rowboat mounts
+     ===================================================== */
+
+  /** E: board the nearest boat within reach, or dismount the current one. */
+  private toggleBoat() {
+    if (this.mode !== "play" || this.playDead) return;
+    if (this.mountedBoat) {
+      this.dismountBoat();
+      return;
+    }
+    let best: THREE.Object3D | null = null;
+    let bestD = 3.2;
+    for (const b of this.boats) {
+      if (!b.visible) continue;
+      const d = Math.hypot(
+        b.position.x - this.playPos.x,
+        b.position.z - this.playPos.z,
+      );
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    if (!best) return;
+    this.mountedBoat = best;
+    // engine facing convention: rotation.y = -heading + PI/2
+    this.boatHeading = Math.PI / 2 - best.rotation.y;
+    this.boatSpeed = 0;
+    best.position.y = this.waterLevel;
+    if (this.heldHolder) this.heldHolder.visible = false;
+  }
+
+  /** Step off the boat onto the nearest walkable land cell (or just splash into
+   *  the water beside it when there's no land within reach). */
+  private dismountBoat() {
+    const boat = this.mountedBoat;
+    if (!boat) return;
+    let placed = false;
+    for (let r = 1; r <= 4 && !placed; r++) {
+      for (let a = 0; a < 8 && !placed; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const tx = Math.round(boat.position.x + Math.cos(ang) * r);
+        const tz = Math.round(boat.position.z + Math.sin(ang) * r);
+        const gy = this.surfaceY(tx, tz);
+        if (gy > this.waterLevel) {
+          this.playPos.set(tx + 0.5, gy + 1, tz + 0.5);
+          placed = true;
+        }
+      }
+    }
+    if (!placed) {
+      this.playPos.set(boat.position.x, this.waterLevel + 1, boat.position.z);
+    }
+    this.playVel.set(0, 0, 0);
+    this.mountedBoat = null;
+    this.boatSpeed = 0;
+    if (this.heldHolder) this.heldHolder.visible = true;
+  }
+
+  /** Per-frame boat control while mounted: A/D turn, W/S throttle, drive across
+   *  the water plane (blocked from beaching onto land), rider + camera follow. */
+  private updateBoat(dt: number, now: number) {
+    const boat = this.mountedBoat;
+    if (!boat) return;
+    if (this.playKeys["a"]) this.boatHeading += 1.4 * dt;
+    if (this.playKeys["d"]) this.boatHeading -= 1.4 * dt;
+    const accel = 6;
+    if (this.playKeys["w"]) this.boatSpeed += accel * dt;
+    else if (this.playKeys["s"]) this.boatSpeed -= accel * dt;
+    else this.boatSpeed *= 0.92; // coast to a stop
+    this.boatSpeed = Math.max(-3, Math.min(6, this.boatSpeed));
+    const nx = boat.position.x + Math.cos(this.boatHeading) * this.boatSpeed * dt;
+    const nz = boat.position.z + Math.sin(this.boatHeading) * this.boatSpeed * dt;
+    const gy = this.surfaceY(Math.floor(nx), Math.floor(nz));
+    const inBounds = nx >= 0 && nz >= 0 && nx < this.genCHUNK && nz < this.genCHUNK;
+    if (inBounds && gy < this.waterLevel) {
+      boat.position.x = nx;
+      boat.position.z = nz;
+    } else {
+      this.boatSpeed = 0; // bumped land or the world edge
+    }
+    boat.position.y = this.waterLevel;
+    boat.rotation.y = -this.boatHeading + Math.PI / 2;
+    // rider sits in the boat; eye a bit above the deck
+    this.playPos.set(boat.position.x, this.waterLevel, boat.position.z);
+    this.playVel.set(0, 0, 0);
+    const eye = this.playPos.clone();
+    eye.y += 1.4;
+    this.camera.position.copy(eye);
+    const dir = new THREE.Vector3(
+      -Math.sin(this.playYaw) * Math.cos(this.playPitch),
+      Math.sin(this.playPitch),
+      -Math.cos(this.playYaw) * Math.cos(this.playPitch),
+    );
+    this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    if (this.heldHolder) this.heldHolder.visible = false;
+    this.updateFoes(dt);
+    this.updateMovers(dt);
+    this.updateAuthoredPatrols(now);
+    this.checkTriggers();
+    this.updatePrompt();
+    this.emitCombat(false, dt);
+  }
+
+  /** Emit a contextual play-mode hint, deduped so React only re-renders on a
+   *  change of text. */
+  private updatePrompt() {
+    let text: string | null = null;
+    if (this.mode === "play" && !this.playDead) {
+      if (this.mountedBoat) {
+        text = "Press E to dismount";
+      } else {
+        for (const b of this.boats) {
+          if (!b.visible) continue;
+          const d = Math.hypot(
+            b.position.x - this.playPos.x,
+            b.position.z - this.playPos.z,
+          );
+          if (d < 3.2) {
+            text = "Press E to board the boat";
+            break;
+          }
+        }
+      }
+    }
+    if (text !== this.lastPrompt) {
+      this.lastPrompt = text;
+      this.onPrompt?.(text);
+    }
   }
 
   /* =====================================================
@@ -4128,6 +4423,9 @@ export class VoxelEngine {
         this.surfaceY(Math.round(p.homeX), Math.round(p.homeZ)) + 1,
         p.homeZ,
       );
+      // reset the rig to a clean Idle (clears any held Death pose from a prior
+      // Play session) before the combat AI takes over
+      this.foeAnim.get(p.holder)?.animator.forceBase("Idle");
       this.foes.push(this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy"));
     }
     // authored enemy / boss NPCs become hostile foes too
@@ -4179,6 +4477,8 @@ export class VoxelEngine {
       lastSeenX: holder.position.x,
       lastSeenZ: holder.position.z,
       alert: 0,
+      animator: this.foeAnim.get(holder)?.animator,
+      style: this.foeAnim.get(holder)?.style ?? "unarmed",
     };
   }
 
@@ -4189,9 +4489,80 @@ export class VoxelEngine {
       f.holder.rotation.x = 0;
       f.holder.visible = true;
       f.holder.scale.setScalar(f.baseScale);
+      // recover from a clamped Death/Hit pose back to a standing Idle loop
+      f.animator?.forceBase("Idle");
     }
     this.foes = [];
     if (this.bossRing) this.bossRing.visible = false;
+  }
+
+  /** True if nothing in the terrain blocks a straight sight-line from (ax,az) to
+   *  (bx,bz). Samples surface heights along the ray against a linearly-interpolated
+   *  eye-height line, so a foe behind a hill or wall can't "see" the player. */
+  private hasLineOfSight(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+  ): boolean {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.001) return true;
+    if (dist > 42) return false; // beyond sight range
+    const eyeA = this.surfaceY(Math.round(ax), Math.round(az)) + 1.4;
+    const eyeB = this.playPos.y + PLAYER_EYE * 0.8;
+    const steps = Math.max(2, Math.ceil(dist));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const sx = ax + dx * t;
+      const sz = az + dz * t;
+      const ground = this.surfaceY(Math.round(sx), Math.round(sz));
+      const sight = eyeA + (eyeB - eyeA) * t;
+      if (ground > sight + 0.3) return false; // terrain crests above the ray
+    }
+    return true;
+  }
+
+  /** Step a foe toward (tx,tz), trying the direct heading first and then a fan of
+   *  ever-wider candidate angles so it steers around hills/water/cliffs instead
+   *  of jamming straight into the obstacle. Returns whether it actually moved. */
+  private stepFoeToward(f: Foe, tx: number, tz: number, dt: number): boolean {
+    const fx = f.holder.position.x;
+    const fz = f.holder.position.z;
+    const base = Math.atan2(tz - fz, tx - fx);
+    const step = f.speed * dt;
+    const offsets = [0, 0.4, -0.4, 0.85, -0.85, 1.3, -1.3, 1.9, -1.9];
+    for (const off of offsets) {
+      const a = base + off;
+      const nx = fx + Math.cos(a) * step;
+      const nz = fz + Math.sin(a) * step;
+      if (this.canWalkTo(fx, fz, nx, nz)) {
+        f.holder.position.x = nx;
+        f.holder.position.z = nz;
+        f.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        f.holder.rotation.y = -a + Math.PI / 2;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** A loud action (e.g. the player swinging) alerts nearby foes — they snap to
+   *  the noise position and start investigating even without line of sight. */
+  private wakeFoes(x: number, z: number, radius: number) {
+    for (const f of this.foes) {
+      if (f.state === "dead") continue;
+      const d = Math.hypot(f.holder.position.x - x, f.holder.position.z - z);
+      if (d > radius) continue;
+      f.lastSeenX = x;
+      f.lastSeenZ = z;
+      f.alert = Math.max(f.alert, f.isBoss ? 8 : 5);
+      if (f.state === "idle") {
+        f.state = "chase";
+        f.animator?.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+      }
+    }
   }
 
   private updateFoes(dt: number) {
@@ -4203,9 +4574,15 @@ export class VoxelEngine {
       if (f.flashT > 0) f.flashT = Math.max(0, f.flashT - dt);
       if (f.state === "dead") {
         f.deadT -= dt;
-        // sink + topple, then drop out of sight
-        f.holder.rotation.x = Math.min(1.4, f.holder.rotation.x + dt * 1.8);
-        f.holder.position.y -= dt * 0.8;
+        if (f.animator) {
+          // the Death clip lays it down; just sink gently near the end so the
+          // body disappears below the surface
+          if (f.deadT < 0.6) f.holder.position.y -= dt * 0.5;
+        } else {
+          // static mesh: sink + topple, then drop out of sight
+          f.holder.rotation.x = Math.min(1.4, f.holder.rotation.x + dt * 1.8);
+          f.holder.position.y -= dt * 0.8;
+        }
         if (f.deadT <= 0) f.holder.visible = false;
         continue;
       }
@@ -4213,13 +4590,35 @@ export class VoxelEngine {
       const dz = pz - f.holder.position.z;
       const dist = Math.hypot(dx, dz);
       const angle = Math.atan2(dz, dx);
-      f.holder.rotation.y = -angle + Math.PI / 2;
+      // awareness: only "see" the player within sight range and with a clear
+      // line over the terrain. Seeing refreshes the last-known position + a
+      // memory timer the foe keeps pursuing after losing sight.
+      const los =
+        dist < f.aggro * 1.6 &&
+        this.hasLineOfSight(f.holder.position.x, f.holder.position.z, px, pz);
+      if (los) {
+        f.lastSeenX = px;
+        f.lastSeenZ = pz;
+        f.alert = f.isBoss ? 8 : 5;
+      } else if (f.alert > 0) {
+        f.alert = Math.max(0, f.alert - dt);
+      }
+      // face the player only while actively engaged; idle/searching foes keep
+      // their current facing instead of magically tracking the player
+      if (
+        los ||
+        f.state === "windup" ||
+        f.state === "strike" ||
+        f.state === "stagger"
+      )
+        f.holder.rotation.y = -angle + Math.PI / 2;
 
       if (f.state === "stagger") {
-        f.holder.rotation.x = -0.35;
+        if (!f.animator) f.holder.rotation.x = -0.35;
         f.stateT -= dt;
         if (f.stateT <= 0) {
-          f.holder.rotation.x = 0;
+          if (f.animator) f.animator.setBase("Idle");
+          else f.holder.rotation.x = 0;
           f.state = "chase";
         }
         continue;
@@ -4227,43 +4626,54 @@ export class VoxelEngine {
       if (f.attackCd > 0) f.attackCd -= dt;
 
       if (f.state === "idle") {
-        f.holder.rotation.x *= 0.85;
-        if (dist < f.aggro) f.state = "chase";
+        if (f.animator) f.animator.setBase("Idle");
+        else f.holder.rotation.x *= 0.85;
+        // aggro only on a real sighting (in range + line of sight)
+        if (los && dist < f.aggro) {
+          f.state = "chase";
+          f.animator?.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+        }
         continue;
       }
 
       if (f.state === "chase") {
-        f.holder.rotation.x *= 0.85;
-        if (dist > f.aggro * 1.5) {
+        if (!f.animator) f.holder.rotation.x *= 0.85;
+        // give up only after losing sight AND the memory timer running out
+        if (!los && f.alert <= 0) {
           f.state = "idle";
           continue;
         }
-        if (dist <= f.reach && f.attackCd <= 0) {
+        if (los && dist <= f.reach && f.attackCd <= 0) {
           f.state = "windup";
           f.stateT = f.isBoss && f.stage >= 2 ? f.windup * 0.7 : f.windup;
           f.hitDone = false;
           // boss in stage 2 unleashes the telegraphed ground-slam AOE
           f.aoe = f.isBoss && f.stage >= 2;
+          this.playFoeAttack(f);
         } else {
-          const step = f.speed * dt;
-          const nx = f.holder.position.x + Math.cos(angle) * step;
-          const nz = f.holder.position.z + Math.sin(angle) * step;
-          if (
-            dist > f.reach * 0.85 &&
-            this.canWalkTo(f.holder.position.x, f.holder.position.z, nx, nz)
-          ) {
-            f.holder.position.x = nx;
-            f.holder.position.z = nz;
-            f.holder.position.y =
-              this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+          f.animator?.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+          // pursue the player when visible, else the last place we saw them,
+          // steering around hills/water rather than walking straight into them
+          const tx = los ? px : f.lastSeenX;
+          const tz = los ? pz : f.lastSeenZ;
+          const reached =
+            Math.hypot(tx - f.holder.position.x, tz - f.holder.position.z) <=
+            f.reach * 0.85;
+          if (!reached) {
+            this.stepFoeToward(f, tx, tz, dt);
+          } else if (!los) {
+            // arrived at the last-known spot and still can't see them — search ends
+            f.state = "idle";
           }
         }
         continue;
       }
 
       if (f.state === "windup") {
-        // lean/raise back to telegraph the incoming blow
-        f.holder.rotation.x = Math.max(-0.5, f.holder.rotation.x - dt * 2.5);
+        // lean/raise back to telegraph the incoming blow (animated foes show the
+        // attack clip's own wind-up instead of a transform lean)
+        if (!f.animator)
+          f.holder.rotation.x = Math.max(-0.5, f.holder.rotation.x - dt * 2.5);
         if (f.aoe) {
           bossTelegraphing = true;
           const prog = 1 - f.stateT / (f.isBoss ? f.windup : 1);
@@ -4279,7 +4689,8 @@ export class VoxelEngine {
       }
 
       if (f.state === "strike") {
-        f.holder.rotation.x = Math.min(0.6, f.holder.rotation.x + dt * 6);
+        if (!f.animator)
+          f.holder.rotation.x = Math.min(0.6, f.holder.rotation.x + dt * 6);
         if (!f.hitDone) {
           f.hitDone = true;
           if (f.aoe) {
@@ -4292,7 +4703,8 @@ export class VoxelEngine {
               f.state = "stagger";
               f.stateT = 1.8;
               f.stagger = 0;
-              f.holder.rotation.x = -0.35;
+              if (f.animator) f.animator.playOnce("Hit");
+              else f.holder.rotation.x = -0.35;
               continue;
             }
             this.damagePlayer(f.dmg);
@@ -4309,9 +4721,12 @@ export class VoxelEngine {
       }
 
       if (f.state === "recover") {
-        f.holder.rotation.x *= 0.8;
+        if (!f.animator) f.holder.rotation.x *= 0.8;
         f.stateT -= dt;
-        if (f.stateT <= 0) f.state = "chase";
+        if (f.stateT <= 0) {
+          f.state = "chase";
+          f.animator?.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+        }
       }
     }
     if (!bossTelegraphing && this.bossRing) this.bossRing.visible = false;
@@ -4333,11 +4748,14 @@ export class VoxelEngine {
    *  (see tickCombat / applyMeleeHit). */
   private performAttack() {
     if (this.mode !== "play" || this.playDead) return;
+    if (this.mountedBoat) return; // can't swing while rowing
     if (this.playAttackT > 0 || this.playAttackCd > 0) return;
     if (this.playStamina < ATTACK_COST) return;
     this.playStamina -= ATTACK_COST;
     this.playAttackT = ATTACK_DUR;
     this.playAttackHit = false;
+    // the swing is loud — nearby foes notice and start investigating
+    this.wakeFoes(this.playPos.x, this.playPos.z, 14);
     this.emitCombat(true);
   }
 
@@ -4363,6 +4781,23 @@ export class VoxelEngine {
     }
   }
 
+  /** Pick + play the right attack one-shot for a foe (weapon style / boss AOE),
+   *  stretched to span its wind-up + strike window so the swing reads in time. */
+  private playFoeAttack(f: Foe) {
+    if (!f.animator) return;
+    const names: string[] = f.aoe
+      ? ["MagicArea", "GreatSword"]
+      : f.style === "magic"
+        ? ["MagicCast", "GreatSword"]
+        : f.style === "sword"
+          ? ["SwordAttack", "GreatSword"]
+          : ["Punch", "Kick"];
+    // windup (+0.18 strike) is the active swing; stretch the clip over a bit more
+    // so its follow-through bleeds into the recover state
+    const windup = f.isBoss && f.stage >= 2 ? f.windup * 0.7 : f.windup;
+    f.animator.playOnce(names, { fit: windup + 0.7, fade: 0.08 });
+  }
+
   private damageFoe(f: Foe, dmg: number) {
     if (f.state === "dead") return;
     f.hp -= dmg;
@@ -4377,7 +4812,9 @@ export class VoxelEngine {
     if (f.hp <= 0) {
       f.hp = 0;
       f.state = "dead";
-      f.deadT = 1.4;
+      // give an animated foe long enough to play its Death clip before it sinks
+      f.deadT = f.animator ? 2.2 : 1.4;
+      f.animator?.playOnce("Death", { hold: true, fade: 0.15 });
       if (f.aoe && this.bossRing) this.bossRing.visible = false;
       this.emitCombat(true);
       return;
@@ -4386,6 +4823,7 @@ export class VoxelEngine {
       f.stagger = 0;
       f.state = "stagger";
       f.stateT = f.isBoss ? 2.2 : 1.6;
+      f.animator?.playOnce("Hit");
     }
     this.emitCombat(true);
   }
@@ -4441,6 +4879,13 @@ export class VoxelEngine {
     if (this.playHealth <= 0) {
       this.playDead = true;
       this.playRespawnT = 2.6;
+      // dying boots the player out of any boat so death/respawn isn't overridden
+      // by the mounted-camera path the next frame
+      if (this.mountedBoat) {
+        this.mountedBoat = null;
+        this.boatSpeed = 0;
+        if (this.heldHolder) this.heldHolder.visible = true;
+      }
     }
     this.emitCombat(true);
   }
@@ -4450,6 +4895,8 @@ export class VoxelEngine {
     const x = sp ? sp.x : this.genCHUNK / 2;
     const z = sp ? sp.z : this.genCHUNK / 2;
     const y = sp ? sp.y : this.surfaceY(Math.floor(x), Math.floor(z)) + 2;
+    this.mountedBoat = null;
+    this.boatSpeed = 0;
     this.playPos.set(x, y, z);
     this.playVel.set(0, 0, 0);
     this.playHealth = this.playMaxHealth;
@@ -4772,6 +5219,10 @@ export class VoxelEngine {
   private disposeAssets() {
     for (const key of Object.keys(this.matCache)) this.matCache[key].dispose();
     for (const key of Object.keys(this.TEXTURES)) this.TEXTURES[key].dispose();
+    // cloned per-role humanoid tint materials (never attached to a shared
+    // template, so safe to dispose on teardown)
+    for (const m of this.tintCache.values()) m.dispose();
+    this.tintCache.clear();
     this.matCache = {};
     this.TEXTURES = {};
   }

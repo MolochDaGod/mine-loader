@@ -1,0 +1,176 @@
+import * as THREE from "three";
+
+/* =====================================================
+   CHARACTER ANIMATOR
+   A small crossfade state machine wrapped around a THREE.AnimationMixer.
+   Owns one looping "base" action (locomotion: Idle/Walk/Run/SwordIdle...) and
+   can overlay a clamped one-shot action (Attack/Hit/Death/Cast) that fades back
+   to the base when it finishes. Built for the rigged "box" humanoid GLB whose
+   clips were baked in modelLibrary's animated-character pipeline.
+===================================================== */
+export class CharacterAnimator {
+  readonly mixer: THREE.AnimationMixer;
+  private actions: Record<string, THREE.AnimationAction>;
+  private base: THREE.AnimationAction | null = null;
+  private baseName = "";
+  private oneShot: THREE.AnimationAction | null = null;
+  private onOneShotEnd: (() => void) | null = null;
+  // when true, the current one-shot keeps its clamped final pose after finishing
+  // (Death) instead of fading the base back in — cleared by forceBase()
+  private oneShotHold = false;
+  private frozen = false;
+
+  constructor(
+    mixer: THREE.AnimationMixer,
+    actions: Record<string, THREE.AnimationAction>,
+  ) {
+    this.mixer = mixer;
+    this.actions = actions;
+    this.mixer.addEventListener("finished", this.handleFinished);
+  }
+
+  has(name: string): boolean {
+    return !!this.actions[name];
+  }
+
+  /** Pick the first clip that exists from an ordered candidate list. */
+  private resolve(names: string[]): string | null {
+    for (const n of names) if (this.actions[n]) return n;
+    return null;
+  }
+
+  /** Crossfade the looping base (locomotion) state. Accepts a single name or an
+   *  ordered list of fallbacks (e.g. ["SwordRun","Run"]). No-op if already on it. */
+  setBase(name: string | string[], fade = 0.25): void {
+    const resolved =
+      typeof name === "string"
+        ? this.actions[name]
+          ? name
+          : null
+        : this.resolve(name);
+    if (!resolved || resolved === this.baseName) return;
+    const next = this.actions[resolved];
+    const prev = this.base;
+    next.reset();
+    next.setLoop(THREE.LoopRepeat, Infinity);
+    next.clampWhenFinished = false;
+    next.enabled = true;
+    next.setEffectiveTimeScale(1);
+    next.setEffectiveWeight(1);
+    next.play();
+    // Only crossfade visibly when no one-shot is masking the base right now.
+    if (this.oneShot) {
+      next.setEffectiveWeight(0);
+    } else if (prev) {
+      prev.crossFadeTo(next, fade, false);
+    } else {
+      next.fadeIn(fade);
+    }
+    this.base = next;
+    this.baseName = resolved;
+  }
+
+  /** Play a clamped one-shot overlay (attack/hit/cast/death). Fades the base out,
+   *  fades it back in when the clip finishes (unless `hold` keeps the last pose). */
+  playOnce(
+    name: string | string[],
+    opts: {
+      fade?: number;
+      timeScale?: number;
+      /** stretch the clip to play over this many seconds (overrides timeScale) */
+      fit?: number;
+      hold?: boolean;
+      onEnd?: () => void;
+    } = {},
+  ): void {
+    const resolved = typeof name === "string" ? (this.actions[name] ? name : null) : this.resolve(name);
+    if (!resolved) {
+      opts.onEnd?.();
+      return;
+    }
+    const { fade = 0.12, timeScale = 1, fit, hold = false, onEnd } = opts;
+    const a = this.actions[resolved];
+    const ts = fit && fit > 0 ? a.getClip().duration / fit : timeScale;
+    a.reset();
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    a.setEffectiveTimeScale(ts);
+    a.setEffectiveWeight(1);
+    a.enabled = true;
+    a.fadeIn(fade);
+    a.play();
+    if (this.base) this.base.fadeOut(fade);
+    this.oneShot = a;
+    this.oneShotHold = hold;
+    this.onOneShotEnd = onEnd ?? null;
+  }
+
+  private handleFinished = (e: { action: THREE.AnimationAction }) => {
+    if (e.action !== this.oneShot) return;
+    const cb = this.onOneShotEnd;
+    const finished = this.oneShot;
+    const hold = this.oneShotHold;
+    this.oneShot = null;
+    this.onOneShotEnd = null;
+    this.oneShotHold = false;
+    // hold (Death): leave the clamped final pose in place (one-shot keeps weight
+    // 1, base stays faded out) until forceBase() resets it. Otherwise fade the
+    // base back in under the finished clip.
+    if (!hold) {
+      if (this.base) {
+        this.base.enabled = true;
+        this.base.setEffectiveWeight(1);
+        this.base.fadeIn(0.18);
+        this.base.play();
+      }
+      if (finished) finished.fadeOut(0.18);
+    }
+    cb?.();
+  };
+
+  /** True while a one-shot overlay is still playing. */
+  get busy(): boolean {
+    return this.oneShot !== null;
+  }
+
+  /** Hard-reset to a looping base, clearing any one-shot/clamp/freeze. Used on
+   *  enter/exit Play so a clamped Death pose returns cleanly to standing. */
+  forceBase(name: string | string[], fade = 0.15): void {
+    this.oneShot = null;
+    this.onOneShotEnd = null;
+    this.oneShotHold = false;
+    this.frozen = false;
+    const resolved =
+      typeof name === "string" ? (this.actions[name] ? name : null) : this.resolve(name);
+    if (!resolved) return;
+    const next = this.actions[resolved];
+    for (const k in this.actions) {
+      if (this.actions[k] !== next) this.actions[k].fadeOut(fade);
+    }
+    next.reset();
+    next.setLoop(THREE.LoopRepeat, Infinity);
+    next.clampWhenFinished = false;
+    next.enabled = true;
+    next.setEffectiveWeight(1);
+    next.setEffectiveTimeScale(1);
+    next.fadeIn(fade);
+    next.play();
+    this.base = next;
+    this.baseName = resolved;
+  }
+
+  /** Freeze on the current pose (used when a foe dies after its Death clip). */
+  freeze(): void {
+    this.frozen = true;
+  }
+
+  update(dt: number): void {
+    if (this.frozen) return;
+    this.mixer.update(dt);
+  }
+
+  dispose(): void {
+    this.mixer.removeEventListener("finished", this.handleFinished);
+    this.mixer.stopAllAction();
+  }
+}

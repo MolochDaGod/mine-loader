@@ -81,6 +81,8 @@ export default function Game() {
   // Live combat snapshot from the engine (Play mode only). Health is mirrored
   // into the persistent player save so the hearts HUD reflects combat damage.
   const [combat, setCombat] = useState<CombatState | null>(null);
+  // Contextual play-mode hint pushed from the engine (e.g. "Press E to board").
+  const [prompt, setPrompt] = useState<string | null>(null);
   const lastHealthRef = useRef<number>(player.health);
   const onCombat = (s: CombatState) => {
     setCombat(s);
@@ -204,8 +206,10 @@ export default function Game() {
           setMode(m);
           if (m !== "editor") setSelected(null);
           if (m !== "play") setCombat(null);
+          if (m !== "play") setPrompt(null);
         }}
         onCombat={onCombat}
+        onPrompt={setPrompt}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
@@ -284,8 +288,14 @@ export default function Game() {
             <div className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-white/70" />
           </div>
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            WASD move · Mouse look · Click attack · F parry · Q dodge · Space jump
+            WASD move · Mouse look · Click attack · F parry · Q dodge · Space
+            jump/swim · E boat
           </div>
+          {prompt && (
+            <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">
+              {prompt}
+            </div>
+          )}
         </>
       )}
 

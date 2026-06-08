@@ -45,8 +45,9 @@ const SECTIONS: Section[] = [
     rows: [
       { keys: "WASD", label: "Move around" },
       { keys: "Mouse", label: "Look" },
-      { keys: "Space", label: "Jump" },
+      { keys: "Space", label: "Jump / swim up in water" },
       { keys: "Shift", label: "Sprint" },
+      { keys: "E", label: "Board / drive / leave a boat" },
       { keys: "Left-click", label: "Attack (uses stamina)" },
       { keys: "F", label: "Parry — negates a blow & staggers" },
       { keys: "Q", label: "Dodge-roll (i-frames)" },

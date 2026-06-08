@@ -7,6 +7,9 @@ description: How Synty/MagicaVoxel FBX/OBJ assets are loaded, scaled, and placed
 
 Curated assets live in `artifacts/voxelcraft/public/assets/{characters,animations,props,dungeon,weapons}`; loaded/scaled by `src/lib/modelLibrary.ts` and placed by `voxelEngine.ts populateModels()`.
 
+## UPDATE: in-world humanoids now use the rigged `box_hero` GLB, not the FBX
+Procedural humanoids (villagers/zombies/boss/foes) are now skeletally animated on a single baked GLB (`public/assets/characters/box_hero.glb`) via `CharacterAnimator` — see [character-animator.md](character-animator.md). The static FBX below are NO LONGER placed in the world; the facts about them still hold (and are why we switched), but don't reach for them for new humanoids.
+
 ## The character FBX cannot be skeletally animated — but the GLB animals CAN
 The character FBX (DungeonCrawler `TPose_*`, Apocalypse `Character_Hero`/`Zombie`) are **static meshes with no skeleton** — `strings` shows only `RootNodeL` + mesh-part names, no `Hips/Spine/...` bones. The animation pack FBX (`Idle/Run/Attack/Hit/Death`) are the inverse: full Mixamo-style skeleton tracks but **zero geometry/deformer** (no mesh).
 **Why:** the two can't retarget onto each other. Attaching an `AnimationMixer` + clip to a character just emits dozens of `THREE.PropertyBinding: No target node found for track: Hips.position` warnings and animates nothing.
