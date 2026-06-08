@@ -48,6 +48,8 @@ interface GameContextValue {
   setScene: (next: SceneDoc) => void;
   /** Synchronously merge a scene into the save and write it to storage now. */
   flushScene: (next: SceneDoc) => void;
+  /** Synchronously merge imported world params + scene and write them now. */
+  flushWorld: (world: Partial<WorldState>, scene: SceneDoc) => void;
   acceptQuest: (quest: QuestEntry) => void;
   completeQuest: (questId: string) => void;
   saveGame: () => void;
@@ -142,6 +144,26 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [account],
   );
 
+  const flushWorld = useCallback(
+    (world: Partial<WorldState>, scene: SceneDoc) => {
+      const merged = {
+        ...saveRef.current,
+        world: { ...saveRef.current.world, ...world },
+        scene,
+      };
+      // Mirror flushScene: update the ref synchronously so a following
+      // logout()/saveGame() in the same handler sees the imported world.
+      saveRef.current = merged;
+      setSave(merged);
+      if (account) {
+        const stamped = { ...merged, savedAt: Date.now() };
+        writeSave(account.username, stamped);
+        setLastSavedAt(stamped.savedAt);
+      }
+    },
+    [account],
+  );
+
   const acceptQuest = useCallback((quest: QuestEntry) => {
     setSave((s) => {
       if (s.quests.some((q) => q.id === quest.id)) return s;
@@ -186,11 +208,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setInventory,
       setScene,
       flushScene,
+      flushWorld,
       acceptQuest,
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

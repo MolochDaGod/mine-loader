@@ -77,4 +77,31 @@ describe("useGame scene persistence", () => {
     // The edit is already on disk right after the flush call.
     expect(loadSave("Tester")!.scene!.blockEdits).toHaveLength(1);
   });
+
+  it("flushWorld persists imported world params + scene across logout/reload", () => {
+    const { result } = renderHook(() => useGame(), { wrapper });
+
+    act(() => result.current.login("Tester", false));
+
+    const importedScene = sceneWithBlock();
+    const importedWorld = { name: "Imported", seed: 7777, chunkIdx: 3, tod: 0.25 };
+
+    // Simulate the editor import flow: flush the imported world + scene, then
+    // log out in the same handler. Without flushWorld, the world params would
+    // not be persisted and the scene would replay onto the wrong terrain.
+    act(() => {
+      result.current.flushWorld(importedWorld, importedScene);
+      result.current.logout();
+    });
+
+    const saved = loadSave("Tester");
+    expect(saved).not.toBeNull();
+    expect(saved!.world).toMatchObject({
+      name: "Imported",
+      seed: 7777,
+      chunkIdx: 3,
+      tod: 0.25,
+    });
+    expect(saved!.scene!.blockEdits).toHaveLength(1);
+  });
 });

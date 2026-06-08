@@ -6,6 +6,7 @@ import {
   TRIGGER_EVENTS,
   type EditorTool,
   type SceneObject,
+  type SceneDoc,
   type NpcBehavior,
   type TriggerEvent,
 } from "@/lib/editorTypes";
@@ -43,6 +44,8 @@ interface Props {
   rev: number;
   /** Current world-generation params, embedded into exported/shared worlds. */
   world: WorldFileParams;
+  /** Persist imported world params + scene to the game save immediately. */
+  onWorldImport: (world: WorldFileParams & { name: string }, scene: SceneDoc) => void;
   /** Short status messages surfaced to the player. */
   onToast: (msg: string) => void;
 }
@@ -54,6 +57,7 @@ export function EditorUI({
   selected,
   rev,
   world,
+  onWorldImport,
   onToast,
 }: Props) {
   const [blockType, setBlockType] = useState("grass");
@@ -87,7 +91,7 @@ export function EditorUI({
 
   const importScene = (file: File) => {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       let parsed: ReturnType<typeof parseWorldFile> = null;
       try {
         parsed = parseWorldFile(JSON.parse(String(reader.result)));
@@ -99,7 +103,12 @@ export function EditorUI({
         return;
       }
       setWorldName(parsed.name);
-      void engine.loadWorld(parsed.world, parsed.scene);
+      await engine.loadWorld(parsed.world, parsed.scene);
+      // Persist the imported world params + scene to the game save so the
+      // round-trip survives logout/reload (engine.loadWorld only updates the
+      // live engine, not useGame's persisted world state).
+      const scene = engine.getScene() ?? parsed.scene;
+      onWorldImport({ ...parsed.world, name: parsed.name }, scene);
       onToast(`⬆ Loaded "${parsed.name}"`);
     };
     reader.readAsText(file);

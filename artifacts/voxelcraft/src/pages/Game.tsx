@@ -45,6 +45,7 @@ export default function Game() {
     heldSlot,
     setHeldSlot,
     flushScene,
+    flushWorld,
     lastSavedAt,
     logout,
     saveGame,
@@ -372,6 +373,10 @@ export default function Game() {
                 seed: world.seed,
                 chunkIdx: world.chunkIdx,
                 tod: world.tod,
+              }}
+              onWorldImport={(w, importedScene) => {
+                liveScene.current = importedScene;
+                flushWorld(w, importedScene);
               }}
               onToast={showToast}
             />
