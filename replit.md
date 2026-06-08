@@ -21,7 +21,10 @@ A Minecraft-style voxel world explorer ("Puter Edition"): a procedural THREE.js 
 
 ## Where things live
 
-- `artifacts/voxelcraft/src/lib/voxelEngine.ts` — full voxel terrain engine (noise gen, meshing, sky/TOD, clouds, orbit controls, tile streaming). Source of truth for rendering.
+- `artifacts/voxelcraft/src/lib/voxelEngine.ts` — full voxel terrain engine (noise gen, biome map, 3D-noise caves/tunnels, mountains, beaches, meshing, sky/TOD, clouds, orbit controls, tile streaming, procedural model placement). Source of truth for rendering.
+- `artifacts/voxelcraft/src/lib/modelLibrary.ts` — Synty/MagicaVoxel asset loader: FBX/OBJ/MTL loaders, bbox-normalizes models to voxel scale (1 voxel = 1 unit, base at y=0), caches templates, and instantiates static clones. `CHARACTERS` + `PROPS` catalogs.
+- `artifacts/voxelcraft/public/assets/{characters,animations,props,dungeon,weapons}` — curated 3D assets (~7MB; atlases downscaled to ≤1024²).
+- `.local/build_assets.mjs` — one-off asset curation/compression pipeline (already run; uses `sharp`).
 - `artifacts/voxelcraft/src/hooks/useGame.tsx` — `GameProvider` context: player/world/inventory/quests state + localStorage save with 20s autosave.
 - `artifacts/voxelcraft/src/lib/{npcs,items,gameTypes,storage}.ts` — game data + persistence helpers.
 - `artifacts/voxelcraft/src/components/` — `VoxelCanvas` (engine mount), `HUD`, `InventoryPanel`, `NpcChat`, `QuestLog`, `WorldControls`.
@@ -34,10 +37,12 @@ A Minecraft-style voxel world explorer ("Puter Edition"): a procedural THREE.js 
 - The 3D engine is a hand-ported class (not React-managed); `VoxelCanvas` owns its lifecycle (construct on mount, `dispose()` on unmount) and exposes the instance via ref for imperative calls (regenerate, time-of-day, rotate, wireframe).
 - WebGL failure is handled gracefully — if context creation/generation throws, the canvas shows a fallback and the rest of the UI keeps working.
 - NPC chat is OpenAPI-first: client uses the generated `useChatWithNpc` hook; the server validates with the shared Zod schema, keeps per-NPC system prompts, and caps payload size + rate-limits per IP.
+- World models are placed procedurally from the biome/zone map returned by `genWorld` (villages → buildings/lanterns/chest/villagers; enemy zones → patrolling zombies + dungeon prop clusters; biome scatter → palms/rocks/boats). Templates are loaded/cached once and cloned per instance; clones share template geo/materials, so `clearWorldModels()` only detaches them (never disposes).
+- Characters are **static posed meshes**, not skeletally animated: the bundled character FBX have no skeleton and the bundled animation FBX have no mesh, so the two can't retarget. Enemy "movement" is transform-only (the holder is moved along a circular patrol path in the render loop).
 
 ## Product
 
-Players log in (named or guest), spawn into a procedurally generated voxel world, and can: regenerate/resize the world and change time of day, view their HUD (health hearts, hunger, XP bar, level, coordinates), browse a hotbar/backpack inventory, chat with five AI villagers (each with a distinct personality), accept quests from them, and track those quests in a quest log. Progress autosaves to the browser.
+Players log in (named or guest), spawn into a procedurally generated voxel world (plains/forest/mountain/beach biomes with mountains, beaches, and hollow caves/tunnels carved by 3D noise), and can: regenerate/resize the world and change time of day, view their HUD (health hearts, hunger, XP bar, level, coordinates), browse a hotbar/backpack inventory, chat with five AI villagers (each with a distinct personality), accept quests from them, and track those quests in a quest log. The world is populated with 3D models — villages (buildings, lanterns, chests, villagers), enemy zones (patrolling zombies + dungeon props), and biome-appropriate scatter (palm trees, rocks, boats). Progress autosaves to the browser.
 
 ## User preferences
 
@@ -47,6 +52,9 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 - Don't bump `max_tokens` for NPC replies back up — replies are meant to be 1-3 sentences (512 is plenty).
 - The voxel engine recreates textures/materials on every `generate()`; it now disposes the previous ones first — keep that invariant to avoid GPU memory leaks.
+- `three` must be in Vite `resolve.dedupe` (alongside react/react-dom). The `three/examples/jsm` loaders pull a second copy otherwise → "Multiple instances of Three.js" warning and broken `instanceof` checks.
+- Model instances clone shared cached templates; never dispose entity/prop group children (only detach) or you corrupt the template cache for future regenerations.
+- Don't try to re-add skeletal animation for NPCs with the current assets — the character meshes have no skeleton and the animation clips have no mesh (see Architecture decisions). Adding a mixer just spams "PropertyBinding: No target node found" warnings and animates nothing.
 
 ## Pointers
 

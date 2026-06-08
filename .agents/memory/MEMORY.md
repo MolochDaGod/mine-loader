@@ -1,2 +1,3 @@
 - [Voxel Realms game](voxel-realms.md) — Minecraft-style THREE.js game in artifacts/voxelcraft + AI NPC chat backend; key invariants & layout.
 - [WebGL in test/headless](webgl-headless.md) — runTest/screenshot headless browser has no WebGL; engine has a graceful fallback, don't treat as a bug.
+- [Voxel model assets](voxel-model-assets.md) — Synty/MagicaVoxel FBX/OBJ loading & placement; NPCs are static (char meshes have no skeleton, anim clips have no mesh — can't retarget); dedupe `three` in Vite.

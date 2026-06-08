@@ -1,4 +1,10 @@
 import * as THREE from "three";
+import {
+  CHARACTERS,
+  PROPS,
+  getTemplate,
+  instantiate,
+} from "./modelLibrary";
 
 /* =====================================================
    CONSTANTS & DEFAULTS
@@ -422,6 +428,20 @@ export class VoxelEngine {
   onStream?: StreamCb;
   onReady?: () => void;
 
+  // model entities/props
+  private entityGroup: THREE.Group | null = null;
+  private propGroup: THREE.Group | null = null;
+  private patrols: {
+    holder: THREE.Group;
+    cx: number;
+    cz: number;
+    baseY: number;
+    radius: number;
+    speed: number;
+    phase: number;
+  }[] = [];
+  private modelsToken = { id: 0 };
+
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
     this.canvas = canvas;
@@ -465,6 +485,11 @@ export class VoxelEngine {
 
     this.cloudGroup = new THREE.Group();
     this.scene.add(this.cloudGroup);
+
+    this.entityGroup = new THREE.Group();
+    this.scene.add(this.entityGroup);
+    this.propGroup = new THREE.Group();
+    this.scene.add(this.propGroup);
 
     this.attachControls();
     this.resize();
@@ -794,8 +819,16 @@ export class VoxelEngine {
     const pBase = this.makeNoise(seed);
     const pDetail = this.makeNoise(seed + 7331);
     const pRidge = this.makeNoise(seed + 31337);
+    // extra noise fields for biomes + caves
+    const pMount = this.makeNoise(seed + 4242);
+    const pBiome = this.makeNoise(seed + 909);
+    const pCaveA = this.makeNoise(seed + 1717);
+    const pCaveB = this.makeNoise(seed + 2828);
+    const pCaveC = this.makeNoise(seed + 3939);
 
     const heights = new Int32Array(CHUNK * CHUNK);
+    // 0..1 strength of mountain uplift per column (used for biomes + props)
+    const mountMask = new Float32Array(CHUNK * CHUNK);
     for (let z = 0; z < CHUNK; z++)
       for (let x = 0; x < CHUNK; x++) {
         const nx = x / CHUNK,
@@ -805,7 +838,12 @@ export class VoxelEngine {
           fbm(pDetail, nx * cfg.dscale + 30, nz * cfg.dscale + 20, Math.min(4, cfg.oct), 2.0, 0.5) * cfg.dmix;
         let ridge = 1 - Math.abs(fbm(pRidge, nx * cfg.rscale + 60, nz * cfg.rscale + 50, 3, 2.0, 0.5) * 2 - 1);
         ridge = Math.pow(ridge, 2) * cfg.rmix;
+        // low-frequency mountain belt: 0 in lowlands, ramps up to 1 in ranges
+        const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
+        const mountain = Math.max(0, (mraw - 0.52) / 0.48);
+        mountMask[z * CHUNK + x] = mountain;
         let h = base * cfg.basemix + detail + ridge;
+        h += mountain * mountain * 0.9; // sharp uplift in mountain belts
         h = Math.pow(Math.max(0, h), cfg.exp);
         heights[z * CHUNK + x] = Math.max(1, Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)));
       }
@@ -814,6 +852,38 @@ export class VoxelEngine {
     const treeLine = Math.round(MAXH * (cfg.treeline / 100));
     const pineLine = Math.round(MAXH * (cfg.pineline / 100));
     const sandLine = Math.round(WATER * (cfg.sandPct / 100));
+
+    /* ---- BIOME MAP (0 plains, 1 forest, 2 mountain, 3 beach) ---- */
+    const beachLine = sandLine + 2; // widened sand band near water
+    const biome = new Uint8Array(CHUNK * CHUNK);
+    for (let z = 0; z < CHUNK; z++)
+      for (let x = 0; x < CHUNK; x++) {
+        const idx = z * CHUNK + x;
+        const h = heights[idx];
+        let b: number;
+        if (h <= beachLine && h > WATER - 1) b = 3; // beach
+        else if (mountMask[idx] > 0.32 || h >= snowLine - 6) b = 2; // mountain
+        else {
+          const bn = fbm(pBiome, (x / CHUNK) * 2.2 + 3, (z / CHUNK) * 2.2 + 11, 3, 2.0, 0.5);
+          b = bn > 0.52 ? 1 : 0; // forest vs plains
+        }
+        biome[idx] = b;
+      }
+
+    /* ---- 3D CAVE FIELD (pseudo-3D from 3 noise slices) ----
+       Returns true where the block should be carved to air, forming
+       connected tunnels (thin iso-band) plus larger caverns. */
+    const caveField = (x: number, y: number, z: number, surfaceH: number): boolean => {
+      const s = 0.07;
+      const ys = y * 0.11;
+      const n = (pCaveA(x * s, z * s) + pCaveB(x * s, ys) + pCaveC(z * s, ys)) / 3;
+      // tunnels: a thin connected sheet through the field
+      const tunnel = Math.abs(n - 0.5) < 0.052;
+      // caverns: sparse rounder pockets, biased deeper underground
+      const depth = Math.min(1, (surfaceH - y) / 24);
+      const cav = pCaveA(x * 0.045 + 50, z * 0.045 + 50) * pCaveB(x * 0.05, y * 0.05 + 20) > 0.62 - depth * 0.15;
+      return tunnel || cav;
+    };
 
     const fullPool: string[] = [];
     const nonPineCounts: Record<string, number> = {
@@ -889,27 +959,31 @@ export class VoxelEngine {
 
     for (let z = 0; z < CHUNK; z++)
       for (let x = 0; x < CHUNK; x++) {
-        const h = heights[z * CHUNK + x];
+        const idx = z * CHUNK + x;
+        const h = heights[idx];
+        const isBeach = biome[idx] === 3;
         const col: number[] = [];
         for (let y = 0; y <= h; y++) {
           let type: string;
           if (y === h) {
-            if (h <= sandLine) type = "sand";
+            if (h <= sandLine || isBeach) type = "sand";
             else if (h >= snowLine) type = "snow";
             else type = "grass";
           } else if (y >= h - 3) {
-            type = h <= sandLine + 1 ? "sand" : "dirt";
+            type = h <= sandLine + 1 || isBeach ? "sand" : "dirt";
           } else if (y >= h - 10) {
             type = "stone";
           } else {
             type = "deep";
           }
+          // carve caves/tunnels (keep a 2-block surface crust + y<=1 bedrock)
+          if (y >= 2 && y <= h - 2 && caveField(x, y, z, h)) continue;
           col.push(y, getTypeId(type));
         }
         if (cfg.showWater && h < WATER) {
           for (let y = h + 1; y <= WATER; y++) col.push(y, getTypeId("water"));
         }
-        colMap[x + z * CHUNK] = col;
+        colMap[idx] = col;
       }
 
     const lrng = PRNG(seed + 555);
@@ -936,7 +1010,53 @@ export class VoxelEngine {
       }
     }
 
-    return { colMap, typeNames, CHUNK, heights, snowLine, treeLine, pineLine, sandLine };
+    /* ---- ZONES: pick village + enemy region centres on suitable land ---- */
+    const zrng = PRNG(seed + 70707);
+    const villages: { x: number; z: number; y: number }[] = [];
+    const enemies: { x: number; z: number; y: number }[] = [];
+    const want = (n: number) => Math.max(1, Math.round((CHUNK / 64) * n));
+    const nVillages = want(1.2);
+    const nEnemies = want(1.6);
+    const far = (list: { x: number; z: number }[], x: number, z: number, d: number) =>
+      list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
+    const minSep = Math.max(12, CHUNK * 0.18);
+    let zattempts = 0;
+    while (villages.length < nVillages && zattempts < 400) {
+      zattempts++;
+      const x = 4 + Math.floor(zrng() * (CHUNK - 8));
+      const z = 4 + Math.floor(zrng() * (CHUNK - 8));
+      const idx = z * CHUNK + x;
+      const h = heights[idx];
+      if (h <= WATER + 1 || biome[idx] === 2 || biome[idx] === 3) continue; // need dry, flat-ish land
+      if (!far(villages, x, z, minSep)) continue;
+      villages.push({ x, z, y: h });
+    }
+    zattempts = 0;
+    while (enemies.length < nEnemies && zattempts < 400) {
+      zattempts++;
+      const x = 4 + Math.floor(zrng() * (CHUNK - 8));
+      const z = 4 + Math.floor(zrng() * (CHUNK - 8));
+      const idx = z * CHUNK + x;
+      const h = heights[idx];
+      if (h <= WATER) continue;
+      if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7)) continue;
+      enemies.push({ x, z, y: h });
+    }
+
+    return {
+      colMap,
+      typeNames,
+      CHUNK,
+      heights,
+      biome,
+      snowLine,
+      treeLine,
+      pineLine,
+      sandLine,
+      WATER,
+      villages,
+      enemies,
+    };
   }
 
   private makeLookup(colMap: number[][], typeNames: string[], CHUNK: number) {
@@ -1434,6 +1554,152 @@ export class VoxelEngine {
   };
 
   /* ---------- GENERATE ---------- */
+  /* ---------- MODEL ENTITIES / PROPS ---------- */
+  private clearWorldModels() {
+    this.modelsToken.id++;
+    this.patrols = [];
+    // NOTE: instances share cached template geometry/materials — only detach,
+    // never dispose, or the shared templates would be corrupted.
+    this.entityGroup?.clear();
+    this.propGroup?.clear();
+  }
+
+  private async populateModels(
+    result: { CHUNK: number; heights: Int32Array; biome: Uint8Array; WATER: number; villages: { x: number; z: number; y: number }[]; enemies: { x: number; z: number; y: number }[] },
+    seed: number,
+  ) {
+    this.clearWorldModels();
+    const myToken = this.modelsToken.id;
+    const CHUNK = result.CHUNK;
+    const { heights, biome } = result;
+    const rng = PRNG(seed + 31415);
+
+    let tmpl: Map<string, Awaited<ReturnType<typeof getTemplate>>>;
+    try {
+      const allDefs = [...CHARACTERS, ...PROPS];
+      const entries = await Promise.all(allDefs.map(async (d) => [d.key, await getTemplate(d)] as const));
+      if (this.modelsToken.id !== myToken || this.disposed) return;
+      tmpl = new Map(entries);
+    } catch {
+      return;
+    }
+
+    const defByKey = (k: string) => [...CHARACTERS, ...PROPS].find((d) => d.key === k);
+    const clampI = (n: number) => Math.max(0, Math.min(CHUNK - 1, Math.round(n)));
+    const yTop = (x: number, z: number) => heights[clampI(z) * CHUNK + clampI(x)] + 1;
+
+    let charCount = 0;
+    let propCount = 0;
+    const MAX_CHARS = 130;
+    const MAX_PROPS = 420;
+
+    const spawnProp = (key: string, x: number, z: number, yaw: number, sJit = 0) => {
+      if (propCount >= MAX_PROPS) return;
+      const def = defByKey(key);
+      const t = tmpl.get(key);
+      if (!def || !t) return;
+      const ix = clampI(x);
+      const iz = clampI(z);
+      if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      const inst = instantiate(def, t);
+      inst.holder.position.set(ix + 0.5, yTop(ix, iz), iz + 0.5);
+      inst.holder.rotation.y = yaw;
+      if (sJit) inst.holder.scale.multiplyScalar(1 + (rng() * 2 - 1) * sJit);
+      this.propGroup!.add(inst.holder);
+      propCount++;
+    };
+
+    const spawnChar = (key: string, x: number, z: number, patrol?: { radius: number; speed: number }) => {
+      if (charCount >= MAX_CHARS) return;
+      const def = defByKey(key);
+      const t = tmpl.get(key);
+      if (!def || !t) return;
+      const ix = clampI(x);
+      const iz = clampI(z);
+      if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      const inst = instantiate(def, t);
+      const y = yTop(ix, iz);
+      inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+      inst.holder.rotation.y = rng() * Math.PI * 2;
+      this.entityGroup!.add(inst.holder);
+      if (patrol)
+        this.patrols.push({
+          holder: inst.holder,
+          cx: ix + 0.5,
+          cz: iz + 0.5,
+          baseY: y,
+          radius: patrol.radius,
+          speed: patrol.speed,
+          phase: rng() * Math.PI * 2,
+        });
+      charCount++;
+    };
+
+    const mountainRocks = ["rock3", "rock10", "rock11", "rock12"];
+
+    // VILLAGES — buildings, lanterns, a chest, and idle villagers
+    for (const v of result.villages) {
+      const nb = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < nb; i++) {
+        const ang = rng() * Math.PI * 2;
+        const r = 3 + rng() * 6;
+        spawnProp("building", v.x + Math.cos(ang) * r, v.z + Math.sin(ang) * r, Math.round(rng() * 4) * (Math.PI / 2), 0.12);
+      }
+      spawnProp("lantern", v.x + 2, v.z, 0);
+      spawnProp("lantern", v.x - 2, v.z + 1, 0);
+      spawnProp("chest", v.x - 1, v.z + 1, rng() * Math.PI * 2);
+      const nv = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < nv; i++) {
+        const ang = rng() * Math.PI * 2;
+        const r = 2 + rng() * 5;
+        spawnChar("villager" + Math.floor(rng() * 6), v.x + Math.cos(ang) * r, v.z + Math.sin(ang) * r);
+      }
+    }
+
+    // ENEMY ZONES — patrolling zombies, an occasional hero, a dungeon cluster
+    let dungeons = 0;
+    for (const e of result.enemies) {
+      const ne = 2 + Math.floor(rng() * 3);
+      for (let i = 0; i < ne; i++) {
+        const ang = rng() * Math.PI * 2;
+        const r = 1 + rng() * 4;
+        spawnChar("zombie", e.x + Math.cos(ang) * r, e.z + Math.sin(ang) * r, {
+          radius: 2 + rng() * 3,
+          speed: 0.4 + rng() * 0.5,
+        });
+      }
+      if (rng() > 0.5) spawnChar("hero", e.x, e.z);
+      if (dungeons < 2) {
+        spawnProp("door_frame", e.x + 3, e.z, 0);
+        spawnProp("pillar", e.x + 3, e.z - 2, 0);
+        spawnProp("pillar", e.x + 3, e.z + 2, 0);
+        spawnProp("knight_statue", e.x + 5, e.z, Math.PI);
+        spawnProp("dungeon_chest", e.x + 4, e.z, 0);
+        dungeons++;
+      }
+    }
+
+    // BIOME SCATTER — palms/boats on beaches, rocks on mountains, sparse plains rocks
+    const step = Math.max(2, Math.floor(CHUNK / 48));
+    for (let z = 2; z < CHUNK - 2; z += step)
+      for (let x = 2; x < CHUNK - 2; x += step) {
+        if (propCount >= MAX_PROPS) break;
+        const idx = z * CHUNK + x;
+        if (heights[idx] <= result.WATER) continue;
+        const b = biome[idx];
+        const j = rng();
+        if (b === 3) {
+          if (j < 0.1) spawnProp("palm", x, z, rng() * Math.PI * 2, 0.18);
+          else if (j < 0.16) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
+          else if (j < 0.185) spawnProp("rowboat", x, z, rng() * Math.PI * 2);
+        } else if (b === 2) {
+          if (j < 0.08) spawnProp(mountainRocks[Math.floor(rng() * mountainRocks.length)], x, z, rng() * Math.PI * 2, 0.25);
+        } else if (b === 0) {
+          if (j < 0.015) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
+        }
+      }
+  }
+
   async generate(seed: number, opts: GenerateOpts = {}) {
     this.renderCancelToken.id++;
     const myToken = this.renderCancelToken.id;
@@ -1459,6 +1725,7 @@ export class VoxelEngine {
     }
     this.worldGroup = new THREE.Group();
     this.scene.add(this.worldGroup);
+    this.clearWorldModels();
 
     this.orb.target.set(CHUNK / 2, this.cfg.waterLvl + 4, CHUNK / 2);
     this.orb.radius = CHUNK * 1.6;
@@ -1491,6 +1758,8 @@ export class VoxelEngine {
 
     this.buildClouds();
     this.applyTOD();
+
+    void this.populateModels(result, seed);
 
     if (tiles.length > 1) {
       for (let ti = 1; ti < tiles.length; ti++) {
@@ -1552,6 +1821,20 @@ export class VoxelEngine {
     this.camera.position.z = orb.target.z + orb.radius * Math.sin(orb.phi) * Math.cos(orb.theta);
     this.camera.lookAt(orb.target);
 
+    // move patrolling characters along a circular path (transform-only; the
+    // bundled meshes have no skeleton, so there is no per-bone animation)
+    if (this.patrols.length) {
+      const t = now * 0.001;
+      for (let i = 0; i < this.patrols.length; i++) {
+        const p = this.patrols[i];
+        const a = p.phase + t * p.speed;
+        p.holder.position.x = p.cx + Math.cos(a) * p.radius;
+        p.holder.position.z = p.cz + Math.sin(a) * p.radius;
+        p.holder.position.y = p.baseY;
+        p.holder.rotation.y = -a + Math.PI / 2;
+      }
+    }
+
     if (this.cfg.cloudSpeed > 0 && this.cloudGroup.children.length > 0) {
       const WORLD = CHUNK_SIZES[this.cfg.chunkIdx];
       this.cloudOffset += this.cfg.cloudSpeed * dt * 6;
@@ -1590,6 +1873,8 @@ export class VoxelEngine {
     window.removeEventListener("mousemove", this.onMouseMove);
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
+    // model instances share cached templates — detach only, don't dispose
+    this.clearWorldModels();
     this.disposeAssets();
     this.renderer.dispose();
   }
