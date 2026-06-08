@@ -10,6 +10,7 @@ import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
 import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
+import { SettingsOverlay } from "@/components/SettingsOverlay";
 import { CombatHUD } from "@/components/CombatHUD";
 import { HOTBAR_SIZE } from "@/lib/items";
 import { Crosshair } from "@/components/Crosshair";
@@ -78,6 +79,7 @@ export default function Game() {
   const [helpOpen, setHelpOpen] = useState(
     () => localStorage.getItem("vr_seen_help") !== "1",
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -262,6 +264,14 @@ export default function Game() {
             <span>{todClock(world.tod)}</span>
             <span className="text-muted-foreground">Day {world.dayCount}</span>
           </div>
+          <button
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            title="Settings"
+            className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
+          >
+            ⚙️
+          </button>
           <button
             onClick={() => setHelpOpen(true)}
             aria-label="How to play"
@@ -473,6 +483,9 @@ export default function Game() {
 
       {/* How-to-play guide (first-run + reopenable via the ? button) */}
       {helpOpen && !loading && <HelpOverlay onClose={closeHelp} />}
+
+      {/* Settings / options (crosshair picker), reopenable via the ⚙️ button */}
+      {settingsOpen && <SettingsOverlay onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
