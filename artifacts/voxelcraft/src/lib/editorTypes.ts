@@ -152,7 +152,7 @@ export function newId(prefix: string): string {
   return `${prefix}_${rnd}`;
 }
 
-/** Placeable terrain blocks (map directly to engine texture keys). */
+/** Placeable blocks (ids map directly to engine texture keys via getTexKey). */
 export const EDITOR_BLOCKS: { id: string; name: string; emoji: string }[] = [
   { id: "grass", name: "Grass", emoji: "🟩" },
   { id: "dirt", name: "Dirt", emoji: "🟫" },
@@ -160,6 +160,19 @@ export const EDITOR_BLOCKS: { id: string; name: string; emoji: string }[] = [
   { id: "sand", name: "Sand", emoji: "🟨" },
   { id: "snow", name: "Snow", emoji: "⬜" },
   { id: "log", name: "Wood", emoji: "🪵" },
+  { id: "woodPlanks", name: "Planks", emoji: "🟫" },
+  { id: "leaves", name: "Leaves", emoji: "🍃" },
+  { id: "brickRed", name: "Red Bricks", emoji: "🧱" },
+  { id: "brickGrey", name: "Stone Bricks", emoji: "🧱" },
+  { id: "brickDark", name: "Dark Bricks", emoji: "🧱" },
+  { id: "brickYellow", name: "Sandstone", emoji: "🟨" },
+  { id: "ice", name: "Ice", emoji: "🧊" },
+  { id: "diamond", name: "Diamond Ore", emoji: "💎" },
+  { id: "coal", name: "Coal Ore", emoji: "⚫" },
+  { id: "question", name: "Question", emoji: "❓" },
+  { id: "exclamation", name: "Exclamation", emoji: "❗" },
+  { id: "blockSquare", name: "Crate", emoji: "📦" },
+  { id: "blockBlank", name: "Blank", emoji: "⬜" },
 ];
 
 export const TRIGGER_EVENTS: { id: TriggerEvent; name: string; emoji: string }[] =

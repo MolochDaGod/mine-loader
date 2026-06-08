@@ -1,5 +1,2 @@
-- [Voxel Realms game](voxel-realms.md) — Minecraft-style THREE.js game in artifacts/voxelcraft + AI NPC chat backend; key invariants & layout.
-- [WebGL in test/headless](webgl-headless.md) — runTest/screenshot headless browser has no WebGL; engine has a graceful fallback, don't treat as a bug.
-- [Voxel model assets](voxel-model-assets.md) — Synty/MagicaVoxel FBX/OBJ loading & placement; NPCs are static (char meshes have no skeleton, anim clips have no mesh — can't retarget); dedupe `three` in Vite.
-- [Voxel render performance](voxel-render-performance.md) — VIEW_DIST drives fog/camera/shadow/zoom; render loop self-pauses during generate via token-aware finally (never stuck paused).
-- [Voxel World Editor + Play mode](voxel-editor.md) — editor/play live in the engine class (EngineMode); dispose() must remove ALL listeners; persist scene with flushScene() not async setScene().
+- [Block texture atlas](block-atlas.md) — block faces come from one pixel-art atlas; identify tiles visually, and getTexKey must fall back to procedural keys when the atlas isn't loaded.
+- [World Editor + Play mode](voxel-editor.md) — editor/play live inside the engine class; dispose() must remove ALL listeners; persist scenes with flushScene() not setScene().

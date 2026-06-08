@@ -500,6 +500,11 @@ export class VoxelEngine {
   private TEX_SIZE = 64;
   private TEXTURES: Record<string, THREE.CanvasTexture> = {};
   private matCache: Record<string, THREE.MeshLambertMaterial> = {};
+  // Pixel-art block atlas (80x80, 5x5 grid of 16px tiles) loaded once and
+  // sliced into per-block face textures. Null until loaded; texturing falls
+  // back to the procedural canvas textures when it isn't available.
+  private blockAtlasImg: HTMLImageElement | null = null;
+  private blockAtlasPromise: Promise<void> | null = null;
   private ambLight: THREE.AmbientLight;
   private sunLight: THREE.DirectionalLight;
   private moonLight: THREE.DirectionalLight;
@@ -695,6 +700,44 @@ export class VoxelEngine {
     const t = new THREE.CanvasTexture(cv);
     t.magFilter = t.minFilter = THREE.NearestFilter;
     return t;
+  }
+
+  /** Load the pixel-art block atlas once (cached). Resolves even on failure so
+   * generate() never blocks — texturing simply stays procedural in that case. */
+  private ensureBlockAtlas(): Promise<void> {
+    if (this.blockAtlasPromise) return this.blockAtlasPromise;
+    this.blockAtlasPromise = new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        this.blockAtlasImg = img;
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = `${import.meta.env.BASE_URL}assets/blocks/atlas.png`;
+    });
+    return this.blockAtlasPromise;
+  }
+
+  /** Slice a 16px tile (atlas column `col`, row `row`) out of the loaded atlas,
+   * scaled up to TEX_SIZE, as a Nearest-filtered CanvasTexture. */
+  private tileTex(col: number, row: number) {
+    const T = this.TEX_SIZE;
+    const TILE = 16;
+    const cv = this.makeCanv(T);
+    const ctx = cv.getContext("2d")!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      this.blockAtlasImg!,
+      col * TILE,
+      row * TILE,
+      TILE,
+      TILE,
+      0,
+      0,
+      T,
+      T,
+    );
+    return this.mkTex(cv);
   }
 
   private buildTextures() {
@@ -987,6 +1030,44 @@ export class VoxelEngine {
     this.mkLeafTex("leavesGolden", 15, [210, 170, 20]);
     this.mkLeafTex("leavesTropical", 16, [30, 170, 120]);
 
+    // Upgrade terrain + add decorative block textures from the pixel-art atlas
+    // (graceful no-op if the atlas image hasn't loaded). Tiles are addressed by
+    // [column, row] in the 5x5 grid (origin top-left).
+    if (this.blockAtlasImg) {
+      const tile: Record<string, [number, number]> = {
+        // terrain (override procedural)
+        grassTop: [1, 3],
+        grassSide: [3, 0],
+        dirt: [2, 0],
+        stone: [2, 1],
+        sand: [3, 1],
+        snow: [0, 4],
+        snowSide: [4, 0],
+        log: [0, 2],
+        // decorative / editor blocks
+        woodPlanks: [1, 2],
+        leaves: [0, 3],
+        brickRed: [3, 2],
+        brickGrey: [4, 1],
+        brickDark: [2, 4],
+        brickYellow: [3, 1],
+        ice: [1, 1],
+        diamond: [1, 0],
+        coal: [0, 0],
+        question: [0, 1],
+        exclamation: [2, 3],
+        blockSquare: [2, 2],
+        blockBlank: [0, 4],
+      };
+      for (const key of Object.keys(tile)) {
+        TEXTURES[key]?.dispose();
+        const [c, r] = tile[key];
+        const t = this.tileTex(c, r);
+        if (key === "stone") t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        TEXTURES[key] = t;
+      }
+    }
+
     Object.keys(TEXTURES).forEach((k) => {
       TEXTURES[k].magFilter = TEXTURES[k].minFilter = THREE.NearestFilter;
     });
@@ -1033,6 +1114,10 @@ export class VoxelEngine {
     if (type.indexOf(":") !== -1) {
       return type.split(":")[1];
     }
+    // Atlas-only texture keys exist only when the pixel-art atlas loaded; when
+    // it didn't, fall back to the closest procedural key so terrain still
+    // renders correctly and placed decorative blocks never go untextured.
+    const atlas = !!this.blockAtlasImg;
     switch (type) {
       case "grass":
         return fi === 2 ? "grassTop" : fi === 3 ? "dirt" : "grassSide";
@@ -1051,7 +1136,34 @@ export class VoxelEngine {
       case "pinelog":
         return fi === 2 || fi === 3 ? "logTop" : "log";
       case "snow":
-        return fi === 2 ? "snow" : fi === 3 ? "dirt" : "grassSide";
+        return fi === 2 ? "snow" : fi === 3 ? "dirt" : atlas ? "snowSide" : "grassSide";
+      // Decorative / editor blocks — uniform texture on every face.
+      case "woodPlanks":
+        return atlas ? "woodPlanks" : "log";
+      case "leaves":
+        return atlas ? "leaves" : "leavesOak";
+      case "brickRed":
+        return atlas ? "brickRed" : "stone";
+      case "brickGrey":
+        return atlas ? "brickGrey" : "stone";
+      case "brickDark":
+        return atlas ? "brickDark" : "deepStone";
+      case "brickYellow":
+        return atlas ? "brickYellow" : "sand";
+      case "ice":
+        return atlas ? "ice" : "water";
+      case "diamond":
+        return atlas ? "diamond" : "stone";
+      case "coal":
+        return atlas ? "coal" : "deepStone";
+      case "question":
+        return atlas ? "question" : "stone";
+      case "exclamation":
+        return atlas ? "exclamation" : "stone";
+      case "blockSquare":
+        return atlas ? "blockSquare" : "log";
+      case "blockBlank":
+        return atlas ? "blockBlank" : "stone";
       default:
         return "stone";
     }
@@ -2376,6 +2488,7 @@ export class VoxelEngine {
     try {
       if (this.onProgress) this.onProgress(0, "BUILDING TEXTURES...");
       await sleep(skipLoading ? 0 : 20);
+      await this.ensureBlockAtlas();
       this.disposeAssets();
       this.matCache = {};
       this.buildTextures();
