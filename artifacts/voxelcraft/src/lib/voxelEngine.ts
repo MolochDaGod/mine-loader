@@ -96,6 +96,11 @@ interface Foe {
   windup: number;
   aoe: boolean;
   aoeRadius: number;
+  // awareness: last position the foe actually saw the player at, plus a memory
+  // timer it keeps pursuing for after losing line of sight.
+  lastSeenX: number;
+  lastSeenZ: number;
+  alert: number;
 }
 
 /* =====================================================
@@ -767,7 +772,9 @@ export class VoxelEngine {
       antialias: false,
       alpha: true,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Cap pixel ratio at 1.5: on hi-DPI/retina screens this is the single
+    // biggest fill-rate win for a voxel game and is visually near-indistinguishable.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -788,8 +795,10 @@ export class VoxelEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xfffde7, 1.2);
     this.sunLight.castShadow = true;
+    // 1024 shadow map (down from 2048): a quarter of the texture memory and
+    // fill cost for a large perf win at this art style's shadow quality.
     this.sunLight.shadow.mapSize.width =
-      this.sunLight.shadow.mapSize.height = 2048;
+      this.sunLight.shadow.mapSize.height = 1024;
     // Keep the shadow frustum tight to the visible range — covering only what the
     // camera can see gives crisper shadows and less GPU work on large worlds.
     this.sunLight.shadow.camera.left = -VIEW_DIST;
@@ -4167,6 +4176,9 @@ export class VoxelEngine {
       windup: isBoss ? 0.8 : 0.55,
       aoe: false,
       aoeRadius: isBoss ? 6 : 0,
+      lastSeenX: holder.position.x,
+      lastSeenZ: holder.position.z,
+      alert: 0,
     };
   }
 
