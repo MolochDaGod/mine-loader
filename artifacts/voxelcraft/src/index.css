@@ -391,3 +391,59 @@
     inset: -1px;
   }
 }
+/* ============================================================
+   Cartoon / "chunky 3D sticker" buttons — playful voxel UI.
+   .btn-pop: solid hard drop-shadow that compresses on press,
+   a springy lift on hover, and a quick squish on click.
+   ============================================================ */
+@layer components {
+  .btn-pop {
+    position: relative;
+    border-width: 2px;
+    border-color: rgba(0, 0, 0, 0.55);
+    border-radius: 0.85rem;
+    box-shadow:
+      0 4px 0 0 rgba(0, 0, 0, 0.45),
+      0 6px 10px -2px rgba(0, 0, 0, 0.35);
+    transition:
+      transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 120ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      filter 120ms ease;
+    will-change: transform;
+  }
+  .btn-pop:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 6px 0 0 rgba(0, 0, 0, 0.45),
+      0 10px 16px -2px rgba(0, 0, 0, 0.4);
+    filter: brightness(1.06) saturate(1.08);
+  }
+  .btn-pop:active {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 0 rgba(0, 0, 0, 0.45),
+      0 2px 4px -1px rgba(0, 0, 0, 0.35);
+    filter: brightness(0.97);
+  }
+  .btn-pop:focus-visible {
+    outline: 3px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  /* Selected/active toggle pill: gets a gentle idle bob so the live
+     mode/tab reads as "alive". */
+  .btn-pop-active {
+    animation: btn-bob 2.4s ease-in-out infinite;
+  }
+  @keyframes btn-bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-2px); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn-pop,
+    .btn-pop:hover,
+    .btn-pop:active { transition: none; }
+    .btn-pop-active { animation: none; }
+  }
+}

@@ -12,7 +12,6 @@ import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { CombatHUD } from "@/components/CombatHUD";
 import { HOTBAR_SIZE } from "@/lib/items";
-import { Button } from "@/components/ui/button";
 import type {
   EditorTool,
   SceneObject,
@@ -209,8 +208,9 @@ export default function Game() {
         onCombat={onCombat}
       />
 
-      {/* Top bar */}
-      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 p-3">
+      {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
+          top padding would otherwise swallow clicks on these buttons. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 p-3 [&_button]:pointer-events-auto [&>div]:pointer-events-auto">
         <div className="flex items-center gap-2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 backdrop-blur">
           <span className="text-lg">🧊</span>
           <div className="leading-tight">
@@ -224,7 +224,7 @@ export default function Game() {
         </div>
         <div className="flex items-center gap-2">
           {/* Mode switcher */}
-          <div className="flex gap-1 rounded-lg border border-card-border bg-card/80 p-1 backdrop-blur">
+          <div className="flex gap-2">
             {(
               [
                 { id: "view", label: "View", icon: "👁️" },
@@ -235,10 +235,10 @@ export default function Game() {
               <button
                 key={m.id}
                 onClick={() => switchMode(m.id)}
-                className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold transition ${
+                className={`btn-pop px-3 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide ${
                   mode === m.id
-                    ? "bg-primary text-primary-foreground"
-                    : "hover:bg-muted"
+                    ? "btn-pop-active bg-primary text-primary-foreground"
+                    : "bg-card text-foreground hover:bg-muted"
                 }`}
               >
                 <span className="mr-1">{m.icon}</span>
@@ -254,22 +254,21 @@ export default function Game() {
             onClick={() => setHelpOpen(true)}
             aria-label="How to play"
             title="How to play"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-card-border bg-card/80 font-mono text-sm font-black backdrop-blur transition hover:bg-muted"
+            className="btn-pop flex h-9 w-9 items-center justify-center bg-card font-mono text-base font-black text-foreground hover:bg-muted"
           >
             ?
           </button>
-          <Button
-            size="sm"
-            variant="secondary"
+          <button
             onClick={() => {
               if (liveScene.current) flushScene(liveScene.current);
               else saveGame();
               logout();
               navigate("/");
             }}
+            className="btn-pop bg-destructive px-3.5 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide text-destructive-foreground"
           >
             Exit
-          </Button>
+          </button>
         </div>
       </div>
 
@@ -331,15 +330,15 @@ export default function Game() {
             />
           ) : (
             <>
-              <div className="flex gap-1 rounded-lg border border-card-border bg-card/80 p-1 backdrop-blur">
+              <div className="flex gap-2">
                 {TABS.map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setTab(t.id)}
-                    className={`relative flex-1 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
+                    className={`btn-pop relative flex-1 px-2 py-2 text-xs font-black uppercase tracking-wide ${
                       tab === t.id
-                        ? "bg-primary text-primary-foreground"
-                        : "hover:bg-muted"
+                        ? "btn-pop-active bg-primary text-primary-foreground"
+                        : "bg-card text-foreground hover:bg-muted"
                     }`}
                   >
                     <span className="mr-1">{t.icon}</span>
