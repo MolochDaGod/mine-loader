@@ -57,6 +57,14 @@ export interface CombatState {
   hurt: boolean;
   dead: boolean;
   boss: CombatBossInfo | null;
+  /** current camera view (drives a small HUD hint) */
+  thirdPerson: boolean;
+  /** a foe is inside the melee cone — turns the crosshair "hot" */
+  aiming: boolean;
+  /** lock-on is engaged */
+  lockOn: boolean;
+  /** name of the locked target (null when not locked) */
+  lockName: string | null;
 }
 
 type FoeState =
@@ -776,6 +784,22 @@ export class VoxelEngine {
   private heldKey: string | null = null;
   private heldToken = 0;
   private heldBob = 0;
+
+  /* ---------- camera view + player avatar (Play mode) ---------- */
+  // "first" = classic FPS eye camera + held view-model; "third" = orbit-behind
+  // camera that shows the animated player avatar. Toggled with V.
+  private camView: "first" | "third" = "third";
+  private camDist = 5.2; // desired third-person follow distance
+  private camDistCur = 5.2; // smoothed distance after terrain collision pull-in
+  // visible animated player body (a tinted box_hero), shown in third-person
+  private playerAvatar: THREE.Group | null = null;
+  private playerAnimator: CharacterAnimator | null = null;
+  private playerToken = 0; // guards stale async avatar builds across enter/exit
+  // lock-on targeting: the foe currently locked, an aim flag (a foe is inside the
+  // melee cone), and a ground ring marking the locked target.
+  private lockTarget: Foe | null = null;
+  private aimingFoe = false;
+  private lockMarker: THREE.Mesh | null = null;
 
   /* ---------- souls-style combat (Play mode) ---------- */
   private foes: Foe[] = [];
@@ -4005,6 +4029,222 @@ export class VoxelEngine {
     c.current = next;
   }
 
+  /* ---------- player avatar (visible animated body, Play mode) ---------- */
+
+  /** Build the tinted box_hero avatar that represents the player in third-person.
+   *  Async (template load is cached after generate); guarded by playerToken so a
+   *  build that resolves after we've left Play is discarded. */
+  private async buildPlayerAvatar() {
+    const token = ++this.playerToken;
+    const def = CHARACTERS.find((d) => d.key === "box_hero");
+    if (!def) return;
+    const t = await getTemplate(def);
+    // bail if disposed, left play, or a newer build superseded this one
+    if (!t || this.mode !== "play" || token !== this.playerToken) return;
+    if (this.playerAvatar) return;
+    const inst = instantiate(def, t);
+    if (!inst.mixer || !inst.actions) return;
+    const model = inst.holder.children[0];
+    if (model) model.rotation.y += HUMANOID_FACE_YAW;
+    this.tintHumanoid(inst.holder, "hero", ROLE_TINT.hero);
+    this.entityGroup!.add(inst.holder);
+    this.playerAvatar = inst.holder;
+    this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
+    this.playerAnimator.forceBase("Idle");
+    this.playerAvatar.visible = this.camView === "third";
+  }
+
+  private clearPlayerAvatar() {
+    this.playerToken++;
+    if (this.playerAnimator) {
+      this.playerAnimator.dispose();
+      this.playerAnimator = null;
+    }
+    if (this.playerAvatar) {
+      // shared template materials/geo — detach only, never dispose
+      this.entityGroup?.remove(this.playerAvatar);
+      this.playerAvatar = null;
+    }
+  }
+
+  /** Drive the visible player avatar each play frame: follow the player position,
+   *  face the look direction, and pick a locomotion base (Idle/Walk/Run/Swim).
+   *  Attack/Hit/Death one-shots are fired from the combat methods. */
+  private updatePlayerAvatar(dt: number) {
+    const a = this.playerAvatar;
+    const anim = this.playerAnimator;
+    if (!a || !anim) return;
+    a.visible = this.camView === "third";
+    a.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
+    // face the horizontal look heading (engine convention: rot.y = -ang + PI/2)
+    const ang = Math.atan2(-Math.cos(this.playYaw), -Math.sin(this.playYaw));
+    a.rotation.y = -ang + Math.PI / 2;
+    if (!anim.busy && !this.playDead) {
+      const sp2 =
+        this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
+      if (this.playInWater) anim.setBase(["Swim", "Walk", "Idle"]);
+      else if (sp2 > 45) anim.setBase(["Run", "SwordRun", "Walk"]);
+      else if (sp2 > 0.6) anim.setBase(["Walk", "Run"]);
+      else anim.setBase("Idle");
+    }
+    anim.update(dt);
+  }
+
+  /** Toggle first/third-person. Third-person shows the avatar + hides the held
+   *  view-model; first-person does the reverse. */
+  private toggleCamView() {
+    this.camView = this.camView === "first" ? "third" : "first";
+    if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
+    if (this.playerAvatar) this.playerAvatar.visible = this.camView === "third";
+    this.emitCombat(true);
+  }
+
+  /** Sample the terrain back along the camera boom and clamp the follow distance
+   *  so the third-person camera doesn't clip through hills/ground. */
+  private cameraCollide(
+    pivot: THREE.Vector3,
+    lookDir: THREE.Vector3,
+    maxDist: number,
+  ): number {
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+      const t = (i / steps) * maxDist;
+      const px = pivot.x - lookDir.x * t;
+      const py = pivot.y - lookDir.y * t;
+      const pz = pivot.z - lookDir.z * t;
+      const ground = this.surfaceY(Math.round(px), Math.round(pz));
+      if (py < ground + 0.6) return Math.max(1.6, t - 0.4);
+    }
+    return maxDist;
+  }
+
+  /* ---------- lock-on targeting (Play mode) ---------- */
+
+  /** R: toggle lock-on. If already locked (to a still-valid foe) it releases;
+   *  otherwise it locks the nearest living foe in range with line of sight. */
+  private toggleLockOn() {
+    if (this.mode !== "play" || this.playDead) return;
+    if (
+      this.lockTarget &&
+      this.foes.includes(this.lockTarget) &&
+      this.lockTarget.state !== "dead"
+    ) {
+      this.lockTarget = null;
+      this.emitCombat(true);
+      return;
+    }
+    let best: Foe | null = null;
+    let bestDist = Infinity;
+    for (const f of this.foes) {
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - this.playPos.x;
+      const dz = f.holder.position.z - this.playPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 30) continue;
+      if (
+        !this.hasLineOfSight(
+          this.playPos.x,
+          this.playPos.z,
+          f.holder.position.x,
+          f.holder.position.z,
+        )
+      )
+        continue;
+      if (d < bestDist) {
+        bestDist = d;
+        best = f;
+      }
+    }
+    this.lockTarget = best;
+    this.emitCombat(true);
+  }
+
+  /** Shortest-arc angular lerp (handles the ±PI wrap). */
+  private lerpAngle(a: number, b: number, t: number): number {
+    let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return a + d * t;
+  }
+
+  /** Keep the locked target valid and steer the player's yaw/pitch toward it so
+   *  the camera frames it and melee aim tracks it. Cleared when the foe dies or
+   *  leaves range. */
+  private updateLockOn(dt: number) {
+    const f = this.lockTarget;
+    if (!f) return;
+    if (f.state === "dead" || !this.foes.includes(f)) {
+      this.lockTarget = null;
+      return;
+    }
+    const dx = f.holder.position.x - this.playPos.x;
+    const dz = f.holder.position.z - this.playPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 34) {
+      this.lockTarget = null;
+      return;
+    }
+    // yaw so the player's forward (-sin yaw, -cos yaw) points at the target
+    const desiredYaw = Math.atan2(-dx, -dz);
+    this.playYaw = this.lerpAngle(this.playYaw, desiredYaw, Math.min(1, dt * 8));
+    // gently pitch toward the target's torso
+    const dy = f.holder.position.y + 1.2 - (this.playPos.y + PLAYER_EYE);
+    const desiredPitch = Math.atan2(dy, Math.max(0.5, dist));
+    this.playPitch = THREE.MathUtils.clamp(
+      this.lerpAngle(this.playPitch, desiredPitch, Math.min(1, dt * 6)),
+      -1.2,
+      1.2,
+    );
+  }
+
+  /** True when a living foe sits inside the melee reach + swing arc (drives the
+   *  crosshair "can hit" feedback). */
+  private computeAiming(): boolean {
+    const fx = -Math.sin(this.playYaw);
+    const fz = -Math.cos(this.playYaw);
+    for (const f of this.foes) {
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - this.playPos.x;
+      const dz = f.holder.position.z - this.playPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > ATTACK_REACH + (f.isBoss ? 1.5 : 0)) continue;
+      if (dist > 0.001) {
+        const dot = (dx / dist) * fx + (dz / dist) * fz;
+        if (dot < ATTACK_ARC) continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Position + show the lock-on ground ring under the locked target. */
+  private updateLockMarker() {
+    if (!this.lockTarget) {
+      if (this.lockMarker) this.lockMarker.visible = false;
+      return;
+    }
+    if (!this.lockMarker) {
+      const geo = new THREE.RingGeometry(0.6, 0.78, 32);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffd24a,
+        transparent: true,
+        opacity: 0.85,
+        depthTest: false,
+        side: THREE.DoubleSide,
+      });
+      this.lockMarker = new THREE.Mesh(geo, mat);
+      this.lockMarker.rotation.x = -Math.PI / 2;
+      this.lockMarker.renderOrder = 999;
+      this.scene.add(this.lockMarker);
+    }
+    const f = this.lockTarget;
+    this.lockMarker.visible = true;
+    this.lockMarker.position.set(
+      f.holder.position.x,
+      f.holder.position.y + 0.08,
+      f.holder.position.z,
+    );
+  }
+
   private enterPlay(from: EngineMode) {
     // Snapshot the editor context so exiting Play restores exactly where the
     // player left off (camera/orbit + current selection), not a reset world.
@@ -4064,6 +4304,11 @@ export class VoxelEngine {
     this.boatSpeed = 0;
     this.lastPrompt = null;
     this.onPrompt?.(null);
+    this.lockTarget = null;
+    this.aimingFoe = false;
+    this.camDistCur = this.camDist;
+    if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
+    void this.buildPlayerAvatar();
     this.buildFoes();
     this.canvas.requestPointerLock?.();
     if (this.onModeChange) this.onModeChange("play");
@@ -4083,6 +4328,10 @@ export class VoxelEngine {
     this.playInWater = false;
     this.lastPrompt = null;
     this.onPrompt?.(null);
+    this.lockTarget = null;
+    this.aimingFoe = false;
+    if (this.lockMarker) this.lockMarker.visible = false;
+    this.clearPlayerAvatar();
     this.clearFoes();
     // Only rebuild authored objects if Play actually moved or spawned them.
     // When nothing changed this skip keeps the editor/play loop instant.
@@ -4123,6 +4372,11 @@ export class VoxelEngine {
       this.toggleBoat();
       return;
     }
+    if (k === "v") {
+      // swap first/third-person camera
+      this.toggleCamView();
+      return;
+    }
     if (!this.playDead && !this.mountedBoat) {
       if (k === "f") {
         this.tryParry();
@@ -4130,6 +4384,10 @@ export class VoxelEngine {
       }
       if (k === "q") {
         this.tryDodge();
+        return;
+      }
+      if (k === "r") {
+        this.toggleLockOn();
         return;
       }
     }
@@ -4214,18 +4472,39 @@ export class VoxelEngine {
       this.playPos.set(this.playPos.x, y, this.playPos.z);
       this.playVel.set(0, 0, 0);
     }
+    // keep the locked target valid + steer the look toward it before placing the
+    // camera, so both the camera framing and melee aim track it
+    this.updateLockOn(dt);
     const eye = this.playPos.clone();
     eye.y += PLAYER_EYE;
-    this.camera.position.copy(eye);
     const dir = new THREE.Vector3(
       -Math.sin(this.playYaw) * Math.cos(this.playPitch),
       Math.sin(this.playPitch),
       -Math.cos(this.playYaw) * Math.cos(this.playPitch),
     );
-    this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    if (this.camView === "third") {
+      // orbit the camera behind the head along the look direction, pulled in by
+      // terrain so it never clips through the world
+      const dist = this.cameraCollide(eye, dir, this.camDist);
+      this.camDistCur += (dist - this.camDistCur) * Math.min(1, dt * 12);
+      this.camera.position.set(
+        eye.x - dir.x * this.camDistCur,
+        eye.y - dir.y * this.camDistCur + 0.4,
+        eye.z - dir.z * this.camDistCur,
+      );
+      this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    } else {
+      this.camera.position.copy(eye);
+      this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    }
+    // drive the visible player avatar (third-person body)
+    this.updatePlayerAvatar(dt);
+    // crosshair feedback + lock-on marker
+    this.aimingFoe = this.computeAiming();
+    this.updateLockMarker();
     // position the held view-model in the lower-right of view, with a subtle
     // walking bob when moving on the ground
-    if (this.heldHolder) {
+    if (this.heldHolder && this.camView === "first") {
       if (this.playAttackT > 0) {
         // overhead chop: 0->1 progress drives a quick down-and-up arc
         const prog = 1 - this.playAttackT / ATTACK_DUR;
@@ -4363,6 +4642,10 @@ export class VoxelEngine {
     );
     this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
     if (this.heldHolder) this.heldHolder.visible = false;
+    // hide the on-foot avatar while rowing (the boat is the visible body)
+    if (this.playerAvatar) this.playerAvatar.visible = false;
+    this.aimingFoe = false;
+    this.updateLockMarker();
     this.updateFoes(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
@@ -4754,6 +5037,11 @@ export class VoxelEngine {
     this.playStamina -= ATTACK_COST;
     this.playAttackT = ATTACK_DUR;
     this.playAttackHit = false;
+    // avatar swing (third-person body); fit the clip to the swing window
+    this.playerAnimator?.playOnce(["SwordAttack", "GreatSword", "Punch"], {
+      fit: ATTACK_DUR,
+      fade: 0.08,
+    });
     // the swing is loud — nearby foes notice and start investigating
     this.wakeFoes(this.playPos.x, this.playPos.z, 14);
     this.emitCombat(true);
@@ -4879,13 +5167,17 @@ export class VoxelEngine {
     if (this.playHealth <= 0) {
       this.playDead = true;
       this.playRespawnT = 2.6;
+      this.lockTarget = null;
+      this.playerAnimator?.playOnce("Death", { hold: true, fade: 0.15 });
       // dying boots the player out of any boat so death/respawn isn't overridden
       // by the mounted-camera path the next frame
       if (this.mountedBoat) {
         this.mountedBoat = null;
         this.boatSpeed = 0;
-        if (this.heldHolder) this.heldHolder.visible = true;
+        if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
       }
+    } else {
+      this.playerAnimator?.playOnce("Hit", { fade: 0.1 });
     }
     this.emitCombat(true);
   }
@@ -4905,6 +5197,10 @@ export class VoxelEngine {
     this.playDodgeT = 0;
     this.playAttackT = 0;
     this.playParryT = 0;
+    this.lockTarget = null;
+    this.camDistCur = this.camDist;
+    // recover the avatar from a clamped Death pose back to a standing Idle
+    this.playerAnimator?.forceBase("Idle");
     this.buildFoes(); // revive the arena for another attempt
     this.emitCombat(true);
   }
@@ -4997,6 +5293,10 @@ export class VoxelEngine {
       hurt: this.playHurtT > 0,
       dead: this.playDead,
       boss,
+      thirdPerson: this.camView === "third",
+      aiming: this.aimingFoe,
+      lockOn: this.lockTarget !== null,
+      lockName: this.lockTarget ? this.lockTarget.name : null,
     });
   }
 
@@ -5245,6 +5545,12 @@ export class VoxelEngine {
       (this.bossRing.material as THREE.Material).dispose();
       this.bossRing = null;
     }
+    if (this.lockMarker) {
+      this.lockMarker.geometry.dispose();
+      (this.lockMarker.material as THREE.Material).dispose();
+      this.lockMarker = null;
+    }
+    this.clearPlayerAvatar();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
     // model instances share cached templates — detach only, don't dispose

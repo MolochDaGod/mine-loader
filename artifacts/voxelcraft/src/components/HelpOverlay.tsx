@@ -51,6 +51,8 @@ const SECTIONS: Section[] = [
       { keys: "Left-click", label: "Attack (uses stamina)" },
       { keys: "F", label: "Parry — negates a blow & staggers" },
       { keys: "Q", label: "Dodge-roll (i-frames)" },
+      { keys: "V", label: "Toggle first / third-person view" },
+      { keys: "R", label: "Lock onto / release nearest enemy" },
       { keys: "1–9 / Wheel", label: "Switch hotbar item" },
     ],
   },

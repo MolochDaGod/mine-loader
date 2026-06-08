@@ -283,13 +283,36 @@ export default function Game() {
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (
         <>
+          {/* crosshair — turns hot (red) when an enemy is inside the swing arc */}
           <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-4 w-4 -translate-x-1/2 -translate-y-1/2">
-            <div className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-white/70" />
-            <div className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-white/70" />
+            <div
+              className={`absolute left-1/2 top-0 h-full w-px -translate-x-1/2 transition-colors ${
+                combat?.aiming ? "bg-red-500" : "bg-white/70"
+              }`}
+            />
+            <div
+              className={`absolute top-1/2 left-0 h-px w-full -translate-y-1/2 transition-colors ${
+                combat?.aiming ? "bg-red-500" : "bg-white/70"
+              }`}
+            />
+            {combat?.aiming && (
+              <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-red-500" />
+            )}
           </div>
+          {/* lock-on reticle + target name */}
+          {combat?.lockOn && (
+            <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
+              <div className="h-7 w-7 rotate-45 rounded-sm border-2 border-amber-400/90 shadow-[0_0_8px_rgba(251,191,36,0.6)]" />
+              {combat.lockName && (
+                <div className="absolute left-1/2 top-8 -translate-x-1/2 whitespace-nowrap rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                  🔒 {combat.lockName}
+                </div>
+              )}
+            </div>
+          )}
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            WASD move · Mouse look · Click attack · F parry · Q dodge · Space
-            jump/swim · E boat
+            WASD move · Mouse look · Click attack · F parry · Q dodge · R lock-on
+            · V view · Space jump/swim · E boat
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">
