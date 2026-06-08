@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHARACTERS, PROPS, getTemplate, instantiate } from "./modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, getTemplate, instantiate } from "./modelLibrary";
 import {
   cloneScene,
   newId,
@@ -543,6 +543,27 @@ export class VoxelEngine {
     speed: number;
     phase: number;
   }[] = [];
+  // Animated wandering wildlife (GLB animals). Each owns an AnimationMixer and
+  // a simple roam state machine (idle <-> walk within a home radius).
+  private critters: {
+    holder: THREE.Group;
+    mixer: THREE.AnimationMixer;
+    actions: Record<string, THREE.AnimationAction>;
+    current: THREE.AnimationAction | null;
+    homeX: number;
+    homeZ: number;
+    roam: number;
+    speed: number;
+    dir: number;
+    state: "idle" | "walk";
+    timer: number;
+  }[] = [];
+  // Mixers for animals placed via the editor (authored NPCs); rebuilt by
+  // respawnAuthored, ticked alongside critters in the render loop.
+  private authoredMixers: THREE.AnimationMixer[] = [];
+  // Bumped on each respawnAuthored() so stale async spawns (whose getTemplate
+  // resolved after a newer reset) can detect they're outdated and bail.
+  private authoredToken = { id: 0 };
   private modelsToken = { id: 0 };
 
   // render-loop power saving
@@ -2294,6 +2315,8 @@ export class VoxelEngine {
   private clearWorldModels() {
     this.modelsToken.id++;
     this.patrols = [];
+    for (const c of this.critters) c.mixer.stopAllAction();
+    this.critters = [];
     // NOTE: instances share cached template geometry/materials — only detach,
     // never dispose, or the shared templates would be corrupted.
     this.entityGroup?.clear();
@@ -2319,7 +2342,7 @@ export class VoxelEngine {
 
     let tmpl: Map<string, Awaited<ReturnType<typeof getTemplate>>>;
     try {
-      const allDefs = [...CHARACTERS, ...PROPS];
+      const allDefs = [...CHARACTERS, ...PROPS, ...ANIMALS];
       const entries = await Promise.all(
         allDefs.map(async (d) => [d.key, await getTemplate(d)] as const),
       );
@@ -2330,7 +2353,7 @@ export class VoxelEngine {
     }
 
     const defByKey = (k: string) =>
-      [...CHARACTERS, ...PROPS].find((d) => d.key === k);
+      [...CHARACTERS, ...PROPS, ...ANIMALS].find((d) => d.key === k);
     const clampI = (n: number) =>
       Math.max(0, Math.min(CHUNK - 1, Math.round(n)));
     const yTop = (x: number, z: number) =>
@@ -2394,6 +2417,42 @@ export class VoxelEngine {
       charCount++;
     };
 
+    let animalCount = 0;
+    const MAX_ANIMALS = 70;
+    const spawnAnimal = (key: string, x: number, z: number) => {
+      if (animalCount >= MAX_ANIMALS || charCount >= MAX_CHARS) return;
+      const def = defByKey(key);
+      const t = tmpl.get(key);
+      if (!def || !t) return;
+      const ix = clampI(x);
+      const iz = clampI(z);
+      if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      const inst = instantiate(def, t);
+      if (!inst.mixer || !inst.actions) return; // not an animated model
+      const y = yTop(ix, iz);
+      inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+      inst.holder.rotation.y = rng() * Math.PI * 2;
+      this.entityGroup!.add(inst.holder);
+      const idle =
+        inst.actions["Idle"] ?? Object.values(inst.actions)[0] ?? null;
+      if (idle) idle.play();
+      this.critters.push({
+        holder: inst.holder,
+        mixer: inst.mixer,
+        actions: inst.actions,
+        current: idle,
+        homeX: ix + 0.5,
+        homeZ: iz + 0.5,
+        roam: 4 + rng() * 5,
+        speed: 0.8 + rng() * 0.9,
+        dir: rng() * Math.PI * 2,
+        state: "idle",
+        timer: 1 + rng() * 3,
+      });
+      animalCount++;
+      charCount++;
+    };
+
     const mountainRocks = ["rock3", "rock10", "rock11", "rock12"];
 
     // VILLAGES — buildings, lanterns, a chest, and idle villagers
@@ -2423,6 +2482,11 @@ export class VoxelEngine {
           v.z + Math.sin(ang) * r,
         );
       }
+      // domestic pets + livestock wander around each village
+      spawnAnimal(rng() > 0.5 ? "cat" : "dog", v.x + 2, v.z - 2);
+      spawnAnimal("chicken", v.x - 2, v.z + 2);
+      if (rng() > 0.4) spawnAnimal(rng() > 0.5 ? "pig" : "sheep", v.x + 3, v.z + 1);
+      if (rng() > 0.6) spawnAnimal("horse", v.x - 3, v.z - 1);
     }
 
     // ENEMY ZONES — patrolling zombies, an occasional hero, a dungeon cluster
@@ -2461,6 +2525,7 @@ export class VoxelEngine {
           if (j < 0.1) spawnProp("palm", x, z, rng() * Math.PI * 2, 0.18);
           else if (j < 0.16) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
           else if (j < 0.185) spawnProp("rowboat", x, z, rng() * Math.PI * 2);
+          else if (j < 0.205) spawnAnimal("chicken", x, z);
         } else if (b === 2) {
           if (j < 0.08)
             spawnProp(
@@ -2470,8 +2535,22 @@ export class VoxelEngine {
               rng() * Math.PI * 2,
               0.25,
             );
+          else if (j < 0.095) spawnAnimal(rng() > 0.5 ? "wolf" : "horse", x, z);
         } else if (b === 0) {
           if (j < 0.015) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
+          // plains/grassland — the main wildlife habitat
+          else if (j < 0.05)
+            spawnAnimal(
+              ["pig", "sheep", "horse", "chicken", "chick"][
+                Math.floor(rng() * 5)
+              ],
+              x,
+              z,
+            );
+        } else if (b === 1) {
+          // forest — woodland critters
+          if (j < 0.035)
+            spawnAnimal(["wolf", "raccoon", "dog", "cat"][Math.floor(rng() * 4)], x, z);
         }
       }
   }
@@ -2711,6 +2790,52 @@ export class VoxelEngine {
         p.holder.position.z = p.cz + Math.sin(a) * p.radius;
         p.holder.position.y = p.baseY;
         p.holder.rotation.y = -a + Math.PI / 2;
+      }
+    }
+
+    // animated wildlife: tick mixers + a simple idle/walk wander state machine
+    if (this.critters.length) {
+      for (let i = 0; i < this.critters.length; i++) {
+        const c = this.critters[i];
+        // skip culled-out animals entirely (no mixer cost off-screen)
+        if (!c.holder.visible) continue;
+        c.mixer.update(dt);
+        c.timer -= dt;
+        if (c.timer <= 0) {
+          if (c.state === "idle") {
+            c.state = "walk";
+            c.timer = 2 + Math.random() * 4;
+            c.dir = Math.random() * Math.PI * 2;
+            // chickens/chicks have "Run" but no "Walk"
+            this.playCritter(c, ["Walk", "Run"]);
+          } else {
+            c.state = "idle";
+            c.timer = 1.5 + Math.random() * 3;
+            this.playCritter(c, ["Idle", "Idle_Eating", "Idle_Peck"]);
+          }
+        }
+        if (c.state === "walk") {
+          const nx = c.holder.position.x + Math.cos(c.dir) * c.speed * dt;
+          const nz = c.holder.position.z + Math.sin(c.dir) * c.speed * dt;
+          // turn back toward home if straying past the roam radius
+          const dx = nx - c.homeX;
+          const dz = nz - c.homeZ;
+          if (dx * dx + dz * dz > c.roam * c.roam) {
+            c.dir = Math.atan2(c.homeZ - c.holder.position.z, c.homeX - c.holder.position.x);
+          } else {
+            c.holder.position.x = nx;
+            c.holder.position.z = nz;
+            c.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+          }
+          c.holder.rotation.y = -c.dir + Math.PI / 2;
+        }
+      }
+    }
+
+    // editor-placed animals only need their mixers advanced (no wander)
+    if (this.authoredMixers.length) {
+      for (let i = 0; i < this.authoredMixers.length; i++) {
+        this.authoredMixers[i].update(dt);
       }
     }
 
@@ -3139,12 +3264,13 @@ export class VoxelEngine {
   }
 
   /* ---------- authored model spawning ---------- */
-  private async spawnAuthoredProp(obj: PropObject) {
+  private async spawnAuthoredProp(obj: PropObject, token?: number) {
     const def = PROPS.find((d) => d.key === obj.model);
     if (!def || !this.authoredGroup) return;
     try {
       const tmpl = await getTemplate(def);
       if (this.disposed || !this.authoredGroup || !tmpl) return;
+      if (token !== undefined && token !== this.authoredToken.id) return;
       const inst = instantiate(def, tmpl);
       const wrap = new THREE.Group();
       wrap.add(inst.holder);
@@ -3159,12 +3285,15 @@ export class VoxelEngine {
     }
   }
 
-  private async spawnAuthoredNpc(obj: NpcObject) {
-    const def = CHARACTERS.find((d) => d.key === obj.model);
+  private async spawnAuthoredNpc(obj: NpcObject, token?: number) {
+    const def =
+      CHARACTERS.find((d) => d.key === obj.model) ??
+      ANIMALS.find((d) => d.key === obj.model);
     if (!def || !this.authoredGroup) return;
     try {
       const tmpl = await getTemplate(def);
       if (this.disposed || !this.authoredGroup || !tmpl) return;
+      if (token !== undefined && token !== this.authoredToken.id) return;
       const inst = instantiate(def, tmpl);
       const wrap = new THREE.Group();
       wrap.add(inst.holder);
@@ -3174,6 +3303,12 @@ export class VoxelEngine {
       wrap.userData.editorId = obj.id;
       wrap.userData.kind = "npc";
       this.authoredGroup.add(wrap);
+      // animated animals: play their idle clip and tick the mixer in the loop
+      if (inst.mixer && inst.actions) {
+        const idle = inst.actions["Idle"] ?? Object.values(inst.actions)[0];
+        if (idle) idle.play();
+        this.authoredMixers.push(inst.mixer);
+      }
     } catch {
       /* asset failed to load — skip */
     }
@@ -3277,9 +3412,14 @@ export class VoxelEngine {
   private async respawnAuthored() {
     if (!this.authoredGroup || !this.scene_) return;
     // clones share cached templates — detach only, never dispose.
+    for (const m of this.authoredMixers) m.stopAllAction();
+    this.authoredMixers = [];
     this.authoredGroup.clear();
-    for (const obj of this.scene_.props) await this.spawnAuthoredProp(obj);
-    for (const obj of this.scene_.npcs) await this.spawnAuthoredNpc(obj);
+    // bump so any in-flight spawn from a previous respawn bails out instead of
+    // re-adding stale wrappers/mixers after this reset.
+    const myToken = ++this.authoredToken.id;
+    for (const obj of this.scene_.props) await this.spawnAuthoredProp(obj, myToken);
+    for (const obj of this.scene_.npcs) await this.spawnAuthoredNpc(obj, myToken);
   }
 
   /* ---------- selection ---------- */
@@ -3437,6 +3577,27 @@ export class VoxelEngine {
     const ix = Math.max(0, Math.min(this.genCHUNK - 1, x));
     const iz = Math.max(0, Math.min(this.genCHUNK - 1, z));
     return this.heights[iz * this.genCHUNK + ix];
+  }
+
+  /** Cross-fade a critter to the first available clip from a preference list.
+     Clip inventories differ (e.g. chickens have Run but no Walk), so callers
+     pass ordered candidates rather than a single name. */
+  private playCritter(
+    c: { actions: Record<string, THREE.AnimationAction>; current: THREE.AnimationAction | null },
+    candidates: string[],
+  ) {
+    let next: THREE.AnimationAction | null = null;
+    for (const name of candidates) {
+      if (c.actions[name]) {
+        next = c.actions[name];
+        break;
+      }
+    }
+    if (!next) next = Object.values(c.actions)[0] ?? null;
+    if (!next || next === c.current) return;
+    next.reset().play();
+    if (c.current) c.current.crossFadeTo(next, 0.25, false);
+    c.current = next;
   }
 
   private enterPlay() {
@@ -3775,6 +3936,8 @@ export class VoxelEngine {
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
     // model instances share cached templates — detach only, don't dispose
+    for (const m of this.authoredMixers) m.stopAllAction();
+    this.authoredMixers = [];
     this.clearWorldModels();
     this.disposeAssets();
     this.renderer.dispose();

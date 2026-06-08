@@ -1,2 +1,3 @@
 - [Block texture atlas](block-atlas.md) — block faces come from one pixel-art atlas; identify tiles visually, and getTexKey must fall back to procedural keys when the atlas isn't loaded.
 - [World Editor + Play mode](voxel-editor.md) — editor/play live inside the engine class; dispose() must remove ALL listeners; persist scenes with flushScene() not setScene().
+- [3D model assets](voxel-model-assets.md) — FBX characters are static (no skeleton, can't animate); GLB animals are self-contained skinned meshes that DO animate via per-clone mixer (set frustumCulled=false).

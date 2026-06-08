@@ -7,10 +7,12 @@ description: How Synty/MagicaVoxel FBX/OBJ assets are loaded, scaled, and placed
 
 Curated assets live in `artifacts/voxelcraft/public/assets/{characters,animations,props,dungeon,weapons}`; loaded/scaled by `src/lib/modelLibrary.ts` and placed by `voxelEngine.ts populateModels()`.
 
-## Hard constraint: NPCs cannot be skeletally animated with the bundled assets
+## The character FBX cannot be skeletally animated — but the GLB animals CAN
 The character FBX (DungeonCrawler `TPose_*`, Apocalypse `Character_Hero`/`Zombie`) are **static meshes with no skeleton** — `strings` shows only `RootNodeL` + mesh-part names, no `Hips/Spine/...` bones. The animation pack FBX (`Idle/Run/Attack/Hit/Death`) are the inverse: full Mixamo-style skeleton tracks but **zero geometry/deformer** (no mesh).
 **Why:** the two can't retarget onto each other. Attaching an `AnimationMixer` + clip to a character just emits dozens of `THREE.PropertyBinding: No target node found for track: Hips.position` warnings and animates nothing.
-**How to apply:** keep NPCs as static posed meshes. "Movement" (enemy patrols) is transform-only — translate the holder along a path in the render loop. Don't reintroduce mixers/`loadAnimations` unless the assets are replaced with rigged characters that share the clip skeleton names.
+**How to apply:** keep the FBX NPCs as static posed meshes. Their "movement" (enemy patrols) is transform-only — translate the holder along a path in the render loop. Don't reintroduce mixers for them.
+
+**The GLB animals are different** (`public/assets/animals/*.glb`: Cat/Dog/Pig/Sheep/Horse/Wolf/Raccoon/Chicken/Chick). Each is ONE skinned mesh that ships its OWN clips embedded (mammals: Death/Headbutt/Idle/Idle_Eating/Jump_Loop/Jump_Start/Run/Walk; Chicken: Attack/Death/Idle/Idle_Peck/Run) and its own embedded PNG texture. Because mesh+skeleton+clips travel together in one file, a per-clone `AnimationMixer` works. `instantiate()` returns `{holder, mixer?, actions?}` (mixer/actions present only when `template.animations.length`). `SkeletonUtils.clone` is skinned-safe and clips are name-based, so each clone gets independent actions. **Must set `frustumCulled=false` on the skinned meshes** — bind-pose bounds make THREE wrongly cull animated animals; distance culling is done manually instead.
 
 ## Loading/scaling/placement rules
 - Templates are loaded once and cached by key; each placement is a clone (`SkeletonUtils.clone`). Clones **share** the template's geometry/materials.

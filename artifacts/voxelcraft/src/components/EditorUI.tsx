@@ -10,7 +10,7 @@ import {
   type NpcBehavior,
   type TriggerEvent,
 } from "@/lib/editorTypes";
-import { CHARACTERS, PROPS } from "@/lib/modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS } from "@/lib/modelLibrary";
 import { NPC_DEFS } from "@/lib/npcs";
 import { Button } from "@/components/ui/button";
 
@@ -157,7 +157,7 @@ export function EditorUI({ engine, tool, setTool, selected, rev }: Props) {
       )}
       {tool === "placeNpc" && (
         <Palette title="NPC Model">
-          {CHARACTERS.map((c) => (
+          {[...CHARACTERS, ...ANIMALS].map((c) => (
             <PaletteItem
               key={c.key}
               active={npcModel === c.key}

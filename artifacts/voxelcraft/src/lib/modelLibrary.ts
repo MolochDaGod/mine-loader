@@ -2,23 +2,26 @@ import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 /* =====================================================
    MODEL LIBRARY
-   Loads Synty-style FBX/OBJ assets, normalises them to the
-   voxel block scale (1 voxel = 1 world unit), caches the
-   templates, and instantiates animated/static clones.
+   Loads Synty-style FBX/OBJ assets and glTF (GLB) animals,
+   normalises them to the voxel block scale (1 voxel = 1 world
+   unit), caches the templates, and instantiates animated/static
+   clones. GLB animals carry skeletal animation clips (Walk/Idle/
+   Run/...), so their instances expose an AnimationMixer.
 ===================================================== */
 
 const ASSET_BASE = `${import.meta.env.BASE_URL}assets/`;
 
-export type ModelKind = "character" | "prop";
+export type ModelKind = "character" | "prop" | "animal";
 
 export interface ModelDef {
   key: string;
   kind: ModelKind;
-  format: "fbx" | "obj";
+  format: "fbx" | "obj" | "glb";
   /** subfolder under /assets and the file name */
   dir: string;
   file: string;
@@ -35,6 +38,8 @@ interface Template {
   raw: THREE.Object3D;
   scale: number;
   offset: THREE.Vector3;
+  /** skeletal animation clips (GLB animals); empty for static models */
+  animations: THREE.AnimationClip[];
 }
 
 /* ---------- CATALOG ---------- */
@@ -71,6 +76,20 @@ export const PROPS: ModelDef[] = [
   { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
 ];
 
+/* Animated GLB animals (skeletal; carry Walk/Idle/Run/... clips). Placed as
+   wandering wildlife and available in the editor's NPC palette. */
+export const ANIMALS: ModelDef[] = [
+  { key: "pig", kind: "animal", format: "glb", dir: "animals", file: "Pig.glb", targetHeight: 1.4 },
+  { key: "sheep", kind: "animal", format: "glb", dir: "animals", file: "Sheep.glb", targetHeight: 1.6 },
+  { key: "horse", kind: "animal", format: "glb", dir: "animals", file: "Horse.glb", targetHeight: 2.6 },
+  { key: "cat", kind: "animal", format: "glb", dir: "animals", file: "Cat.glb", targetHeight: 0.9 },
+  { key: "dog", kind: "animal", format: "glb", dir: "animals", file: "Dog.glb", targetHeight: 1.3 },
+  { key: "wolf", kind: "animal", format: "glb", dir: "animals", file: "Wolf.glb", targetHeight: 1.5 },
+  { key: "raccoon", kind: "animal", format: "glb", dir: "animals", file: "Raccoon.glb", targetHeight: 1.0 },
+  { key: "chicken", kind: "animal", format: "glb", dir: "animals", file: "Chicken.glb", targetHeight: 1.0 },
+  { key: "chick", kind: "animal", format: "glb", dir: "animals", file: "Chick.glb", targetHeight: 0.5 },
+];
+
 const templateCache = new Map<string, Promise<Template | null>>();
 const textureCache = new Map<string, THREE.Texture>();
 
@@ -103,14 +122,22 @@ function pixelateTextures(obj: THREE.Object3D) {
   });
 }
 
-async function loadRaw(def: ModelDef): Promise<{ obj: THREE.Object3D }> {
+async function loadRaw(
+  def: ModelDef,
+): Promise<{ obj: THREE.Object3D; animations: THREE.AnimationClip[] }> {
   const dirUrl = `${ASSET_BASE}${def.dir}/`;
+  if (def.format === "glb") {
+    const loader = new GLTFLoader();
+    loader.setPath(dirUrl);
+    const gltf = await loader.loadAsync(def.file);
+    return { obj: gltf.scene, animations: gltf.animations ?? [] };
+  }
   if (def.format === "fbx") {
     const loader = new FBXLoader();
     loader.setPath(dirUrl);
     loader.setResourcePath(dirUrl);
     const obj = await loader.loadAsync(def.file);
-    return { obj };
+    return { obj, animations: [] };
   }
   // OBJ + sibling MTL
   const mtlName = def.file.replace(/\.obj$/i, ".mtl");
@@ -127,12 +154,12 @@ async function loadRaw(def: ModelDef): Promise<{ obj: THREE.Object3D }> {
   objLoader.setPath(dirUrl);
   if (materials) objLoader.setMaterials(materials);
   const obj = await objLoader.loadAsync(def.file);
-  return { obj };
+  return { obj, animations: [] };
 }
 
 async function loadTemplate(def: ModelDef): Promise<Template | null> {
   try {
-    const { obj } = await loadRaw(def);
+    const { obj, animations } = await loadRaw(def);
 
     if (def.paletteOverride) {
       const tex = loadPaletteTexture(def.dir, def.paletteOverride);
@@ -169,7 +196,7 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     // offset (in scaled world units) that puts the base at y=0 and centres x/z
     const offset = new THREE.Vector3(-center.x * scale, -box.min.y * scale, -center.z * scale);
 
-    return { raw: obj, scale, offset };
+    return { raw: obj, scale, offset, animations };
   } catch {
     return null;
   }
@@ -181,13 +208,18 @@ export function getTemplate(def: ModelDef): Promise<Template | null> {
 }
 
 /* ---------- INSTANTIATION ----------
-   NOTE: the bundled character meshes are static (no skeleton) and the bundled
-   animation clips are skeleton-only (no mesh), so the two cannot be retargeted
-   onto each other. Characters are therefore placed as static posed meshes;
-   motion (e.g. enemy patrols) is driven by transforming the holder, not by a
-   skeletal mixer. */
+   NOTE: the bundled FBX character meshes are static (no skeleton) and their
+   bundled animation clips are skeleton-only (no mesh), so the two cannot be
+   retargeted onto each other — those characters are placed as static posed
+   meshes and any motion is driven by transforming the holder.
+   GLB animals, by contrast, ARE skinned and ship their own clips, so their
+   instances expose an AnimationMixer + named actions for real animation. */
 export interface Instance {
   holder: THREE.Group;
+  /** present only for animated (GLB) models */
+  mixer?: THREE.AnimationMixer;
+  /** clip name -> action (e.g. "Walk", "Idle", "Run") */
+  actions?: Record<string, THREE.AnimationAction>;
 }
 
 export function instantiate(def: ModelDef, template: Template): Instance {
@@ -198,5 +230,19 @@ export function instantiate(def: ModelDef, template: Template): Instance {
   model.position.copy(template.offset);
   if (def.yaw) holder.rotation.y = def.yaw;
   holder.add(model);
+
+  if (template.animations.length) {
+    // Skinned meshes' bind-pose bounds make THREE's frustum cull wrongly hide
+    // animated animals; we do our own distance culling, so disable it here.
+    model.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+    });
+    const mixer = new THREE.AnimationMixer(model);
+    const actions: Record<string, THREE.AnimationAction> = {};
+    for (const clip of template.animations) {
+      actions[clip.name] = mixer.clipAction(clip);
+    }
+    return { holder, mixer, actions };
+  }
   return { holder };
 }
