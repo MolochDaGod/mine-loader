@@ -9,6 +9,7 @@ import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
 import { EditorUI } from "@/components/EditorUI";
+import { HelpOverlay } from "@/components/HelpOverlay";
 import { HOTBAR_SIZE } from "@/lib/items";
 import { Button } from "@/components/ui/button";
 import type {
@@ -63,6 +64,15 @@ export default function Game() {
   const [sceneRev, setSceneRev] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Show the how-to-play guide automatically on a player's first visit.
+  const [helpOpen, setHelpOpen] = useState(
+    () => localStorage.getItem("vr_seen_help") !== "1",
+  );
+
+  const closeHelp = () => {
+    setHelpOpen(false);
+    localStorage.setItem("vr_seen_help", "1");
+  };
   // The latest scene from the engine — persisted to the game save on exit.
   const liveScene = useRef(scene);
 
@@ -216,6 +226,14 @@ export default function Game() {
             <span>{todClock(world.tod)}</span>
             <span className="text-muted-foreground">Day {world.dayCount}</span>
           </div>
+          <button
+            onClick={() => setHelpOpen(true)}
+            aria-label="How to play"
+            title="How to play"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-card-border bg-card/80 font-mono text-sm font-black backdrop-blur transition hover:bg-muted"
+          >
+            ?
+          </button>
           <Button
             size="sm"
             variant="secondary"
@@ -363,6 +381,9 @@ export default function Game() {
           </div>
         </div>
       )}
+
+      {/* How-to-play guide (first-run + reopenable via the ? button) */}
+      {helpOpen && !loading && <HelpOverlay onClose={closeHelp} />}
     </div>
   );
 }
