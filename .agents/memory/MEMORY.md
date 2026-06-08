@@ -1,3 +1,1 @@
-- [Play-mode dual update loops](voxel-play-update-loops.md) — boating early-returns out of updatePlay into updateBoat; per-frame sims that must run in both (e.g. updateProjectiles) belong in BOTH or they freeze in one mode.
-- [Third-person honest aim](voxel-thirdperson-aim.md) — over-the-shoulder offset goes on camera pos AND lookAt target; aim uses camera center ray (aimPoint/aimForward), not playYaw.
-- [Cloud texture ownership](cloud-texture-ownership.md) — clouds share one engine-owned CanvasTexture; materials dispose per rebuild but the texture frees only at engine teardown (Material.dispose doesn't free .map).
+- [Voxel underground realm](voxel-underground.md) — negative-Y world (bedrock floor, lava, dungeons, Y-pinned foes) plumbing rules + fluid/camera invariants.

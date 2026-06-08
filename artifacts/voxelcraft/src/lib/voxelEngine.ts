@@ -34,6 +34,11 @@ const ATTACK_ARC = 0.45; // dot() threshold — how wide the swing cone is
 const CAM_SHOULDER = 0.7; // lateral over-the-shoulder camera offset (third-person)
 const BASE_FOV = 58; // default play camera FOV
 const ADS_FOV = 38; // zoomed FOV while aiming a ranged shot
+// Underground realm: the world extends below y=0 into a cave/lava/dungeon band.
+const WORLD_FLOOR = -52; // solid bedrock bottom (never carved away)
+const UNDER_TOP = -14; // top of the underground realm band
+const UNDER_BOT = -50; // bottom of the underground realm band
+const LAVA_LEVEL = -44; // carved deep cells at or below this fill with lava
 const RANGED_DMG = 16; // projectile hit damage
 const RANGED_COST = 14; // stamina per ranged shot
 const RANGED_CD = 0.45; // gap between ranged shots (seconds)
@@ -124,6 +129,9 @@ interface Foe {
   // authored meshes, which fall back to transform-only lean/topple)
   animator?: CharacterAnimator;
   style: AttackStyle;
+  // underground foes are pinned to a fixed cavern-floor Y instead of snapping to
+  // the (far-above) terrain surface; they also use distance-only awareness.
+  groundY?: number;
 }
 
 /* =====================================================
@@ -673,6 +681,9 @@ export class VoxelEngine {
     speed: number;
     dir: number;
     timer: number;
+    // underground foes wander on a fixed cavern floor instead of snapping to
+    // the (far-above) terrain surface.
+    fixedY?: number;
     // combat metadata (procedural enemies become Play-mode foes)
     isBoss?: boolean;
     bossName?: string;
@@ -763,6 +774,8 @@ export class VoxelEngine {
   private playVel = new THREE.Vector3();
   private playOnGround = false;
   private playInWater = false;
+  // damage-over-time accumulator while standing/swimming in lava
+  private lavaDmgAcc = 0;
   // boat mounts: rowboat holders placed in the world, plus the one the player is
   // currently driving (null when on foot) and its heading/throttle.
   private boats: THREE.Object3D[] = [];
@@ -800,7 +813,7 @@ export class VoxelEngine {
   // "first" = classic FPS eye camera + held view-model; "third" = orbit-behind
   // camera that shows the animated player avatar. Toggled with V.
   private camView: "first" | "third" = "third";
-  private camDist = 5.2; // desired third-person follow distance
+  private camDist = 6.2; // desired third-person follow distance
   private camDistCur = 5.2; // smoothed distance after terrain collision pull-in
   // visible animated player body (a tinted box_hero), shown in third-person
   private playerAvatar: THREE.Group | null = null;
@@ -1286,6 +1299,24 @@ export class VoxelEngine {
       TEXTURES.pine = this.mkTex(cv);
     })();
 
+    (() => {
+      const cv = this.makeCanv(T),
+        ctx = cv.getContext("2d")!,
+        rng = this.texRng(33);
+      ctx.fillStyle = "#d23900";
+      ctx.fillRect(0, 0, T, T);
+      // glowing molten crust: bright cracks over a dark crust
+      for (let i = 0; i < 90; i++) {
+        const v = rng();
+        ctx.fillStyle =
+          v < 0.5
+            ? "rgba(60,18,6," + (0.4 + rng() * 0.4) + ")"
+            : "rgba(255," + Math.floor(170 + rng() * 70) + ",40," + (0.4 + rng() * 0.5) + ")";
+        ctx.fillRect(rng() * T, rng() * T, 1 + rng() * 3, 1 + rng() * 3);
+      }
+      TEXTURES.lava = this.mkTex(cv);
+    })();
+
     this.mkLeafTex("leavesOak", 11, [45, 158, 30]);
     this.mkLeafTex("leavesPine", 12, [30, 100, 25]);
     this.mkLeafTex("leavesAutumn", 13, [190, 55, 30]);
@@ -1369,6 +1400,12 @@ export class VoxelEngine {
       depthWrite: !(opts && opts.t),
       wireframe: this.cfg.wireframe,
     });
+    // lava self-illuminates so it glows in the dark underground
+    if (texKey === "lava") {
+      m.emissive = new THREE.Color(0xff5a1e);
+      m.emissiveMap = this.TEXTURES.lava ?? null;
+      m.emissiveIntensity = 0.9;
+    }
     this.matCache[k] = m;
     return m;
   }
@@ -1390,6 +1427,8 @@ export class VoxelEngine {
         return "stone";
       case "deep":
         return "deepStone";
+      case "lava":
+        return "lava";
       case "sand":
         return "sand";
       case "water":
@@ -1545,15 +1584,27 @@ export class VoxelEngine {
       const ys = y * 0.11;
       const n =
         (pCaveA(x * s, z * s) + pCaveB(x * s, ys) + pCaveC(z * s, ys)) / 3;
-      // tunnels: a thin connected sheet through the field
-      const tunnel = Math.abs(n - 0.5) < 0.052;
+      // tunnels: a thin connected sheet through the field (wider underground so
+      // the deep realm is genuinely cavernous rather than a few thin worms)
+      const tunnelW = y < 0 ? 0.085 : 0.052;
+      const tunnel = Math.abs(n - 0.5) < tunnelW;
       // caverns: sparse rounder pockets, biased deeper underground
       const depth = Math.min(1, (surfaceH - y) / 24);
       const cav =
         pCaveA(x * 0.045 + 50, z * 0.045 + 50) *
           pCaveB(x * 0.05, y * 0.05 + 20) >
         0.62 - depth * 0.15;
-      return tunnel || cav;
+      // deep realm (y in the underground band): large open caverns from a
+      // low-frequency blob field, so there's room for enemies/lava/dungeons.
+      let bigCav = false;
+      if (y <= UNDER_TOP) {
+        const blob =
+          (pCaveC(x * 0.03 + 9, z * 0.03 + 9) +
+            pCaveA(x * 0.035, y * 0.04 + 70)) /
+          2;
+        bigCav = blob > 0.56;
+      }
+      return tunnel || cav || bigCav;
     };
 
     const fullPool: string[] = [];
@@ -1639,7 +1690,7 @@ export class VoxelEngine {
         const h = heights[idx];
         const isBeach = biome[idx] === 3;
         const col: number[] = [];
-        for (let y = 0; y <= h; y++) {
+        for (let y = WORLD_FLOOR; y <= h; y++) {
           let type: string;
           if (y === h) {
             if (h <= sandLine || isBeach) type = "sand";
@@ -1652,8 +1703,18 @@ export class VoxelEngine {
           } else {
             type = "deep";
           }
-          // carve caves/tunnels (keep a 2-block surface crust + y<=1 bedrock)
-          if (y >= 2 && y <= h - 2 && caveField(x, y, z, h)) continue;
+          // solid bedrock at the very bottom — never carved
+          if (y <= WORLD_FLOOR + 1) {
+            col.push(y, getTypeId("deep"));
+            continue;
+          }
+          // carve caves/tunnels (keep a 2-block surface crust). The underground
+          // band (y<0) is carved aggressively; carved cells at/below LAVA_LEVEL
+          // become lava pools instead of empty air.
+          if (y <= h - 2 && caveField(x, y, z, h)) {
+            if (y <= LAVA_LEVEL) col.push(y, getTypeId("lava"));
+            continue;
+          }
           col.push(y, getTypeId(type));
         }
         if (cfg.showWater && h < WATER) {
@@ -1724,6 +1785,90 @@ export class VoxelEngine {
       enemies.push({ x, z, y: h });
     }
 
+    /* ---- UNDERGROUND REALM: carve access shafts + big rooms, some lined as
+       brick dungeons, plus a guaranteed entrance near the map centre so the
+       player can always find the way down. Returns the room centres so foes
+       and dungeon props can be populated there. ---- */
+    const colAt = (cx: number, cz: number) =>
+      cx >= 0 && cx < CHUNK && cz >= 0 && cz < CHUNK
+        ? colMap[cx + cz * CHUNK]
+        : null;
+    const removeCell = (cx: number, cy: number, cz: number) => {
+      const col = colAt(cx, cz);
+      if (!col) return;
+      for (let ci = 0; ci < col.length; ci += 2)
+        if (col[ci] === cy) {
+          col.splice(ci, 2);
+          return;
+        }
+    };
+    const setCell = (cx: number, cy: number, cz: number, t: string) => {
+      if (cy <= WORLD_FLOOR) return; // never punch the bedrock floor
+      const col = colAt(cx, cz);
+      if (!col) return;
+      const id = getTypeId(t);
+      for (let ci = 0; ci < col.length; ci += 2)
+        if (col[ci] === cy) {
+          col[ci + 1] = id;
+          return;
+        }
+      col.push(cy, id);
+    };
+
+    const caverns: { x: number; z: number; y: number; dungeon: boolean }[] = [];
+    const crng = PRNG(seed + 13337);
+    const nCaverns = want(2);
+    const carveRoom = (
+      cx: number,
+      cz: number,
+      floorY: number,
+      rad: number,
+      hgt: number,
+      dungeon: boolean,
+    ) => {
+      for (let dz = -rad; dz <= rad; dz++)
+        for (let dx = -rad; dx <= rad; dx++) {
+          const d = Math.hypot(dx, dz);
+          if (d > rad) continue;
+          const wx = cx + dx,
+            wz = cz + dz;
+          // hollow out the room
+          for (let yy = floorY; yy <= floorY + hgt; yy++) removeCell(wx, yy, wz);
+          // floor: solid (brick for dungeons, deep stone otherwise)
+          setCell(wx, floorY - 1, wz, dungeon ? "stone" : "deep");
+          // dungeon walls: ring the rim with brick-like stone
+          if (dungeon && d > rad - 1.2)
+            for (let yy = floorY; yy <= floorY + hgt; yy++)
+              setCell(wx, yy, wz, "stone");
+        }
+    };
+    const carveShaft = (sx: number, sz: number, toY: number) => {
+      const top = heights[sz * CHUNK + sx];
+      for (let yy = toY; yy <= top + 1; yy++)
+        for (let dz = -1; dz <= 1; dz++)
+          for (let dx = -1; dx <= 1; dx++) removeCell(sx + dx, yy, sz + dz);
+    };
+    // guaranteed entrance + a few random rooms
+    const centre = Math.floor(CHUNK / 2);
+    const want_first = { x: centre, z: centre };
+    let cattempts = 0;
+    while (caverns.length < nCaverns && cattempts < 400) {
+      cattempts++;
+      const first = caverns.length === 0;
+      const x = first
+        ? want_first.x
+        : 6 + Math.floor(crng() * (CHUNK - 12));
+      const z = first
+        ? want_first.z
+        : 6 + Math.floor(crng() * (CHUNK - 12));
+      if (!first && !far(caverns, x, z, Math.max(16, CHUNK * 0.2))) continue;
+      const floorY = UNDER_BOT + 4 + Math.floor(crng() * 10); // -46..-36
+      const dungeon = crng() > 0.5;
+      carveRoom(x, z, floorY, 4 + Math.floor(crng() * 3), 6, dungeon);
+      carveShaft(x, z, floorY);
+      caverns.push({ x, z, y: floorY, dungeon });
+    }
+
     return {
       colMap,
       typeNames,
@@ -1737,12 +1882,14 @@ export class VoxelEngine {
       WATER,
       villages,
       enemies,
+      caverns,
     };
   }
 
   private makeLookup(colMap: number[][], typeNames: string[], CHUNK: number) {
     return function getBlock(x: number, y: number, z: number): string | null {
-      if (x < 0 || x >= CHUNK || z < 0 || z >= CHUNK || y < 0) return null;
+      if (x < 0 || x >= CHUNK || z < 0 || z >= CHUNK || y < WORLD_FLOOR)
+        return null;
       const col = colMap[x + z * CHUNK];
       for (let ci = 0; ci < col.length; ci += 2) {
         if (col[ci] === y) return typeNames[col[ci + 1]];
@@ -2659,6 +2806,7 @@ export class VoxelEngine {
       WATER: number;
       villages: { x: number; z: number; y: number }[];
       enemies: { x: number; z: number; y: number }[];
+      caverns?: { x: number; z: number; y: number; dungeon: boolean }[];
     },
     seed: number,
   ) {
@@ -2698,6 +2846,7 @@ export class VoxelEngine {
       z: number,
       yaw: number,
       sJit = 0,
+      forceY?: number,
     ) => {
       if (propCount >= MAX_PROPS) return;
       const def = defByKey(key);
@@ -2705,9 +2854,9 @@ export class VoxelEngine {
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
-      if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
       const inst = instantiate(def, t);
-      inst.holder.position.set(ix + 0.5, yTop(ix, iz), iz + 0.5);
+      inst.holder.position.set(ix + 0.5, forceY != null ? forceY : yTop(ix, iz), iz + 0.5);
       inst.holder.rotation.y = yaw;
       if (sJit) inst.holder.scale.multiplyScalar(1 + (rng() * 2 - 1) * sJit);
       this.propGroup!.add(inst.holder);
@@ -2722,6 +2871,7 @@ export class VoxelEngine {
       x: number,
       z: number,
       patrol?: { radius: number; speed: number },
+      forceY?: number,
     ) => {
       if (charCount >= MAX_CHARS) return;
       // All in-world humanoids now use the rigged, animated box_hero mesh; the
@@ -2731,7 +2881,9 @@ export class VoxelEngine {
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
-      if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      // surface characters skip water; underground characters (forceY set) live
+      // on a cavern floor far below the surface, so the water test doesn't apply.
+      if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return;
       const role: HumanoidRole =
@@ -2739,7 +2891,7 @@ export class VoxelEngine {
       const model = inst.holder.children[0];
       if (model) model.rotation.y += HUMANOID_FACE_YAW;
       this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
-      const y = yTop(ix, iz);
+      const y = forceY != null ? forceY : yTop(ix, iz);
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
@@ -2757,6 +2909,7 @@ export class VoxelEngine {
           speed: 1.2 + patrol.speed * 2,
           dir: rng() * Math.PI * 2,
           timer: 1 + rng() * 3,
+          fixedY: forceY,
         });
       charCount++;
     };
@@ -2853,6 +3006,34 @@ export class VoxelEngine {
         spawnProp("knight_statue", e.x + 5, e.z, Math.PI);
         spawnProp("dungeon_chest", e.x + 4, e.z, 0);
         dungeons++;
+      }
+    }
+
+    // UNDERGROUND REALM — each carved cavern gets a cluster of foes on its
+    // floor; dungeon rooms also get props (pillars/statue/chest/loot). Foes are
+    // pinned to the cavern floor (forceY) so they don't snap to the surface.
+    for (const cv of result.caverns ?? []) {
+      const floorY = cv.y; // cavern floor block top sits at y = floorY
+      const nu = 2 + Math.floor(rng() * 3);
+      for (let i = 0; i < nu; i++) {
+        const ang = rng() * Math.PI * 2;
+        const r = 1 + rng() * 3;
+        spawnChar(
+          "zombie",
+          cv.x + Math.cos(ang) * r,
+          cv.z + Math.sin(ang) * r,
+          { radius: 2 + rng() * 2, speed: 0.4 + rng() * 0.5 },
+          floorY,
+        );
+      }
+      if (cv.dungeon) {
+        spawnProp("pillar", cv.x - 2, cv.z - 2, 0, 0, floorY);
+        spawnProp("pillar", cv.x + 2, cv.z - 2, 0, 0, floorY);
+        spawnProp("knight_statue", cv.x, cv.z + 2, Math.PI, 0, floorY);
+        spawnProp("dungeon_chest", cv.x, cv.z, rng() * Math.PI * 2, 0, floorY);
+      } else {
+        spawnProp("chest", cv.x + 1, cv.z, rng() * Math.PI * 2, 0, floorY);
+        if (rng() > 0.4) spawnProp("rock3", cv.x - 2, cv.z + 1, 0, 0.2, floorY);
       }
     }
 
@@ -3196,10 +3377,18 @@ export class VoxelEngine {
             p.homeZ - p.holder.position.z,
             p.homeX - p.holder.position.x,
           );
-        } else if (this.canWalkTo(p.holder.position.x, p.holder.position.z, nx, nz)) {
+        } else if (
+          p.fixedY != null ||
+          this.canWalkTo(p.holder.position.x, p.holder.position.z, nx, nz)
+        ) {
+          // underground patrollers roam a flat cavern floor (no surface snap /
+          // cliff test); surface patrollers follow the terrain + avoid edges
           p.holder.position.x = nx;
           p.holder.position.z = nz;
-          p.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+          p.holder.position.y =
+            p.fixedY != null
+              ? p.fixedY
+              : this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
         } else {
           // cliff / water / edge ahead — turn and pick a new heading next tick
           p.dir += Math.PI * (0.5 + Math.random() * 0.5);
@@ -4237,14 +4426,17 @@ export class VoxelEngine {
     lookDir: THREE.Vector3,
     maxDist: number,
   ): number {
-    const steps = 8;
+    // March the boom backward from the eye and stop at the first solid voxel
+    // (full 3D sampling, so it works underground and around overhangs/props —
+    // not just against the heightmap surface).
+    const steps = 14;
     for (let i = 1; i <= steps; i++) {
       const t = (i / steps) * maxDist;
       const px = pivot.x - lookDir.x * t;
       const py = pivot.y - lookDir.y * t;
       const pz = pivot.z - lookDir.z * t;
-      const ground = this.surfaceY(Math.round(px), Math.round(pz));
-      if (py < ground + 0.6) return Math.max(1.6, t - 0.4);
+      if (this.solidAtCell(Math.floor(px), Math.floor(py), Math.floor(pz)))
+        return Math.max(1.4, t - 0.45);
     }
     return maxDist;
   }
@@ -4581,18 +4773,47 @@ export class VoxelEngine {
       Math.floor(this.playPos.z),
     );
     const waterHere = this.cfg.showWater && groundY < this.waterLevel;
-    this.playInWater = waterHere && this.playPos.y < this.waterLevel + 0.4;
+    const inSeaWater = waterHere && this.playPos.y < this.waterLevel + 0.4;
+    // lava (underground): sample the cells around the player's feet/knees and,
+    // if molten, find the top of the lava column so the player floats to it.
+    const lx = Math.floor(this.playPos.x);
+    const lz = Math.floor(this.playPos.z);
+    const isLava = (yy: number) =>
+      !!this.getBlockFn && this.getBlockFn(lx, yy, lz) === "lava";
+    const feetY = Math.floor(this.playPos.y);
+    const inLava = isLava(feetY) || isLava(feetY + 1);
+    let lavaTop = -Infinity;
+    if (inLava) {
+      lavaTop = feetY + 1;
+      for (let yy = feetY; yy <= feetY + 5 && isLava(yy); yy++) lavaTop = yy + 1;
+    }
+    this.playInWater = inSeaWater || inLava;
     if (this.playInWater) {
-      // slower wading/swimming, horizontal drag
+      // fluid swimming: slow horizontal drag + buoyancy toward the fluid surface.
+      // Space swims up, C swims down (works in both water and lava).
       this.playVel.x *= 0.6;
       this.playVel.z *= 0.6;
-      const depth = this.waterLevel - this.playPos.y; // >0 below the surface
+      const surf = inLava ? lavaTop : this.waterLevel;
+      const depth = surf - this.playPos.y; // >0 below the surface
       this.playVel.y += Math.min(Math.max(depth, 0), 2) * 9 * dt; // buoyant lift
       this.playVel.y -= 5 * dt; // mild residual gravity
-      this.playVel.y *= 0.82; // vertical water drag
+      this.playVel.y *= 0.82; // vertical fluid drag
       if (!this.playDead && this.playKeys[" "]) this.playVel.y = 4.5; // swim up
-      this.playVel.y = Math.max(-4, Math.min(5, this.playVel.y));
+      else if (!this.playDead && this.playKeys["c"])
+        this.playVel.y = -4.5; // swim down
+      this.playVel.y = Math.max(-5, Math.min(5, this.playVel.y));
+      // lava burns the player while submerged
+      if (inLava && !this.playDead) {
+        this.lavaDmgAcc += dt;
+        if (this.lavaDmgAcc >= 0.5) {
+          this.lavaDmgAcc = 0;
+          this.damagePlayer(6);
+        }
+      } else {
+        this.lavaDmgAcc = 0;
+      }
     } else {
+      this.lavaDmgAcc = 0;
       this.playVel.y -= 25 * dt;
       if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
         this.playVel.y = 8.5;
@@ -4603,7 +4824,7 @@ export class VoxelEngine {
     this.movePlayer(0, 0, this.playVel.z * dt);
     this.playOnGround = false;
     this.movePlayer(0, this.playVel.y * dt, 0);
-    if (this.playPos.y < -20) {
+    if (this.playPos.y < WORLD_FLOOR - 18) {
       const y =
         this.surfaceY(
           Math.floor(this.playPos.x),
@@ -4636,14 +4857,17 @@ export class VoxelEngine {
       const sz = right.z * CAM_SHOULDER;
       const dist = this.cameraCollide(eye, dir, this.camDist);
       this.camDistCur += (dist - this.camDistCur) * Math.min(1, dt * 12);
+      // raise the boom a touch so the camera looks down over the avatar's head
+      // and you can see the ground/enemies ahead instead of the back of the body
+      const lift = 0.9;
       this.camera.position.set(
         eye.x - dir.x * this.camDistCur + sx,
-        eye.y - dir.y * this.camDistCur + 0.4,
+        eye.y - dir.y * this.camDistCur + lift,
         eye.z - dir.z * this.camDistCur + sz,
       );
       this.camera.lookAt(
         eye.x + dir.x + sx,
-        eye.y + dir.y,
+        eye.y + dir.y - 0.15,
         eye.z + dir.z + sz,
       );
     } else {
@@ -4794,15 +5018,36 @@ export class VoxelEngine {
     // rider sits in the boat; eye a bit above the deck
     this.playPos.set(boat.position.x, this.waterLevel, boat.position.z);
     this.playVel.set(0, 0, 0);
-    const eye = this.playPos.clone();
-    eye.y += 1.4;
-    this.camera.position.copy(eye);
     const dir = new THREE.Vector3(
       -Math.sin(this.playYaw) * Math.cos(this.playPitch),
       Math.sin(this.playPitch),
       -Math.cos(this.playYaw) * Math.cos(this.playPitch),
     );
-    this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    const fwd = new THREE.Vector3(
+      Math.cos(this.boatHeading),
+      0,
+      Math.sin(this.boatHeading),
+    );
+    if (this.camView === "third") {
+      // chase camera: behind + above the boat along its heading, looking ahead
+      // over the bow so you can see the water and obstacles in front of you.
+      this.camera.position.set(
+        boat.position.x - fwd.x * 7,
+        this.waterLevel + 4.5,
+        boat.position.z - fwd.z * 7,
+      );
+      this.camera.lookAt(
+        boat.position.x + fwd.x * 4,
+        this.waterLevel + 0.5,
+        boat.position.z + fwd.z * 4,
+      );
+    } else {
+      // raised first-person so the hull/bow doesn't block the view of the water
+      const eye = this.playPos.clone();
+      eye.y += 2.4;
+      this.camera.position.copy(eye);
+      this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    }
     if (this.heldHolder) this.heldHolder.visible = false;
     // hide the on-foot avatar while rowing (the boat is the visible body)
     if (this.playerAvatar) this.playerAvatar.visible = false;
@@ -4866,13 +5111,17 @@ export class VoxelEngine {
       if (boss && p.baseScale) p.holder.scale.setScalar(p.baseScale);
       p.holder.position.set(
         p.homeX,
-        this.surfaceY(Math.round(p.homeX), Math.round(p.homeZ)) + 1,
+        p.fixedY != null
+          ? p.fixedY
+          : this.surfaceY(Math.round(p.homeX), Math.round(p.homeZ)) + 1,
         p.homeZ,
       );
       // reset the rig to a clean Idle (clears any held Death pose from a prior
       // Play session) before the combat AI takes over
       this.foeAnim.get(p.holder)?.animator.forceBase("Idle");
-      this.foes.push(this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy"));
+      this.foes.push(
+        this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy", p.fixedY),
+      );
     }
     // authored enemy / boss NPCs become hostile foes too
     if (this.scene_) {
@@ -4892,6 +5141,7 @@ export class VoxelEngine {
     authored: boolean,
     isBoss: boolean,
     name: string,
+    groundY?: number,
   ): Foe {
     return {
       holder,
@@ -4925,6 +5175,7 @@ export class VoxelEngine {
       alert: 0,
       animator: this.foeAnim.get(holder)?.animator,
       style: this.foeAnim.get(holder)?.style ?? "unarmed",
+      groundY,
     };
   }
 
@@ -4983,10 +5234,13 @@ export class VoxelEngine {
       const a = base + off;
       const nx = fx + Math.cos(a) * step;
       const nz = fz + Math.sin(a) * step;
-      if (this.canWalkTo(fx, fz, nx, nz)) {
+      if (f.groundY != null || this.canWalkTo(fx, fz, nx, nz)) {
         f.holder.position.x = nx;
         f.holder.position.z = nz;
-        f.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        f.holder.position.y =
+          f.groundY != null
+            ? f.groundY
+            : this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
         f.holder.rotation.y = -a + Math.PI / 2;
         return true;
       }
@@ -5039,9 +5293,17 @@ export class VoxelEngine {
       // awareness: only "see" the player within sight range and with a clear
       // line over the terrain. Seeing refreshes the last-known position + a
       // memory timer the foe keeps pursuing after losing sight.
+      // underground foes use distance-only awareness — the terrain-crest LOS
+      // test samples the far-above surface and would always block their sight.
       const los =
         dist < f.aggro * 1.6 &&
-        this.hasLineOfSight(f.holder.position.x, f.holder.position.z, px, pz);
+        (f.groundY != null ||
+          this.hasLineOfSight(
+            f.holder.position.x,
+            f.holder.position.z,
+            px,
+            pz,
+          ));
       if (los) {
         f.lastSeenX = px;
         f.lastSeenZ = pz;
@@ -5543,7 +5805,7 @@ export class VoxelEngine {
     if (!this.getBlockFn) return false;
     const t = this.getBlockFn(x, y, z);
     if (!t) return false;
-    if (t === "water") return false;
+    if (t === "water" || t === "lava") return false;
     if (t.indexOf("leaves") !== -1) return false;
     return true;
   }
