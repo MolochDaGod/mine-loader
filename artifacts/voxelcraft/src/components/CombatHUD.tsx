@@ -78,6 +78,21 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
               PARRY!
             </span>
           )}
+          {combat.ranged && (
+            <span
+              className={`rounded px-1.5 py-0.5 ${
+                combat.ammo <= 0
+                  ? "bg-red-600/90 text-white"
+                  : combat.rangedReady
+                    ? "bg-cyan-500/80 text-black"
+                    : "bg-black/40 text-white/50"
+              }`}
+            >
+              {combat.ammo <= 0
+                ? "OUT OF AMMO"
+                : `🏹 ${combat.ammo}/${combat.maxAmmo}${combat.rangedReady ? "" : " …"}`}
+            </span>
+          )}
         </div>
       </div>
 

@@ -19,9 +19,19 @@ export const TOOL_ITEMS: InventoryItem[] = [
   { id: "sword_stone", name: "Stone Sword", emoji: "🗡️", count: 1, model: "sword_stone" },
   { id: "sword_gold", name: "Golden Sword", emoji: "🗡️", count: 1, model: "sword_gold" },
   { id: "sword_diamond", name: "Diamond Sword", emoji: "🗡️", count: 1, model: "sword_diamond" },
+  // Ranged weapon: a crossbow whose held view-model is built procedurally in
+  // the engine (model key "crossbow", no asset file — the 🏹 emoji is the
+  // inventory icon). Equipping it shows the precise reticle and fires bolts.
+  { id: "crossbow", name: "Crossbow", emoji: "🏹", count: 1, model: "crossbow", ranged: true },
 ];
 
 const tool = (id: string) => TOOL_ITEMS.find((t) => t.id === id)!;
+
+/** True when the held item is a ranged weapon (drives the precise crosshair,
+ *  left-click projectile fire, and the ammo HUD). */
+export function isRangedItem(item?: InventoryItem | null): boolean {
+  return !!item?.ranged;
+}
 
 /** Hotbar (first 9 slots) leads with blocks + the diamond-tier tools so the
  *  held-in-hand view-model works out of the box; the remaining tiers live in
@@ -34,9 +44,10 @@ export const STARTING_INVENTORY: InventoryItem[] = [
   tool("sword_diamond"),
   tool("pickaxe_diamond"),
   tool("axe_diamond"),
-  tool("shovel_diamond"),
-  { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32 },
+  tool("crossbow"),
   // backpack
+  { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32 },
+  tool("shovel_diamond"),
   { id: "bread", name: "Bread", emoji: "🍞", count: 8 },
   { id: "apple", name: "Apple", emoji: "🍎", count: 5 },
   { id: "water_bucket", name: "Water Bucket", emoji: "🪣", count: 1 },

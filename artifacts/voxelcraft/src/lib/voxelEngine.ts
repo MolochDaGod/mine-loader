@@ -42,6 +42,8 @@ const LAVA_LEVEL = -44; // carved deep cells at or below this fill with lava
 const RANGED_DMG = 16; // projectile hit damage
 const RANGED_COST = 14; // stamina per ranged shot
 const RANGED_CD = 0.45; // gap between ranged shots (seconds)
+const RANGED_AMMO_MAX = 12; // bolts a ranged weapon holds before running dry
+const RANGED_AMMO_REGEN = 0.9; // bolts regenerated per second (quiver refill)
 const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
@@ -80,6 +82,14 @@ export interface CombatState {
   lockName: string | null;
   /** ranged aim mode (ADS) is held — drives the precise crosshair + zoom UI */
   ads: boolean;
+  /** a ranged weapon (crossbow) is equipped — shows the ammo/cooldown HUD */
+  ranged: boolean;
+  /** bolts remaining in the quiver (ranged weapon) */
+  ammo: number;
+  /** quiver capacity */
+  maxAmmo: number;
+  /** ranged weapon can fire right now (off cooldown + has a bolt) */
+  rangedReady: boolean;
 }
 
 type FoeState =
@@ -828,6 +838,11 @@ export class VoxelEngine {
   // projectile toward the crosshair. Projectiles share one geo/material.
   private adsActive = false;
   private rangedCd = 0;
+  // ammo for the equipped ranged weapon; depletes per shot and slowly refills.
+  private playAmmo = RANGED_AMMO_MAX;
+  // true while the held item is a ranged weapon (crossbow): left-click fires a
+  // projectile (instead of melee) and the HUD shows the ammo/cooldown.
+  private heldRanged = false;
   private projectiles: {
     mesh: THREE.Mesh;
     vel: THREE.Vector3;
@@ -836,6 +851,9 @@ export class VoxelEngine {
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
+  // procedural crossbow view-model (built once, reused) + its disposables.
+  private crossbowVM: THREE.Group | null = null;
+  private crossbowDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
 
   /* ---------- souls-style combat (Play mode) ---------- */
   private foes: Foe[] = [];
@@ -2649,7 +2667,9 @@ export class VoxelEngine {
           // while aiming, otherwise a melee swing
           if (e.button === 2) this.adsActive = true;
           else if (e.button === 0) {
-            if (this.adsActive) this.fireProjectile();
+            // a ranged weapon (or any item while aiming) fires a bolt; melee
+            // weapons swing instead
+            if (this.heldRanged || this.adsActive) this.fireProjectile();
             else this.performAttack();
           }
         }
@@ -3542,13 +3562,19 @@ export class VoxelEngine {
   setHeldItem(modelKey: string | null) {
     if (modelKey === this.heldKey) return;
     this.heldKey = modelKey;
+    this.heldRanged = modelKey === "crossbow";
     const token = ++this.heldToken;
     if (this.heldHolder) this.heldHolder.clear();
     if (!modelKey) return;
+    // Ranged weapon has no asset file — build its view-model procedurally.
+    if (modelKey === "crossbow") {
+      if (this.heldHolder) this.heldHolder.add(this.buildCrossbowViewModel());
+      return;
+    }
     const def = TOOLS.find((d) => d.key === modelKey);
     if (!def) return;
     void getTemplate(def).then((tmpl) => {
-      if (this.disposed || !tmpl || !this.heldHolder) return;
+      if (this.disposed || !tmpl || !this.heldHolder || this.heldKey !== modelKey) return;
       // a newer setHeldItem ran while this template was loading — bail
       if (token !== this.heldToken) return;
       const inst = instantiate(def, tmpl);
@@ -3562,6 +3588,52 @@ export class VoxelEngine {
       this.heldHolder.clear();
       this.heldHolder.add(inst.holder);
     });
+  }
+
+  /** Build (once, then cache) the procedural crossbow first-person view-model.
+   *  The stock points forward (-Z), with a bow limb + string across X and a
+   *  loaded bolt on top. Geometries/materials are tracked for disposal. */
+  private buildCrossbowViewModel(): THREE.Group {
+    if (this.crossbowVM) return this.crossbowVM;
+    const g = new THREE.Group();
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+    const metal = new THREE.MeshStandardMaterial({ color: 0x39414a, roughness: 0.5, metalness: 0.4 });
+    const string = new THREE.MeshStandardMaterial({ color: 0xe8e2cf, roughness: 0.8 });
+    const bolt = new THREE.MeshStandardMaterial({
+      color: 0x9c6a3c,
+      roughness: 0.6,
+      emissive: 0x114455,
+      emissiveIntensity: 0.4,
+    });
+    this.crossbowDisposables = [wood, metal, string, bolt];
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+      this.crossbowDisposables.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // stock: a tiller running forward into the screen
+    add(new THREE.BoxGeometry(0.07, 0.07, 0.5), wood, 0, 0, -0.1);
+    // a raised rear grip
+    add(new THREE.BoxGeometry(0.06, 0.12, 0.1), wood, 0, -0.06, 0.12);
+    // bow limbs near the front, splayed left/right
+    const limbL = add(new THREE.BoxGeometry(0.3, 0.05, 0.05), metal, -0.13, 0.02, -0.3);
+    const limbR = add(new THREE.BoxGeometry(0.3, 0.05, 0.05), metal, 0.13, 0.02, -0.3);
+    limbL.rotation.set(0, THREE.MathUtils.degToRad(18), 0);
+    limbR.rotation.set(0, THREE.MathUtils.degToRad(-18), 0);
+    // bow string across the limb tips, pulled back to the lock
+    add(new THREE.BoxGeometry(0.5, 0.012, 0.012), string, 0, 0.02, -0.16);
+    // loaded bolt riding the top of the tiller
+    add(new THREE.BoxGeometry(0.02, 0.02, 0.38), bolt, 0, 0.06, -0.18);
+    // angle it into the lower-right of view, pointing slightly inward
+    g.rotation.set(
+      THREE.MathUtils.degToRad(4),
+      THREE.MathUtils.degToRad(-10),
+      0,
+    );
+    this.crossbowVM = g;
+    return g;
   }
 
   /* ---------- block type registry ---------- */
@@ -4612,6 +4684,7 @@ export class VoxelEngine {
     // reset & build combat: entering Play heals to full and arms all foes
     this.playHealth = this.playMaxHealth;
     this.playStamina = STAMINA_MAX;
+    this.playAmmo = RANGED_AMMO_MAX;
     this.playAttackT = 0;
     this.playAttackCd = 0;
     this.playAttackHit = false;
@@ -5494,8 +5567,12 @@ export class VoxelEngine {
    *  crosshair point. Stamina-gated + rate-limited; shares one geo/material. */
   private fireProjectile() {
     if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    // only a ranged weapon can fire (gates ADS-without-weapon out)
+    if (!this.heldRanged) return;
     if (this.rangedCd > 0) return;
+    if (this.playAmmo < 1) return; // out of bolts — refills over time
     if (this.playStamina < RANGED_COST) return;
+    this.playAmmo -= 1;
     this.playStamina -= RANGED_COST;
     this.rangedCd = RANGED_CD;
     if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
@@ -5691,6 +5768,7 @@ export class VoxelEngine {
     this.playVel.set(0, 0, 0);
     this.playHealth = this.playMaxHealth;
     this.playStamina = STAMINA_MAX;
+    this.playAmmo = RANGED_AMMO_MAX;
     this.playDead = false;
     this.playDodgeT = 0;
     this.playAttackT = 0;
@@ -5709,6 +5787,9 @@ export class VoxelEngine {
     // stamina regen
     if (this.playStamina < STAMINA_MAX)
       this.playStamina = Math.min(STAMINA_MAX, this.playStamina + STAMINA_REGEN * dt);
+    // ammo (quiver) slowly refills so a ranged weapon can run dry but recover
+    if (this.playAmmo < RANGED_AMMO_MAX)
+      this.playAmmo = Math.min(RANGED_AMMO_MAX, this.playAmmo + RANGED_AMMO_REGEN * dt);
     // cooldowns / windows
     if (this.playAttackCd > 0) this.playAttackCd = Math.max(0, this.playAttackCd - dt);
     if (this.playParryCd > 0) this.playParryCd = Math.max(0, this.playParryCd - dt);
@@ -5798,6 +5879,10 @@ export class VoxelEngine {
       lockOn: this.lockTarget !== null,
       lockName: this.lockTarget ? this.lockTarget.name : null,
       ads: this.adsActive,
+      ranged: this.heldRanged,
+      ammo: Math.floor(this.playAmmo),
+      maxAmmo: RANGED_AMMO_MAX,
+      rangedReady: this.rangedCd <= 0 && this.playAmmo >= 1,
     });
   }
 
@@ -6056,6 +6141,9 @@ export class VoxelEngine {
     this.projMat?.dispose();
     this.projGeo = null;
     this.projMat = null;
+    for (const d of this.crossbowDisposables) d.dispose();
+    this.crossbowDisposables = [];
+    this.crossbowVM = null;
     this.clearPlayerAvatar();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);

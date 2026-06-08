@@ -12,7 +12,7 @@ import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { SettingsOverlay } from "@/components/SettingsOverlay";
 import { CombatHUD } from "@/components/CombatHUD";
-import { HOTBAR_SIZE } from "@/lib/items";
+import { HOTBAR_SIZE, isRangedItem } from "@/lib/items";
 import { Crosshair } from "@/components/Crosshair";
 import {
   CROSSHAIR_HEX,
@@ -317,13 +317,16 @@ export default function Game() {
             // weapons/tools carry a 3D model; blocks/food don't — a non-weapon
             // held item shows a minimal placing pointer instead of the reticle
             const heldIsTool = !!inventory[heldSlot]?.model;
+            const heldIsRanged = isRangedItem(inventory[heldSlot]);
             const ctx = combat?.ads
               ? "ads"
-              : combat?.aiming
-                ? "hot"
-                : heldIsTool
-                  ? "default"
-                  : "place";
+              : heldIsRanged
+                ? "ranged"
+                : combat?.aiming
+                  ? "hot"
+                  : heldIsTool
+                    ? "default"
+                    : "place";
             const { style, color } = resolveCrosshair(crosshair, ctx);
             return (
               <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">

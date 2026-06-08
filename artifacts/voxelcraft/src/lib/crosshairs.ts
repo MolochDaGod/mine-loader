@@ -86,17 +86,19 @@ export function crosshairUrl(style: string, color: CrosshairColor): string {
 /** Style used when the held item isn't a weapon/tool (placing blocks, food…). */
 export const PLACE_STYLE = "dot";
 
-export type CrosshairContext = "default" | "hot" | "ads" | "place";
+export type CrosshairContext = "default" | "hot" | "ads" | "place" | "ranged";
 
 /** Resolve which (style,color) the HUD should render for the given context.
  *  Color always follows the player's choice (except "hot", which goes red);
- *  shape follows context: ADS forces the precise reticle, a non-weapon held
- *  item shows a minimal pointer, and a weapon/tool shows the chosen style. */
+ *  shape follows context: ADS and an equipped ranged weapon both force the
+ *  precise reticle, a non-weapon held item shows a minimal pointer, and a
+ *  melee weapon/tool shows the chosen style. */
 export function resolveCrosshair(
   pref: CrosshairPref,
   context: CrosshairContext,
 ): { style: string; color: CrosshairColor } {
   if (context === "ads") return { style: ADS_STYLE, color: pref.color };
+  if (context === "ranged") return { style: ADS_STYLE, color: pref.color };
   if (context === "hot") return { style: pref.style, color: HOT_COLOR };
   if (context === "place") return { style: PLACE_STYLE, color: pref.color };
   return { style: pref.style, color: pref.color };
