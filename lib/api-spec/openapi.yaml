@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: npc
+    description: NPC AI chat operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /npc/chat:
+    post:
+      operationId: chatWithNpc
+      tags: [npc]
+      summary: Chat with an NPC
+      description: Sends conversation history to an AI-driven NPC and returns its reply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NpcChatInput"
+      responses:
+        "200":
+          description: NPC reply
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NpcChatReply"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +60,37 @@ components:
           type: string
       required:
         - status
+    NpcChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+          minLength: 1
+    NpcChatInput:
+      type: object
+      required: [npcId, messages]
+      properties:
+        npcId:
+          type: string
+          minLength: 1
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/NpcChatMessage"
+    NpcChatReply:
+      type: object
+      required: [reply]
+      properties:
+        reply:
+          type: string
+    ApiErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
 

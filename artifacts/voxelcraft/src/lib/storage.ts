@@ -1,0 +1,76 @@
+import type { AccountState, GameSave, PlayerState, WorldState } from "./gameTypes";
+import { STARTING_INVENTORY } from "./items";
+
+const ACCOUNT_KEY = "voxelrealms.account";
+const SAVE_PREFIX = "voxelrealms.save.";
+
+export function loadAccount(): AccountState | null {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_KEY);
+    return raw ? (JSON.parse(raw) as AccountState) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAccount(account: AccountState) {
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
+}
+
+export function clearAccount() {
+  localStorage.removeItem(ACCOUNT_KEY);
+}
+
+function saveKey(username: string) {
+  return SAVE_PREFIX + username.toLowerCase();
+}
+
+export function loadSave(username: string): GameSave | null {
+  try {
+    const raw = localStorage.getItem(saveKey(username));
+    return raw ? (JSON.parse(raw) as GameSave) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSave(username: string, save: GameSave) {
+  localStorage.setItem(saveKey(username), JSON.stringify(save));
+}
+
+export function defaultPlayer(name: string): PlayerState {
+  return {
+    name,
+    level: 1,
+    xp: 35,
+    xpToNext: 100,
+    health: 20,
+    maxHealth: 20,
+    hunger: 20,
+    maxHunger: 20,
+    pos: { x: 64, y: 64, z: 64 },
+  };
+}
+
+export function defaultWorld(): WorldState {
+  return {
+    name: "Puter World",
+    seed: 9043158,
+    chunkIdx: 4,
+    tod: 6,
+    weather: "Clear",
+    biome: "Plains",
+    dayCount: 1,
+  };
+}
+
+export function newGameSave(name: string): GameSave {
+  return {
+    player: defaultPlayer(name),
+    world: defaultWorld(),
+    inventory: STARTING_INVENTORY.map((i) => ({ ...i })),
+    quests: [],
+    engineConfig: {},
+    savedAt: Date.now(),
+  };
+}

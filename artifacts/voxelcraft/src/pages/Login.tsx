@@ -1,0 +1,64 @@
+import { useState } from "react";
+import { useLocation } from "wouter";
+import { useGame } from "@/hooks/useGame";
+import { Button } from "@/components/ui/button";
+
+export default function Login() {
+  const { login } = useGame();
+  const [, navigate] = useLocation();
+  const [name, setName] = useState("");
+
+  const enter = (guest: boolean) => {
+    const username = guest
+      ? `Guest_${Math.floor(Math.random() * 9000 + 1000)}`
+      : name.trim();
+    if (!username) return;
+    login(username, guest);
+    navigate("/play");
+  };
+
+  return (
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#1a2a4a] via-[#2a3a2a] to-[#1a1a1a] p-4">
+      <div className="pointer-events-none absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.05)_1px,transparent_1px)] [background-size:32px_32px]" />
+
+      <div className="relative w-full max-w-md rounded-xl border-2 border-card-border bg-card/90 p-8 shadow-2xl backdrop-blur">
+        <div className="mb-6 text-center">
+          <div className="mb-2 text-5xl">🧊</div>
+          <h1 className="font-mono text-3xl font-black uppercase tracking-tight text-foreground">
+            Voxel Realms
+          </h1>
+          <p className="mt-1 font-mono text-xs uppercase tracking-[0.3em] text-accent">
+            Puter Edition
+          </p>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              Player Name
+            </label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && enter(false)}
+              placeholder="Enter your name..."
+              maxLength={20}
+              className="w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm outline-none focus:border-ring"
+            />
+          </div>
+
+          <Button className="w-full" size="lg" onClick={() => enter(false)} disabled={!name.trim()}>
+            ▶ Enter World
+          </Button>
+          <Button variant="secondary" className="w-full" onClick={() => enter(true)}>
+            Play as Guest
+          </Button>
+        </div>
+
+        <p className="mt-6 text-center text-xs text-muted-foreground">
+          Your world auto-saves to this browser. Sign in with the same name to continue your adventure.
+        </p>
+      </div>
+    </div>
+  );
+}

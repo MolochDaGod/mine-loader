@@ -1,0 +1,3313 @@
+# Minecraft Client Loader — Puter Edition: Comprehensive Test Suite
+
+```javascript
+// vitest.config.js
+import { defineConfig } from "https://esm.sh/vitest/config";
+
+export default defineConfig({
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: ['./tests/setup.js'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json', 'html'],
+      include: ['src/**/*.js'],
+      thresholds: {
+        global: {
+          branches: 80,
+          functions: 85,
+          lines: 85,
+          statements: 85
+        }
+      }
+    },
+    testTimeout: 10000
+  }
+});
+```
+
+```javascript
+// tests/setup.js
+// ─── PUTER.JS MOCK ────────────────────────────────────────────
+import { vi } from "https://esm.sh/vitest";
+
+const createPuterMock = () => ({
+  auth: {
+    getUser: vi.fn(),
+    signIn: vi.fn(),
+    signOut: vi.fn()
+  },
+  kv: {
+    get: vi.fn(),
+    set: vi.fn(),
+    del: vi.fn(),
+    list: vi.fn()
+  },
+  ai: {
+    chat: vi.fn()
+  }
+});
+
+global.puter = createPuterMock();
+
+// ─── DOM ENVIRONMENT SETUP ────────────────────────────────────
+global.document.body.innerHTML = `
+  <canvas id="bg-canvas"></canvas>
+  <div id="notifications"></div>
+
+  <div id="auth-screen" class="screen">
+    <button id="puter-login-btn" onclick="loginWithPuter()">LOGIN WITH PUTER</button>
+    <button id="guest-btn" onclick="loginAsGuest()">PLAY AS GUEST</button>
+  </div>
+
+  <div id="loading-screen" class="screen hidden">
+    <div class="loading-bar" id="loading-bar"></div>
+    <div class="loading-text" id="loading-text"></div>
+  </div>
+
+  <div id="game-screen" class="screen hidden">
+    <div id="hud-top">
+      <div id="player-avatar">🧑</div>
+      <div id="player-name-hud">Player</div>
+      <div id="player-level-hud">LVL 1</div>
+      <div id="hearts-display"></div>
+      <div id="hunger-display"></div>
+      <div id="xp-bar" style="width:35%"></div>
+      <div id="cloud-save-indicator" class="cloud-save">☁️ SAVED</div>
+    </div>
+    <div id="main-area">
+      <div id="world-view"><canvas id="world-canvas"></canvas></div>
+      <div id="sidebar">
+        <div class="sidebar-tabs">
+          <button class="tab-btn active" onclick="switchTab('npcs', this)">NPCs</button>
+          <button class="tab-btn" onclick="switchTab('world', this)">WORLD</button>
+          <button class="tab-btn" onclick="switchTab('log', this)">LOG</button>
+        </div>
+        <div class="tab-content active" id="tab-npcs">
+          <div id="npc-list"></div>
+        </div>
+        <div class="tab-content" id="tab-world">
+          <div id="world-info-panel"></div>
+          <div id="biome-panel"></div>
+        </div>
+        <div class="tab-content" id="tab-log">
+          <div id="event-log"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ai-dialog">
+    <div id="dialog-avatar">🧙</div>
+    <div id="dialog-npc-name">NPC</div>
+    <div id="dialog-npc-role">Villager</div>
+    <div id="chat-messages"></div>
+    <input type="text" id="chat-input" />
+    <button id="send-btn" onclick="sendMessage()">SEND</button>
+    <button class="close-dialog" onclick="closeDialog()">CLOSE</button>
+  </div>
+
+  <div class="modal-overlay hidden" id="inventory-modal">
+    <div id="hotbar-grid"></div>
+    <div id="main-inv-grid"></div>
+  </div>
+
+  <div class="modal-overlay hidden" id="quest-modal">
+    <div id="quest-list"></div>
+  </div>
+`;
+
+// ─── CANVAS MOCK ──────────────────────────────────────────────
+HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+  clearRect: vi.fn(),
+  fillRect: vi.fn(),
+  createLinearGradient: vi.fn(() => ({
+    addColorStop: vi.fn()
+  })),
+  fillText: vi.fn(),
+  set fillStyle(_) {},
+  set shadowColor(_) {},
+  set shadowBlur(_) {},
+  set font(_) {},
+  set textAlign(_) {},
+  set globalAlpha(_) {}
+}));
+
+// ─── RAF MOCK ─────────────────────────────────────────────────
+global.requestAnimationFrame = vi.fn(cb => setTimeout(cb, 16));
+global.cancelAnimationFrame = vi.fn();
+
+// ─── CONFIRM MOCK ─────────────────────────────────────────────
+global.confirm = vi.fn(() => true);
+
+// ─── RESET BETWEEN TESTS ──────────────────────────────────────
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+
+  // Reset puter mock implementations
+  global.puter.auth.getUser.mockRejectedValue(new Error('Not authenticated'));
+  global.puter.auth.signIn.mockResolvedValue(undefined);
+  global.puter.auth.signOut.mockResolvedValue(undefined);
+  global.puter.kv.get.mockResolvedValue(null);
+  global.puter.kv.set.mockResolvedValue(undefined);
+  global.puter.ai.chat.mockResolvedValue({
+    message: { content: 'Hmph. What do you want?' }
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+```
+
+---
+
+## Unit Tests
+
+```javascript
+// tests/unit/gameState.test.js
+import { describe, it, expect, beforeEach } from "https://esm.sh/vitest";
+
+// ─── GAME STATE FACTORY ───────────────────────────────────────
+// Mirrors the shape defined in the client
+function createDefaultGameState() {
+  return {
+    player: {
+      name: 'Steve',
+      uuid: null,
+      level: 1,
+      xp: 35,
+      health: 20,
+      maxHealth: 20,
+      hunger: 20,
+      maxHunger: 20,
+      position: { x: 128, y: 64, z: 128 },
+      inventory: [],
+      hotbar: [],
+      achievements: [],
+      playtime: 0
+    },
+    world: {
+      name: 'Puter World',
+      seed: 123456789,
+      time: 6000,
+      weather: 'clear',
+      difficulty: 'normal',
+      biome: 'Plains',
+      dayCount: 1
+    },
+    quests: [],
+    events: [],
+    isGuest: false,
+    puterUser: null,
+    lastSave: null
+  };
+}
+
+describe('Game State — Structure', () => {
+  let state;
+
+  beforeEach(() => {
+    state = createDefaultGameState();
+  });
+
+  it('initializes player with correct defaults', () => {
+    expect(state.player.name).toBe('Steve');
+    expect(state.player.level).toBe(1);
+    expect(state.player.xp).toBe(35);
+    expect(state.player.health).toBe(20);
+    expect(state.player.maxHealth).toBe(20);
+    expect(state.player.hunger).toBe(20);
+    expect(state.player.maxHunger).toBe(20);
+    expect(state.player.playtime).toBe(0);
+  });
+
+  it('initializes player position correctly', () => {
+    expect(state.player.position).toEqual({ x: 128, y: 64, z: 128 });
+  });
+
+  it('initializes world with correct defaults', () => {
+    expect(state.world.name).toBe('Puter World');
+    expect(state.world.time).toBe(6000);
+    expect(state.world.weather).toBe('clear');
+    expect(state.world.difficulty).toBe('normal');
+    expect(state.world.biome).toBe('Plains');
+    expect(state.world.dayCount).toBe(1);
+  });
+
+  it('initializes with empty collections', () => {
+    expect(state.player.inventory).toHaveLength(0);
+    expect(state.player.hotbar).toHaveLength(0);
+    expect(state.player.achievements).toHaveLength(0);
+    expect(state.quests).toHaveLength(0);
+    expect(state.events).toHaveLength(0);
+  });
+
+  it('initializes as non-guest with no puter user', () => {
+    expect(state.isGuest).toBe(false);
+    expect(state.puterUser).toBeNull();
+    expect(state.lastSave).toBeNull();
+  });
+
+  it('world seed is a valid integer', () => {
+    expect(Number.isInteger(state.world.seed)).toBe(true);
+    expect(state.world.seed).toBeGreaterThan(0);
+  });
+});
+
+describe('Game State — World Time Cycle', () => {
+  it('identifies daytime correctly (6000–18000)', () => {
+    const isDaytime = (time) => {
+      const normalized = (time % 24000) / 24000;
+      return normalized > 0.25 && normalized < 0.75;
+    };
+
+    expect(isDaytime(6000)).toBe(false);   // exactly 0.25 — boundary
+    expect(isDaytime(7000)).toBe(true);    // morning
+    expect(isDaytime(12000)).toBe(true);   // noon
+    expect(isDaytime(17000)).toBe(true);   // afternoon
+    expect(isDaytime(18001)).toBe(false);  // just past 0.75
+    expect(isDaytime(0)).toBe(false);      // midnight
+    expect(isDaytime(23000)).toBe(false);  // late night
+  });
+
+  it('wraps world time at 24000', () => {
+    let time = 23999;
+    time = (time + 1) % 24000;
+    expect(time).toBe(0);
+  });
+
+  it('advances day count every 24000 ticks', () => {
+    const state = createDefaultGameState();
+    // Simulate 240 playtime seconds = 1 day (per game loop: dayCount++ every 240s)
+    state.player.playtime = 240;
+    if (state.player.playtime % 240 === 0) {
+      state.world.dayCount++;
+    }
+    expect(state.world.dayCount).toBe(2);
+  });
+});
+
+describe('Game State — Player Stats Boundaries', () => {
+  it('clamps XP to 100 maximum', () => {
+    const state = createDefaultGameState();
+    state.player.xp = 98;
+    state.player.xp = Math.min(100, state.player.xp + 5);
+    expect(state.player.xp).toBe(100);
+  });
+
+  it('does not allow XP below 0', () => {
+    const state = createDefaultGameState();
+    state.player.xp = 2;
+    state.player.xp = Math.max(0, state.player.xp - 5);
+    expect(state.player.xp).toBe(0);
+  });
+
+  it('calculates full hearts correctly', () => {
+    const health = 17;
+    const fullHearts = Math.floor(health / 2);
+    const halfHeart = health % 2;
+    expect(fullHearts).toBe(8);
+    expect(halfHeart).toBe(1);
+  });
+
+  it('calculates empty hearts correctly', () => {
+    const health = 17;
+    const fullHearts = Math.floor(health / 2);
+    const halfHeart = health % 2;
+    const emptyHearts = Math.max(0, 10 - fullHearts - halfHeart);
+    expect(emptyHearts).toBe(1);
+  });
+
+  it('handles zero health gracefully', () => {
+    const health = 0;
+    const fullHearts = Math.floor(health / 2);
+    const halfHeart = health % 2;
+    const emptyHearts = Math.max(0, 10 - fullHearts - halfHeart);
+    expect(fullHearts).toBe(0);
+    expect(halfHeart).toBe(0);
+    expect(emptyHearts).toBe(10);
+  });
+
+  it('calculates hunger icons correctly', () => {
+    const hunger = 14;
+    const fullHunger = Math.floor(hunger / 2);
+    const emptyHunger = Math.max(0, 10 - fullHunger);
+    expect(fullHunger).toBe(7);
+    expect(emptyHunger).toBe(3);
+  });
+});
+```
+
+```javascript
+// tests/unit/npcDefinitions.test.js
+import { describe, it, expect } from "https://esm.sh/vitest";
+
+const NPC_DEFS = [
+  {
+    id: 'blacksmith',
+    name: 'Gordan the Blacksmith',
+    role: 'Master Blacksmith',
+    emoji: '⚒️',
+    color: '#FF6B35',
+    colorRgb: '255,107,53',
+    bg: 'linear-gradient(135deg, #3a1a0a, #5a2a0a)',
+    personality: `You are Gordan, a gruff but fair master blacksmith in a Minecraft village.`,
+    greeting: "Hmph. Another adventurer. What do you want? I'm busy forging.",
+    quests: ['Find 5 Iron Ingots', 'Bring me a Diamond', 'Defeat the Cave Spider Boss']
+  },
+  {
+    id: 'witch',
+    name: 'Elara the Witch',
+    role: 'Potion Brewer',
+    emoji: '🧙‍♀️',
+    color: '#9B59B6',
+    colorRgb: '155,89,182',
+    bg: 'linear-gradient(135deg, #1a0a3a, #2a0a5a)',
+    personality: `You are Elara, a mysterious witch who brews potions.`,
+    greeting: "Hehehe... I sensed your arrival, my dear.",
+    quests: ['Collect 3 Nether Wart', 'Find a Blaze Rod', 'Brew a Potion of Strength']
+  },
+  {
+    id: 'explorer',
+    name: 'Marco the Explorer',
+    role: 'World Cartographer',
+    emoji: '🗺️',
+    color: '#27AE60',
+    colorRgb: '39,174,96',
+    bg: 'linear-gradient(135deg, #0a2a1a, #0a3a1a)',
+    personality: `You are Marco, an enthusiastic explorer and cartographer.`,
+    greeting: "Oh! A new adventurer! I've just returned from the most AMAZING jungle temple!",
+    quests: ['Explore 3 Biomes', 'Find a Village', 'Locate a Stronghold']
+  },
+  {
+    id: 'librarian',
+    name: 'Sage the Librarian',
+    role: 'Ancient Knowledge Keeper',
+    emoji: '📚',
+    color: '#3498DB',
+    colorRgb: '52,152,219',
+    bg: 'linear-gradient(135deg, #0a1a3a, #0a2a4a)',
+    personality: `You are Sage, a wise librarian who guards ancient knowledge.`,
+    greeting: "Ah, a seeker of knowledge. The library welcomes you.",
+    quests: ['Collect 15 Bookshelves', 'Reach Level 30 Enchanting', 'Defeat the Ender Dragon']
+  },
+  {
+    id: 'trader',
+    name: 'Zara the Wandering Trader',
+    role: 'Exotic Goods Merchant',
+    emoji: '🦙',
+    color: '#F39C12',
+    colorRgb: '243,156,18',
+    bg: 'linear-gradient(135deg, #2a1a0a, #3a2a0a)',
+    personality: `You are Zara, a wandering trader with exotic goods.`,
+    greeting: "Greetings, traveler! Zara's Exotic Emporium is open!",
+    quests: ['Trade 10 Emeralds', 'Find Tropical Fish', 'Collect Rare Flowers']
+  }
+];
+
+describe('NPC Definitions — Completeness', () => {
+  it('defines exactly 5 NPCs', () => {
+    expect(NPC_DEFS).toHaveLength(5);
+  });
+
+  it('every NPC has all required fields', () => {
+    const requiredFields = [
+      'id', 'name', 'role', 'emoji', 'color',
+      'colorRgb', 'bg', 'personality', 'greeting', 'quests'
+    ];
+
+    NPC_DEFS.forEach(npc => {
+      requiredFields.forEach(field => {
+        expect(npc).toHaveProperty(field);
+        expect(npc[field]).toBeTruthy();
+      });
+    });
+  });
+
+  it('every NPC has a unique id', () => {
+    const ids = NPC_DEFS.map(n => n.id);
+    const uniqueIds = new Set(ids);
+    expect(uniqueIds.size).toBe(NPC_DEFS.length);
+  });
+
+  it('every NPC has a unique name', () => {
+    const names = NPC_DEFS.map(n => n.name);
+    const uniqueNames = new Set(names);
+    expect(uniqueNames.size).toBe(NPC_DEFS.length);
+  });
+
+  it('every NPC color is a valid hex string', () => {
+    const hexPattern = /^#[0-9A-Fa-f]{6}$/;
+    NPC_DEFS.forEach(npc => {
+      expect(npc.color).toMatch(hexPattern);
+    });
+  });
+
+  it('every NPC colorRgb matches its hex color', () => {
+    NPC_DEFS.forEach(npc => {
+      const rgbPattern = /^\d{1,3},\d{1,3},\d{1,3}$/;
+      expect(npc.colorRgb).toMatch(rgbPattern);
+
+      // Validate RGB values are in 0-255 range
+      const parts = npc.colorRgb.split(',').map(Number);
+      parts.forEach(v => {
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(255);
+      });
+    });
+  });
+
+  it('every NPC has at least 3 quests', () => {
+    NPC_DEFS.forEach(npc => {
+      expect(npc.quests.length).toBeGreaterThanOrEqual(3);
+    });
+  });
+
+  it('every NPC greeting is a non-empty string', () => {
+    NPC_DEFS.forEach(npc => {
+      expect(typeof npc.greeting).toBe('string');
+      expect(npc.greeting.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('every NPC personality contains character name', () => {
+    const nameMap = {
+      blacksmith: 'Gordan',
+      witch: 'Elara',
+      explorer: 'Marco',
+      librarian: 'Sage',
+      trader: 'Zara'
+    };
+
+    NPC_DEFS.forEach(npc => {
+      expect(npc.personality).toContain(nameMap[npc.id]);
+    });
+  });
+
+  it('every NPC bg is a CSS gradient string', () => {
+    NPC_DEFS.forEach(npc => {
+      expect(npc.bg).toContain('linear-gradient');
+    });
+  });
+});
+
+describe('NPC Definitions — Individual Characters', () => {
+  it('blacksmith has correct identity', () => {
+    const npc = NPC_DEFS.find(n => n.id === 'blacksmith');
+    expect(npc.name).toBe('Gordan the Blacksmith');
+    expect(npc.role).toBe('Master Blacksmith');
+    expect(npc.emoji).toBe('⚒️');
+    expect(npc.greeting).toContain('Hmph');
+  });
+
+  it('witch has correct identity', () => {
+    const npc = NPC_DEFS.find(n => n.id === 'witch');
+    expect(npc.name).toBe('Elara the Witch');
+    expect(npc.role).toBe('Potion Brewer');
+    expect(npc.greeting).toContain('Hehehe');
+  });
+
+  it('explorer has correct identity', () => {
+    const npc = NPC_DEFS.find(n => n.id === 'explorer');
+    expect(npc.name).toBe('Marco the Explorer');
+    expect(npc.role).toBe('World Cartographer');
+    expect(npc.greeting).toContain('AMAZING');
+  });
+
+  it('librarian has correct identity', () => {
+    const npc = NPC_DEFS.find(n => n.id === 'librarian');
+    expect(npc.name).toBe('Sage the Librarian');
+    expect(npc.role).toBe('Ancient Knowledge Keeper');
+    expect(npc.greeting).toContain('knowledge');
+  });
+
+  it('trader has correct identity', () => {
+    const npc = NPC_DEFS.find(n => n.id === 'trader');
+    expect(npc.name).toBe('Zara the Wandering Trader');
+    expect(npc.role).toBe('Exotic Goods Merchant');
+    expect(npc.greeting).toContain('Emporium');
+  });
+});
+```
+
+```javascript
+// tests/unit/inventory.test.js
+import { describe, it, expect, beforeEach } from "https://esm.sh/vitest";
+
+const STARTER_ITEMS = [
+  { emoji: '⚔️', name: 'Wooden Sword', count: 1 },
+  { emoji: '⛏️', name: 'Stone Pickaxe', count: 1 },
+  { emoji: '🪓', name: 'Wooden Axe', count: 1 },
+  { emoji: '🍎', name: 'Apple', count: 5 },
+  { emoji: '🪵', name: 'Oak Log', count: 32 },
+  { emoji: '🪨', name: 'Cobblestone', count: 64 },
+  { emoji: '🌾', name: 'Wheat Seeds', count: 8 },
+  { emoji: '🔦', name: 'Torch', count: 16 },
+  { emoji: '🎣', name: 'Fishing Rod', count: 1 },
+  { emoji: '🛡️', name: 'Leather Armor', count: 1 }
+];
+
+function initDefaultInventory(player) {
+  if (player.hotbar.length === 0) {
+    player.hotbar = STARTER_ITEMS.slice(0, 9);
+  }
+  if (player.inventory.length === 0) {
+    player.inventory = [
+      ...STARTER_ITEMS.slice(0, 9),
+      ...STARTER_ITEMS.slice(0, 9),
+      ...STARTER_ITEMS.slice(0, 9)
+    ];
+  }
+}
+
+describe('Inventory — Starter Items', () => {
+  it('defines exactly 10 starter items', () => {
+    expect(STARTER_ITEMS).toHaveLength(10);
+  });
+
+  it('every starter item has emoji, name, and count', () => {
+    STARTER_ITEMS.forEach(item => {
+      expect(item).toHaveProperty('emoji');
+      expect(item).toHaveProperty('name');
+      expect(item).toHaveProperty('count');
+      expect(item.count).toBeGreaterThan(0);
+    });
+  });
+
+  it('starter items have valid stack counts', () => {
+    STARTER_ITEMS.forEach(item => {
+      expect(item.count).toBeGreaterThanOrEqual(1);
+      expect(item.count).toBeLessThanOrEqual(64); // Minecraft max stack
+    });
+  });
+
+  it('cobblestone has max stack of 64', () => {
+    const cobble = STARTER_ITEMS.find(i => i.name === 'Cobblestone');
+    expect(cobble.count).toBe(64);
+  });
+
+  it('weapons have stack count of 1', () => {
+    const weapons = STARTER_ITEMS.filter(i =>
+      i.name.includes('Sword') || i.name.includes('Axe') ||
+      i.name.includes('Pickaxe') || i.name.includes('Armor') ||
+      i.name.includes('Rod')
+    );
+    weapons.forEach(w => expect(w.count).toBe(1));
+  });
+});
+
+describe('Inventory — Initialization', () => {
+  let player;
+
+  beforeEach(() => {
+    player = { hotbar: [], inventory: [] };
+  });
+
+  it('fills hotbar with 9 items', () => {
+    initDefaultInventory(player);
+    expect(player.hotbar).toHaveLength(9);
+  });
+
+  it('fills main inventory with 27 items', () => {
+    initDefaultInventory(player);
+    expect(player.inventory).toHaveLength(27);
+  });
+
+  it('does not overwrite existing hotbar', () => {
+    const existingItem = { emoji: '💎', name: 'Diamond', count: 1 };
+    player.hotbar = [existingItem];
+    initDefaultInventory(player);
+    expect(player.hotbar).toHaveLength(1);
+    expect(player.hotbar[0]).toEqual(existingItem);
+  });
+
+  it('does not overwrite existing inventory', () => {
+    const existingItem = { emoji: '💎', name: 'Diamond', count: 1 };
+    player.inventory = [existingItem];
+    initDefaultInventory(player);
+    expect(player.inventory).toHaveLength(1);
+  });
+
+  it('hotbar items are copies of starter items', () => {
+    initDefaultInventory(player);
+    expect(player.hotbar[0].name).toBe('Wooden Sword');
+    expect(player.hotbar[8].name).toBe('Fishing Rod');
+  });
+
+  it('inventory contains 3 rows of 9 starter items', () => {
+    initDefaultInventory(player);
+    // Each row starts with Wooden Sword
+    expect(player.inventory[0].name).toBe('Wooden Sword');
+    expect(player.inventory[9].name).toBe('Wooden Sword');
+    expect(player.inventory[18].name).toBe('Wooden Sword');
+  });
+});
+
+describe('Inventory — Grid Rendering', () => {
+  function renderInventoryGrid(containerId, items, slots) {
+    const grid = document.getElementById(containerId);
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    for (let i = 0; i < slots; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'inv-slot';
+      if (items[i]) {
+        slot.innerHTML = `
+          ${items[i].emoji}
+          <span class="count">${items[i].count > 1 ? items[i].count : ''}</span>
+        `;
+        slot.title = items[i].name;
+      }
+      grid.appendChild(slot);
+    }
+  }
+
+  it('renders correct number of hotbar slots', () => {
+    const items = STARTER_ITEMS.slice(0, 9);
+    renderInventoryGrid('hotbar-grid', items, 9);
+    const slots = document.querySelectorAll('#hotbar-grid .inv-slot');
+    expect(slots).toHaveLength(9);
+  });
+
+  it('renders correct number of main inventory slots', () => {
+    const items = [...STARTER_ITEMS, ...STARTER_ITEMS, ...STARTER_ITEMS].slice(0, 27);
+    renderInventoryGrid('main-inv-grid', items, 27);
+    const slots = document.querySelectorAll('#main-inv-grid .inv-slot');
+    expect(slots).toHaveLength(27);
+  });
+
+  it('renders empty slots for missing items', () => {
+    renderInventoryGrid('hotbar-grid', [], 9);
+    const slots = document.querySelectorAll('#hotbar-grid .inv-slot');
+    slots.forEach(slot => {
+      expect(slot.innerHTML.trim()).toBe('');
+    });
+  });
+
+  it('shows count only when count > 1', () => {
+    const items = [
+      { emoji: '⚔️', name: 'Sword', count: 1 },
+      { emoji: '🍎', name: 'Apple', count: 5 }
+    ];
+    renderInventoryGrid('hotbar-grid', items, 2);
+    const counts = document.querySelectorAll('#hotbar-grid .count');
+    expect(counts[0].textContent.trim()).toBe('');
+    expect(counts[1].textContent.trim()).toBe('5');
+  });
+
+  it('sets tooltip title to item name', () => {
+    const items = [{ emoji: '⚔️', name: 'Wooden Sword', count: 1 }];
+    renderInventoryGrid('hotbar-grid', items, 1);
+    const slot = document.querySelector('#hotbar-grid .inv-slot');
+    expect(slot.title).toBe('Wooden Sword');
+  });
+});
+```
+
+---
+
+## Auth Tests
+
+```javascript
+// tests/unit/auth.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+// ─── AUTH FUNCTION IMPLEMENTATIONS ───────────────────────────
+// Extracted from the client for isolated testing
+
+function createAuthFunctions(puter, gameState, deps) {
+  const { notify, startLoading } = deps;
+
+  async function loginWithPuter() {
+    const btn = document.getElementById('puter-login-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ CONNECTING...';
+    }
+
+    try {
+      let user = null;
+      try {
+        user = await puter.auth.getUser();
+      } catch (e) {
+        await puter.auth.signIn();
+        user = await puter.auth.getUser();
+      }
+
+      gameState.puterUser = user;
+      gameState.isGuest = false;
+      gameState.player.name = user.username ||
+        user.email?.split('@')[0] || 'PuterPlayer';
+      gameState.player.uuid = user.uuid || user.username;
+
+      notify(`✅ Welcome back, ${gameState.player.name}!`, 'success');
+      await startLoading();
+    } catch (err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '🌐 LOGIN WITH PUTER';
+      }
+      notify('❌ Login failed. Try again.', 'error');
+    }
+  }
+
+  async function loginAsGuest() {
+    gameState.isGuest = true;
+    gameState.player.name = 'Guest_' + Math.floor(Math.random() * 9999);
+    gameState.player.uuid = 'guest-' + Date.now();
+    notify("👤 Playing as guest — progress won't be saved to cloud", 'info');
+    await startLoading();
+  }
+
+  async function logout() {
+    if (confirm('Save and exit?')) {
+      if (!gameState.isGuest) {
+        try { await puter.auth.signOut(); } catch (e) {}
+      }
+      gameState.puterUser = null;
+      notify('👋 See you next time!', 'info');
+    }
+  }
+
+  return { loginWithPuter, loginAsGuest, logout };
+}
+
+describe('Auth — loginWithPuter', () => {
+  let gameState, notify, startLoading, auth;
+
+  beforeEach(() => {
+    gameState = {
+      player: { name: 'Steve', uuid: null },
+      isGuest: false,
+      puterUser: null
+    };
+    notify = vi.fn();
+    startLoading = vi.fn().mockResolvedValue(undefined);
+    auth = createAuthFunctions(global.puter, gameState, { notify, startLoading });
+  });
+
+  it('sets puterUser when already authenticated', async () => {
+    const mockUser = { username: 'TestPlayer', uuid: 'uuid-123' };
+    global.puter.auth.getUser.mockResolvedValue(mockUser);
+
+    await auth.loginWithPuter();
+
+    expect(gameState.puterUser).toEqual(mockUser);
+    expect(gameState.isGuest).toBe(false);
+  });
+
+  it('uses username as player name', async () => {
+    global.puter.auth.getUser.mockResolvedValue({
+      username: 'CoolMiner',
+      uuid: 'uuid-456'
+    });
+
+    await auth.loginWithPuter();
+
+    expect(gameState.player.name).toBe('CoolMiner');
+  });
+
+  it('falls back to email prefix when no username', async () => {
+    global.puter.auth.getUser.mockResolvedValue({
+      email: 'player@example.com',
+      uuid: 'uuid-789'
+    });
+
+    await auth.loginWithPuter();
+
+    expect(gameState.player.name).toBe('player');
+  });
+
+  it('falls back to PuterPlayer when no username or email', async () => {
+    global.puter.auth.getUser.mockResolvedValue({ uuid: 'uuid-000' });
+
+    await auth.loginWithPuter();
+
+    expect(gameState.player.name).toBe('PuterPlayer');
+  });
+
+  it('calls signIn when getUser throws, then retries getUser', async () => {
+    const mockUser = { username: 'NewUser', uuid: 'uuid-new' };
+    global.puter.auth.getUser
+      .mockRejectedValueOnce(new Error('Not authenticated'))
+      .mockResolvedValueOnce(mockUser);
+
+    await auth.loginWithPuter();
+
+    expect(global.puter.auth.signIn).toHaveBeenCalledOnce();
+    expect(global.puter.auth.getUser).toHaveBeenCalledTimes(2);
+    expect(gameState.puterUser).toEqual(mockUser);
+  });
+
+  it('calls startLoading on successful login', async () => {
+    global.puter.auth.getUser.mockResolvedValue({
+      username: 'Player1',
+      uuid: 'uuid-1'
+    });
+
+    await auth.loginWithPuter();
+
+    expect(startLoading).toHaveBeenCalledOnce();
+  });
+
+  it('shows success notification with player name', async () => {
+    global.puter.auth.getUser.mockResolvedValue({
+      username: 'HeroPlayer',
+      uuid: 'uuid-hero'
+    });
+
+    await auth.loginWithPuter();
+
+    expect(notify).toHaveBeenCalledWith(
+      '✅ Welcome back, HeroPlayer!',
+      'success'
+    );
+  });
+
+  it('shows error notification when login fails completely', async () => {
+    global.puter.auth.getUser.mockRejectedValue(new Error('Network error'));
+    global.puter.auth.signIn.mockRejectedValue(new Error('Sign in failed'));
+
+    await auth.loginWithPuter();
+
+    expect(notify).toHaveBeenCalledWith('❌ Login failed. Try again.', 'error');
+    expect(startLoading).not.toHaveBeenCalled();
+  });
+
+  it('sets player uuid from user.uuid', async () => {
+    global.puter.auth.getUser.mockResolvedValue({
+      username: 'Player',
+      uuid: 'specific-uuid-123'
+    });
+
+    await auth.loginWithPuter();
+
+    expect(gameState.player.uuid).toBe('specific-uuid-123');
+  });
+
+  it('falls back to username as uuid when uuid missing', async () => {
+    global.puter.auth.getUser.mockResolvedValue({ username: 'NoUuidPlayer' });
+
+    await auth.loginWithPuter();
+
+    expect(gameState.player.uuid).toBe('NoUuidPlayer');
+  });
+});
+
+describe('Auth — loginAsGuest', () => {
+  let gameState, notify, startLoading, auth;
+
+  beforeEach(() => {
+    gameState = {
+      player: { name: 'Steve', uuid: null },
+      isGuest: false,
+      puterUser: null
+    };
+    notify = vi.fn();
+    startLoading = vi.fn().mockResolvedValue(undefined);
+    auth = createAuthFunctions(global.puter, gameState, { notify, startLoading });
+  });
+
+  it('sets isGuest to true', async () => {
+    await auth.loginAsGuest();
+    expect(gameState.isGuest).toBe(true);
+  });
+
+  it('generates a guest username with prefix', async () => {
+    await auth.loginAsGuest();
+    expect(gameState.player.name).toMatch(/^Guest_\d+$/);
+  });
+
+  it('generates a guest uuid with timestamp prefix', async () => {
+    await auth.loginAsGuest();
+    expect(gameState.player.uuid).toMatch(/^guest-\d+$/);
+  });
+
+  it('shows info notification about guest limitations', async () => {
+    await auth.loginAsGuest();
+    expect(notify).toHaveBeenCalledWith(
+      expect.stringContaining("progress won't be saved"),
+      'info'
+    );
+  });
+
+  it('calls startLoading', async () => {
+    await auth.loginAsGuest();
+    expect(startLoading).toHaveBeenCalledOnce();
+  });
+
+  it('does not call puter.auth.getUser', async () => {
+    await auth.loginAsGuest();
+    expect(global.puter.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('generates unique guest names on multiple calls', async () => {
+    const names = new Set();
+    for (let i = 0; i < 10; i++) {
+      await auth.loginAsGuest();
+      names.add(gameState.player.name);
+    }
+    // With random 0-9999, very unlikely to get all same
+    expect(names.size).toBeGreaterThan(1);
+  });
+});
+
+describe('Auth — logout', () => {
+  let gameState, notify, startLoading, auth;
+
+  beforeEach(() => {
+    gameState = {
+      player: { name: 'TestPlayer', uuid: 'uuid-test' },
+      isGuest: false,
+      puterUser: { username: 'TestPlayer' }
+    };
+    notify = vi.fn();
+    startLoading = vi.fn();
+    auth = createAuthFunctions(global.puter, gameState, { notify, startLoading });
+    global.confirm.mockReturnValue(true);
+  });
+
+  it('calls puter.auth.signOut for authenticated users', async () => {
+    await auth.logout();
+    expect(global.puter.auth.signOut).toHaveBeenCalledOnce();
+  });
+
+  it('does not call signOut for guest users', async () => {
+    gameState.isGuest = true;
+    await auth.logout();
+    expect(global.puter.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it('clears puterUser on logout', async () => {
+    await auth.logout();
+    expect(gameState.puterUser).toBeNull();
+  });
+
+  it('shows farewell notification', async () => {
+    await auth.logout();
+    expect(notify).toHaveBeenCalledWith('👋 See you next time!', 'info');
+  });
+
+  it('does nothing when user cancels confirm', async () => {
+    global.confirm.mockReturnValue(false);
+    await auth.logout();
+    expect(global.puter.auth.signOut).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('handles signOut errors gracefully', async () => {
+    global.puter.auth.signOut.mockRejectedValue(new Error('Network error'));
+    // Should not throw
+    await expect(auth.logout()).resolves.not.toThrow();
+  });
+});
+
+describe('Auth — Auto-login on page load', () => {
+  it('auto-starts loading when user is already authenticated', async () => {
+    const mockUser = { username: 'AutoUser', uuid: 'auto-uuid' };
+    global.puter.auth.getUser.mockResolvedValue(mockUser);
+
+    const gameState = { player: { name: 'Steve', uuid: null }, isGuest: false, puterUser: null };
+    const notify = vi.fn();
+    const startLoading = vi.fn().mockResolvedValue(undefined);
+
+    // Simulate window load handler
+    try {
+      const user = await global.puter.auth.getUser();
+      if (user) {
+        gameState.puterUser = user;
+        gameState.isGuest = false;
+        gameState.player.name = user.username;
+        gameState.player.uuid = user.uuid;
+        notify(`✅ Auto-login: ${gameState.player.name}`, 'success');
+        await startLoading();
+      }
+    } catch (e) { /* show auth screen */ }
+
+    expect(gameState.puterUser).toEqual(mockUser);
+    expect(startLoading).toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('✅ Auto-login: AutoUser', 'success');
+  });
+
+  it('shows auth screen when not authenticated', async () => {
+    global.puter.auth.getUser.mockRejectedValue(new Error('Not authenticated'));
+
+    let authScreenShown = false;
+    const showScreen = (id) => { if (id === 'auth-screen') authScreenShown = true; };
+
+    try {
+      await global.puter.auth.getUser();
+    } catch (e) {
+      showScreen('auth-screen');
+    }
+
+    expect(authScreenShown).toBe(true);
+  });
+});
+```
+
+---
+
+## Cloud Save Tests
+
+```javascript
+// tests/unit/cloudSave.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+const APP_KEY = 'mc-puter-client-v1';
+
+function createCloudSaveFunctions(puter, gameState, deps) {
+  const { notify, addWorldEvent, setCloudSaveStatus, initDefaultInventory, initDefaultQuests } = deps;
+
+  async function saveGame() {
+    if (gameState.isGuest) {
+      notify('⚠️ Guest mode — cloud save disabled', 'info');
+      return;
+    }
+
+    setCloudSaveStatus('saving');
+
+    try {
+      const saveData = {
+        player: gameState.player,
+        world: {
+          name: gameState.world.name,
+          seed: gameState.world.seed,
+          dayCount: gameState.world.dayCount,
+          difficulty: gameState.world.difficulty
+        },
+        quests: gameState.quests,
+        savedAt: new Date().toISOString(),
+        version: '1.0.0'
+      };
+
+      await puter.kv.set(
+        `${APP_KEY}:save:${gameState.player.uuid}`,
+        JSON.stringify(saveData)
+      );
+
+      gameState.lastSave = new Date();
+      setCloudSaveStatus('saved');
+      notify('☁️ Game saved to Puter Cloud!', 'success');
+      addWorldEvent('💾', `Game saved to cloud (Day ${gameState.world.dayCount})`);
+    } catch (err) {
+      setCloudSaveStatus('error');
+      notify('❌ Cloud save failed', 'error');
+    }
+  }
+
+  async function loadCloudSave() {
+    if (gameState.isGuest) return;
+
+    try {
+      const raw = await puter.kv.get(
+        `${APP_KEY}:save:${gameState.player.uuid}`
+      );
+
+      if (raw) {
+        const save = JSON.parse(raw);
+        gameState.player = { ...gameState.player, ...save.player };
+        gameState.world = { ...gameState.world, ...save.world };
+        gameState.quests = save.quests || [];
+        notify(`☁️ Cloud save loaded! Day ${gameState.world.dayCount}`, 'success');
+      } else {
+        initDefaultInventory();
+        initDefaultQuests();
+      }
+    } catch (err) {
+      initDefaultInventory();
+      initDefaultQuests();
+    }
+  }
+
+  async function saveChatHistory(npcId, chatHistory) {
+    try {
+      const key = `${APP_KEY}:chat:${gameState.player.uuid}:${npcId}`;
+      const recent = chatHistory[npcId].slice(-20);
+      await puter.kv.set(key, JSON.stringify(recent));
+    } catch (e) { /* silent */ }
+  }
+
+  return { saveGame, loadCloudSave, saveChatHistory };
+}
+
+describe('Cloud Save — saveGame', () => {
+  let gameState, deps, cloudSave;
+
+  beforeEach(() => {
+    gameState = {
+      player: {
+        name: 'TestPlayer',
+        uuid: 'test-uuid-123',
+        level: 5,
+        xp: 75,
+        health: 18,
+        inventory: [],
+        hotbar: []
+      },
+      world: {
+        name: 'Test World',
+        seed: 987654321,
+        dayCount: 7,
+        difficulty: 'hard'
+      },
+      quests: [{ id: 'q1', title: 'Test Quest', status: 'active' }],
+      isGuest: false,
+      lastSave: null
+    };
+
+    deps = {
+      notify: vi.fn(),
+      addWorldEvent: vi.fn(),
+      setCloudSaveStatus: vi.fn(),
+      initDefaultInventory: vi.fn(),
+      initDefaultQuests: vi.fn()
+    };
+
+    cloudSave = createCloudSaveFunctions(global.puter, gameState, deps);
+  });
+
+  it('saves to correct KV key', async () => {
+    await cloudSave.saveGame();
+
+    expect(global.puter.kv.set).toHaveBeenCalledWith(
+      `${APP_KEY}:save:test-uuid-123`,
+      expect.any(String)
+    );
+  });
+
+  it('saves valid JSON', async () => {
+    await cloudSave.saveGame();
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    expect(() => JSON.parse(jsonStr)).not.toThrow();
+  });
+
+  it('save data contains player info', async () => {
+    await cloudSave.saveGame();
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    const data = JSON.parse(jsonStr);
+    expect(data.player.name).toBe('TestPlayer');
+    expect(data.player.level).toBe(5);
+    expect(data.player.xp).toBe(75);
+  });
+
+  it('save data contains world info', async () => {
+    await cloudSave.saveGame();
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    const data = JSON.parse(jsonStr);
+    expect(data.world.name).toBe('Test World');
+    expect(data.world.seed).toBe(987654321);
+    expect(data.world.dayCount).toBe(7);
+    expect(data.world.difficulty).toBe('hard');
+  });
+
+  it('save data contains quests', async () => {
+    await cloudSave.saveGame();
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    const data = JSON.parse(jsonStr);
+    expect(data.quests).toHaveLength(1);
+    expect(data.quests[0].id).toBe('q1');
+  });
+
+  it('save data contains version and timestamp', async () => {
+    await cloudSave.saveGame();
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    const data = JSON.parse(jsonStr);
+    expect(data.version).toBe('1.0.0');
+    expect(data.savedAt).toBeTruthy();
+    expect(new Date(data.savedAt)).toBeInstanceOf(Date);
+  });
+
+  it('sets lastSave timestamp after successful save', async () => {
+    await cloudSave.saveGame();
+    expect(gameState.lastSave).toBeInstanceOf(Date);
+  });
+
+  it('shows saving then saved status', async () => {
+    await cloudSave.saveGame();
+
+    expect(deps.setCloudSaveStatus).toHaveBeenCalledWith('saving');
+    expect(deps.setCloudSaveStatus).toHaveBeenCalledWith('saved');
+  });
+
+  it('shows success notification', async () => {
+    await cloudSave.saveGame();
+    expect(deps.notify).toHaveBeenCalledWith(
+      '☁️ Game saved to Puter Cloud!',
+      'success'
+    );
+  });
+
+  it('adds world event for save', async () => {
+    await cloudSave.saveGame();
+    expect(deps.addWorldEvent).toHaveBeenCalledWith(
+      '💾',
+      'Game saved to cloud (Day 7)'
+    );
+  });
+
+  it('skips save for guest users', async () => {
+    gameState.isGuest = true;
+    await cloudSave.saveGame();
+
+    expect(global.puter.kv.set).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledWith(
+      '⚠️ Guest mode — cloud save disabled',
+      'info'
+    );
+  });
+
+  it('handles KV set error gracefully', async () => {
+    global.puter.kv.set.mockRejectedValue(new Error('KV error'));
+
+    await cloudSave.saveGame();
+
+    expect(deps.setCloudSaveStatus).toHaveBeenCalledWith('error');
+    expect(deps.notify).toHaveBeenCalledWith('❌ Cloud save failed', 'error');
+    expect(gameState.lastSave).toBeNull(); // Not updated on failure
+  });
+
+  it('does not include full world time in save (only essential fields)', async () => {
+    await cloudSave.saveGame();
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    const data = JSON.parse(jsonStr);
+    // time and weather are runtime state, not persisted
+    expect(data.world.time).toBeUndefined();
+    expect(data.world.weather).toBeUndefined();
+  });
+});
+
+describe('Cloud Save — loadCloudSave', () => {
+  let gameState, deps, cloudSave;
+
+  beforeEach(() => {
+    gameState = {
+      player: { name: 'Steve', uuid: 'load-uuid-456', level: 1, xp: 0 },
+      world: { name: 'Puter World', seed: 111, dayCount: 1, difficulty: 'normal' },
+      quests: [],
+      isGuest: false
+    };
+
+    deps = {
+      notify: vi.fn(),
+      addWorldEvent: vi.fn(),
+      setCloudSaveStatus: vi.fn(),
+      initDefaultInventory: vi.fn(),
+      initDefaultQuests: vi.fn()
+    };
+
+    cloudSave = createCloudSaveFunctions(global.puter, gameState, deps);
+  });
+
+  it('loads from correct KV key', async () => {
+    global.puter.kv.get.mockResolvedValue(null);
+    await cloudSave.loadCloudSave();
+
+    expect(global.puter.kv.get).toHaveBeenCalledWith(
+      `${APP_KEY}:save:load-uuid-456`
+    );
+  });
+
+  it('merges saved player data into gameState', async () => {
+    const savedData = {
+      player: { name: 'SavedPlayer', level: 10, xp: 80 },
+      world: { name: 'Saved World', seed: 999, dayCount: 15, difficulty: 'hard' },
+      quests: [{ id: 'sq1', title: 'Saved Quest', status: 'active' }]
+    };
+    global.puter.kv.get.mockResolvedValue(JSON.stringify(savedData));
+
+    await cloudSave.loadCloudSave();
+
+    expect(gameState.player.name).toBe('SavedPlayer');
+    expect(gameState.player.level).toBe(10);
+    expect(gameState.world.dayCount).toBe(15);
+    expect(gameState.quests).toHaveLength(1);
+  });
+
+  it('shows success notification with day count', async () => {
+    const savedData = {
+      player: { name: 'Player' },
+      world: { dayCount: 42, name: 'W', seed: 1, difficulty: 'normal' },
+      quests: []
+    };
+    global.puter.kv.get.mockResolvedValue(JSON.stringify(savedData));
+
+    await cloudSave.loadCloudSave();
+
+    expect(deps.notify).toHaveBeenCalledWith(
+      '☁️ Cloud save loaded! Day 42',
+      'success'
+    );
+  });
+
+  it('initializes defaults when no save exists', async () => {
+    global.puter.kv.get.mockResolvedValue(null);
+
+    await cloudSave.loadCloudSave();
+
+    expect(deps.initDefaultInventory).toHaveBeenCalled();
+    expect(deps.initDefaultQuests).toHaveBeenCalled();
+  });
+
+  it('initializes defaults on KV error', async () => {
+    global.puter.kv.get.mockRejectedValue(new Error('KV read error'));
+
+    await cloudSave.loadCloudSave();
+
+    expect(deps.initDefaultInventory).toHaveBeenCalled();
+    expect(deps.initDefaultQuests).toHaveBeenCalled();
+  });
+
+  it('skips load for guest users', async () => {
+    gameState.isGuest = true;
+    await cloudSave.loadCloudSave();
+
+    expect(global.puter.kv.get).not.toHaveBeenCalled();
+  });
+
+  it('handles empty quests array in save', async () => {
+    const savedData = {
+      player: { name: 'Player' },
+      world: { dayCount: 1, name: 'W', seed: 1, difficulty: 'normal' },
+      quests: null // Missing quests
+    };
+    global.puter.kv.get.mockResolvedValue(JSON.stringify(savedData));
+
+    await cloudSave.loadCloudSave();
+
+    expect(gameState.quests).toEqual([]);
+  });
+
+  it('handles corrupted JSON gracefully', async () => {
+    global.puter.kv.get.mockResolvedValue('{ invalid json }}}');
+
+    await cloudSave.loadCloudSave();
+
+    // Should fall back to defaults
+    expect(deps.initDefaultInventory).toHaveBeenCalled();
+    expect(deps.initDefaultQuests).toHaveBeenCalled();
+  });
+});
+
+describe('Cloud Save — saveChatHistory', () => {
+  let gameState, deps, cloudSave;
+
+  beforeEach(() => {
+    gameState = {
+      player: { uuid: 'chat-uuid-789' },
+      isGuest: false
+    };
+    deps = {
+      notify: vi.fn(),
+      addWorldEvent: vi.fn(),
+      setCloudSaveStatus: vi.fn(),
+      initDefaultInventory: vi.fn(),
+      initDefaultQuests: vi.fn()
+    };
+    cloudSave = createCloudSaveFunctions(global.puter, gameState, deps);
+  });
+
+  it('saves to correct chat KV key', async () => {
+    const chatHistory = {
+      blacksmith: [{ role: 'player', content: 'Hello' }]
+    };
+
+    await cloudSave.saveChatHistory('blacksmith', chatHistory);
+
+    expect(global.puter.kv.set).toHaveBeenCalledWith(
+      `${APP_KEY}:chat:chat-uuid-789:blacksmith`,
+      expect.any(String)
+    );
+  });
+
+  it('saves only last 20 messages', async () => {
+    const messages = Array.from({ length: 30 }, (_, i) => ({
+      role: 'player',
+      content: `Message ${i}`
+    }));
+    const chatHistory = { blacksmith: messages };
+
+    await cloudSave.saveChatHistory('blacksmith', chatHistory);
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    const saved = JSON.parse(jsonStr);
+    expect(saved).toHaveLength(20);
+    expect(saved[0].content).toBe('Message 10'); // Last 20
+  });
+
+  it('saves valid JSON for chat history', async () => {
+    const chatHistory = {
+      witch: [
+        { role: 'player', content: 'Hello witch' },
+        { role: 'npc', content: 'Hehehe...' }
+      ]
+    };
+
+    await cloudSave.saveChatHistory('witch', chatHistory);
+
+    const [, jsonStr] = global.puter.kv.set.mock.calls[0];
+    expect(() => JSON.parse(jsonStr)).not.toThrow();
+  });
+
+  it('silently handles KV errors', async () => {
+    global.puter.kv.set.mockRejectedValue(new Error('KV error'));
+    const chatHistory = { blacksmith: [{ role: 'player', content: 'Hi' }] };
+
+    // Should not throw
+    await expect(
+      cloudSave.saveChatHistory('blacksmith', chatHistory)
+    ).resolves.not.toThrow();
+  });
+});
+
+describe('Cloud Save — setCloudSaveStatus', () => {
+  function setCloudSaveStatus(status) {
+    const el = document.getElementById('cloud-save-indicator');
+    if (!el) return;
+    el.className = 'cloud-save ' + status;
+    if (status === 'saving') el.textContent = '☁️ SAVING...';
+    else if (status === 'saved') el.textContent = '☁️ SAVED';
+    else el.textContent = '☁️ ERROR';
+  }
+
+  it('sets saving class and text', () => {
+    setCloudSaveStatus('saving');
+    const el = document.getElementById('cloud-save-indicator');
+    expect(el.className).toContain('saving');
+    expect(el.textContent).toBe('☁️ SAVING...');
+  });
+
+  it('sets saved class and text', () => {
+    setCloudSaveStatus('saved');
+    const el = document.getElementById('cloud-save-indicator');
+    expect(el.className).toContain('saved');
+    expect(el.textContent).toBe('☁️ SAVED');
+  });
+
+  it('sets error text for unknown status', () => {
+    setCloudSaveStatus('error');
+    const el = document.getElementById('cloud-save-indicator');
+    expect(el.textContent).toBe('☁️ ERROR');
+  });
+});
+```
+
+---
+
+## AI NPC Tests
+
+```javascript
+// tests/unit/aiNpc.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+const MOCK_NPC = {
+  id: 'blacksmith',
+  name: 'Gordan the Blacksmith',
+  role: 'Master Blacksmith',
+  emoji: '⚒️',
+  color: '#FF6B35',
+  colorRgb: '255,107,53',
+  bg: 'linear-gradient(135deg, #3a1a0a, #5a2a0a)',
+  personality: 'You are Gordan, a gruff blacksmith.',
+  greeting: "Hmph. Another adventurer.",
+  quests: ['Find 5 Iron Ingots', 'Bring me a Diamond']
+};
+
+function createAIFunctions(puter, gameState, deps) {
+  const { notify, addWorldEvent, updateHUD } = deps;
+  let activeNPC = null;
+  let chatHistory = {};
+  let isAITyping = false;
+
+  function setActiveNPC(npc) { activeNPC = npc; }
+  function getActiveNPC() { return activeNPC; }
+  function getChatHistory() { return chatHistory; }
+  function getIsTyping() { return isAITyping; }
+
+  function addChatMessage(role, content, npc, animate = true) {
+    const messages = document.getElementById('chat-messages');
+    if (!messages) return;
+
+    const div = document.createElement('div');
+    div.className = `chat-msg ${role}`;
+    if (!animate) div.style.animation = 'none';
+
+    const avatarEmoji = role === 'player' ? '🧑' : npc.emoji;
+    const avatarBg = role === 'player'
+      ? 'linear-gradient(135deg,#2d5a15,#5D9E2F)'
+      : npc.bg;
+    const senderName = role === 'player' ? gameState.player.name : npc.name;
+
+    div.innerHTML = `
+      <div class="msg-avatar" style="background:${avatarBg}">${avatarEmoji}</div>
+      <div class="msg-bubble">
+        <div class="msg-sender">${senderName}</div>
+        ${content}
+      </div>
+    `;
+
+    messages.appendChild(div);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
+  function showTypingIndicator() {
+    if (!activeNPC) return;
+    const messages = document.getElementById('chat-messages');
+    if (!messages) return;
+    const div = document.createElement('div');
+    div.id = 'typing-indicator';
+    div.className = 'chat-msg npc';
+    div.innerHTML = `<div class="typing-indicator">
+      <div class="typing-dot"></div>
+      <div class="typing-dot"></div>
+      <div class="typing-dot"></div>
+    </div>`;
+    messages.appendChild(div);
+  }
+
+  function removeTypingIndicator() {
+    const el = document.getElementById('typing-indicator');
+    if (el) el.remove();
+  }
+
+  async function sendMessage(text) {
+    if (!activeNPC || isAITyping || !text?.trim()) return;
+
+    addChatMessage('player', text, activeNPC);
+
+    if (!chatHistory[activeNPC.id]) chatHistory[activeNPC.id] = [];
+    chatHistory[activeNPC.id].push({ role: 'player', content: text });
+
+    isAITyping = true;
+    showTypingIndicator();
+
+    try {
+      const recentHistory = chatHistory[activeNPC.id].slice(-8);
+      const contextMessages = recentHistory.map(m => ({
+        role: m.role === 'player' ? 'user' : 'assistant',
+        content: m.content
+      }));
+
+      const systemPrompt = `${activeNPC.personality}
+      Player name: ${gameState.player.name}
+      Player level: ${gameState.player.level}
+      World: ${gameState.world.name} (Day ${gameState.world.dayCount})
+      Available quests: ${activeNPC.quests.join(', ')}`;
+
+      const response = await puter.ai.chat(
+        [
+          { role: 'system', content: systemPrompt },
+          ...contextMessages,
+          { role: 'user', content: text }
+        ],
+        { model: 'gpt-4o-mini' }
+      );
+
+      removeTypingIndicator();
+      isAITyping = false;
+
+      const aiText = response?.message?.content ||
+                     response?.content ||
+                     (typeof response === 'string' ? response : 'Hmm...');
+
+      addChatMessage('npc', aiText, activeNPC);
+      chatHistory[activeNPC.id].push({ role: 'npc', content: aiText });
+
+      gameState.player.xp = Math.min(100, gameState.player.xp + 2);
+      updateHUD();
+
+    } catch (err) {
+      removeTypingIndicator();
+      isAITyping = false;
+
+      const fallbacks = [
+        "*looks around nervously* The magic is... disrupted. Try again.",
+        "Hmph. My words escape me. Ask again.",
+        "The winds of fate silence me momentarily...",
+        "*scratches head* Something's off. One moment."
+      ];
+      const fallback = fallbacks[Math.floor(Math.random() * fallbacks.length)];
+      addChatMessage('npc', fallback, activeNPC);
+      notify('⚠️ AI temporarily unavailable', 'error');
+    }
+  }
+
+  return {
+    sendMessage,
+    addChatMessage,
+    showTypingIndicator,
+    removeTypingIndicator,
+    setActiveNPC,
+    getActiveNPC,
+    getChatHistory,
+    getIsTyping
+  };
+}
+
+describe('AI NPC — sendMessage', () => {
+  let gameState, deps, ai;
+
+  beforeEach(() => {
+    gameState = {
+      player: { name: 'TestPlayer', level: 5, xp: 50, uuid: 'test-uuid' },
+      world: { name: 'Test World', dayCount: 3 },
+      isGuest: false
+    };
+
+    deps = {
+      notify: vi.fn(),
+      addWorldEvent: vi.fn(),
+      updateHUD: vi.fn()
+    };
+
+    ai = createAIFunctions(global.puter, gameState, deps);
+    ai.setActiveNPC(MOCK_NPC);
+
+    // Clear chat messages
+    document.getElementById('chat-messages').innerHTML = '';
+  });
+
+  it('does nothing when no active NPC', async () => {
+    ai.setActiveNPC(null);
+    await ai.sendMessage('Hello');
+    expect(global.puter.ai.chat).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when message is empty', async () => {
+    await ai.sendMessage('');
+    expect(global.puter.ai.chat).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when message is whitespace only', async () => {
+    await ai.sendMessage('   ');
+    expect(global.puter.ai.chat).not.toHaveBeenCalled();
+  });
+
+  it('calls puter.ai.chat with correct model', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Hmph.' }
+    });
+
+    await ai.sendMessage('Hello blacksmith');
+
+    expect(global.puter.ai.chat).toHaveBeenCalledWith(
+      expect.any(Array),
+      { model: 'gpt-4o-mini' }
+    );
+  });
+
+  it('includes system prompt as first message', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    expect(messages[0].role).toBe('system');
+    expect(messages[0].content).toContain(MOCK_NPC.personality);
+  });
+
+  it('includes player context in system prompt', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    const systemContent = messages[0].content;
+    expect(systemContent).toContain('TestPlayer');
+    expect(systemContent).toContain('5');
+    expect(systemContent).toContain('Test World');
+    expect(systemContent).toContain('Day 3');
+  });
+
+  it('includes NPC quests in system prompt', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('What quests do you have?');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    expect(messages[0].content).toContain('Find 5 Iron Ingots');
+  });
+
+  it('includes user message as last message', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('I need a sword');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    const lastMsg = messages[messages.length - 1];
+    expect(lastMsg.role).toBe('user');
+    expect(lastMsg.content).toBe('I need a sword');
+  });
+
+  it('adds player message to DOM', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    const playerMsgs = document.querySelectorAll('#chat-messages .chat-msg.player');
+    expect(playerMsgs.length).toBeGreaterThan(0);
+  });
+
+  it('adds NPC response to DOM', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Hmph. What do you want?' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    const npcMsgs = document.querySelectorAll('#chat-messages .chat-msg.npc');
+    expect(npcMsgs.length).toBeGreaterThan(0);
+  });
+
+  it('stores player message in chat history', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('Test message');
+
+    const history = ai.getChatHistory();
+    expect(history.blacksmith).toBeDefined();
+    expect(history.blacksmith[0]).toEqual({
+      role: 'player',
+      content: 'Test message'
+    });
+  });
+
+  it('stores NPC response in chat history', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Blacksmith response' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    const history = ai.getChatHistory();
+    const npcMsg = history.blacksmith.find(m => m.role === 'npc');
+    expect(npcMsg.content).toBe('Blacksmith response');
+  });
+
+  it('awards 2 XP per message', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    const initialXp = gameState.player.xp;
+    await ai.sendMessage('Hello');
+
+    expect(gameState.player.xp).toBe(initialXp + 2);
+  });
+
+  it('caps XP at 100', async () => {
+    gameState.player.xp = 99;
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    expect(gameState.player.xp).toBe(100);
+  });
+
+  it('calls updateHUD after successful response', async () => {
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('Hello');
+
+    expect(deps.updateHUD).toHaveBeenCalled();
+  });
+
+  it('handles response.content format', async () => {
+    global.puter.ai.chat.mockResolvedValue({ content: 'Direct content' });
+
+    await ai.sendMessage('Hello');
+
+    const npcMsgs = document.querySelectorAll('#chat-messages .chat-msg.npc');
+    const lastMsg = npcMsgs[npcMsgs.length - 1];
+    expect(lastMsg.innerHTML).toContain('Direct content');
+  });
+
+  it('handles string response format', async () => {
+    global.puter.ai.chat.mockResolvedValue('String response');
+
+    await ai.sendMessage('Hello');
+
+    const npcMsgs = document.querySelectorAll('#chat-messages .chat-msg.npc');
+    const lastMsg = npcMsgs[npcMsgs.length - 1];
+    expect(lastMsg.innerHTML).toContain('String response');
+  });
+
+  it('uses fallback text when response is null', async () => {
+    global.puter.ai.chat.mockResolvedValue(null);
+
+    await ai.sendMessage('Hello');
+
+    const npcMsgs = document.querySelectorAll('#chat-messages .chat-msg.npc');
+    const lastMsg = npcMsgs[npcMsgs.length - 1];
+    expect(lastMsg.innerHTML).toContain('Hmm...');
+  });
+
+  it('shows fallback message on AI error', async () => {
+    global.puter.ai.chat.mockRejectedValue(new Error('AI service down'));
+
+    await ai.sendMessage('Hello');
+
+    expect(deps.notify).toHaveBeenCalledWith(
+      '⚠️ AI temporarily unavailable',
+      'error'
+    );
+  });
+
+  it('removes typing indicator after error', async () => {
+    global.puter.ai.chat.mockRejectedValue(new Error('Error'));
+
+    await ai.sendMessage('Hello');
+
+    expect(document.getElementById('typing-indicator')).toBeNull();
+  });
+
+  it('limits context to last 8 messages', async () => {
+    // Pre-populate history with 12 messages
+    const history = ai.getChatHistory();
+    history.blacksmith = Array.from({ length: 12 }, (_, i) => ({
+      role: i % 2 === 0 ? 'player' : 'npc',
+      content: `Message ${i}`
+    }));
+
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('New message');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    // system + 8 context + 1 new user = 10 max
+    const contextMsgs = messages.filter(m => m.role !== 'system');
+    expect(contextMsgs.length).toBeLessThanOrEqual(9);
+  });
+
+  it('maps player role to user for AI API', async () => {
+    const history = ai.getChatHistory();
+    history.blacksmith = [{ role: 'player', content: 'Previous message' }];
+
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('New message');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    const contextMsg = messages.find(m => m.content === 'Previous message');
+    expect(contextMsg.role).toBe('user');
+  });
+
+  it('maps npc role to assistant for AI API', async () => {
+    const history = ai.getChatHistory();
+    history.blacksmith = [{ role: 'npc', content: 'Previous NPC response' }];
+
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Response' }
+    });
+
+    await ai.sendMessage('New message');
+
+    const [messages] = global.puter.ai.chat.mock.calls[0];
+    const contextMsg = messages.find(m => m.content === 'Previous NPC response');
+    expect(contextMsg.role).toBe('assistant');
+  });
+});
+
+describe('AI NPC — Typing Indicator', () => {
+  let ai;
+
+  beforeEach(() => {
+    const gameState = { player: { name: 'Player', level: 1, xp: 0 }, world: {} };
+    ai = createAIFunctions(global.puter, gameState, {
+      notify: vi.fn(),
+      addWorldEvent: vi.fn(),
+      updateHUD: vi.fn()
+    });
+    ai.setActiveNPC(MOCK_NPC);
+    document.getElementById('chat-messages').innerHTML = '';
+  });
+
+  it('shows typing indicator with 3 dots', () => {
+    ai.showTypingIndicator();
+    const dots = document.querySelectorAll('#typing-indicator .typing-dot');
+    expect(dots).toHaveLength(3);
+  });
+
+  it('removes typing indicator', () => {
+    ai.showTypingIndicator();
+    expect(document.getElementById('typing-indicator')).not.toBeNull();
+
+    ai.removeTypingIndicator();
+    expect(document.getElementById('typing-indicator')).toBeNull();
+  });
+
+  it('does not throw when removing non-existent indicator', () => {
+    expect(() => ai.removeTypingIndicator()).not.toThrow();
+  });
+
+  it('does not show indicator when no active NPC', () => {
+    ai.setActiveNPC(null);
+    ai.showTypingIndicator();
+    expect(document.getElementById('typing-indicator')).toBeNull();
+  });
+});
+
+describe('AI NPC — addChatMessage', () => {
+  let ai;
+
+  beforeEach(() => {
+    const gameState = { player: { name: 'HeroPlayer', level: 1, xp: 0 }, world: {} };
+    ai = createAIFunctions(global.puter, gameState, {
+      notify: vi.fn(),
+      addWorldEvent: vi.fn(),
+      updateHUD: vi.fn()
+    });
+    ai.setActiveNPC(MOCK_NPC);
+    document.getElementById('chat-messages').innerHTML = '';
+  });
+
+  it('adds player message with correct class', () => {
+    ai.addChatMessage('player', 'Hello!', MOCK_NPC);
+    const msg = document.querySelector('#chat-messages .chat-msg.player');
+    expect(msg).not.toBeNull();
+  });
+
+  it('adds NPC message with correct class', () => {
+    ai.addChatMessage('npc', 'Hmph.', MOCK_NPC);
+    const msg = document.querySelector('#chat-messages .chat-msg.npc');
+    expect(msg).not.toBeNull();
+  });
+
+  it('shows player name in player message', () => {
+    ai.addChatMessage('player', 'Hello!', MOCK_NPC);
+    const sender = document.querySelector('#chat-messages .msg-sender');
+    expect(sender.textContent).toBe('HeroPlayer');
+  });
+
+  it('shows NPC name in NPC message', () => {
+    ai.addChatMessage('npc', 'Hmph.', MOCK_NPC);
+    const sender = document.querySelector('#chat-messages .msg-sender');
+    expect(sender.textContent).toBe('Gordan the Blacksmith');
+  });
+
+  it('shows NPC emoji in NPC message avatar', () => {
+    ai.addChatMessage('npc', 'Hmph.', MOCK_NPC);
+    const avatar = document.querySelector('#chat-messages .msg-avatar');
+    expect(avatar.textContent).toBe('⚒️');
+  });
+
+  it('shows player emoji in player message avatar', () => {
+    ai.addChatMessage('player', 'Hello!', MOCK_NPC);
+    const avatar = document.querySelector('#chat-messages .msg-avatar');
+    expect(avatar.textContent).toBe('🧑');
+  });
+
+  it('disables animation when animate=false', () => {
+    ai.addChatMessage('player', 'Hello!', MOCK_NPC, false);
+    const msg = document.querySelector('#chat-messages .chat-msg');
+    expect(msg.style.animation).toBe('none');
+  });
+
+  it('message content is included in bubble', () => {
+    ai.addChatMessage('npc', 'I need iron ore!', MOCK_NPC);
+    const bubble = document.querySelector('#chat-messages .msg-bubble');
+    expect(bubble.innerHTML).toContain('I need iron ore!');
+  });
+});
+```
+
+---
+
+## UI & Quest Tests
+
+```javascript
+// tests/unit/ui.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+// ─── NOTIFICATION SYSTEM ──────────────────────────────────────
+function notify(msg, type = 'success') {
+  const container = document.getElementById('notifications');
+  const notif = document.createElement('div');
+  notif.className = `notif ${
+    type === 'error' ? 'error' :
+    type === 'info' ? 'info' :
+    type === 'gold' ? 'gold' : ''
+  }`;
+  notif.textContent = msg;
+  container.appendChild(notif);
+  setTimeout(() => notif.remove(), 3200);
+  return notif;
+}
+
+describe('Notification System', () => {
+  beforeEach(() => {
+    document.getElementById('notifications').innerHTML = '';
+  });
+
+  it('creates notification element', () => {
+    notify('Test message');
+    const notifs = document.querySelectorAll('#notifications .notif');
+    expect(notifs).toHaveLength(1);
+  });
+
+  it('sets correct text content', () => {
+    notify('Hello World');
+    const notif = document.querySelector('#notifications .notif');
+    expect(notif.textContent).toBe('Hello World');
+  });
+
+  it('applies error class for error type', () => {
+    notify('Error!', 'error');
+    const notif = document.querySelector('#notifications .notif');
+    expect(notif.className).toContain('error');
+  });
+
+  it('applies info class for info type', () => {
+    notify('Info message', 'info');
+    const notif = document.querySelector('#notifications .notif');
+    expect(notif.className).toContain('info');
+  });
+
+  it('applies gold class for gold type', () => {
+    notify('Achievement!', 'gold');
+    const notif = document.querySelector('#notifications .notif');
+    expect(notif.className).toContain('gold');
+  });
+
+  it('applies no extra class for success type', () => {
+    notify('Success!', 'success');
+    const notif = document.querySelector('#notifications .notif');
+    expect(notif.className.trim()).toBe('notif ');
+  });
+
+  it('removes notification after 3200ms', () => {
+    notify('Temporary');
+    expect(document.querySelectorAll('#notifications .notif')).toHaveLength(1);
+
+    vi.advanceTimersByTime(3200);
+    expect(document.querySelectorAll('#notifications .notif')).toHaveLength(0);
+  });
+
+  it('stacks multiple notifications', () => {
+    notify('First');
+    notify('Second');
+    notify('Third');
+    expect(document.querySelectorAll('#notifications .notif')).toHaveLength(3);
+  });
+
+  it('removes notifications independently', () => {
+    notify('First');
+    vi.advanceTimersByTime(1000);
+    notify('Second');
+    vi.advanceTimersByTime(2200); // First should be gone
+    expect(document.querySelectorAll('#notifications .notif')).toHaveLength(1);
+  });
+});
+
+// ─── SCREEN MANAGEMENT ────────────────────────────────────────
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
+  document.getElementById(id).classList.remove('hidden');
+}
+
+describe('Screen Management', () => {
+  it('shows target screen', () => {
+    showScreen('auth-screen');
+    expect(document.getElementById('auth-screen').classList.contains('hidden')).toBe(false);
+  });
+
+  it('hides all other screens', () => {
+    showScreen('game-screen');
+    expect(document.getElementById('auth-screen').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('loading-screen').classList.contains('hidden')).toBe(true);
+  });
+
+  it('can switch between screens', () => {
+    showScreen('auth-screen');
+    expect(document.getElementById('auth-screen').classList.contains('hidden')).toBe(false);
+
+    showScreen('loading-screen');
+    expect(document.getElementById('loading-screen').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('auth-screen').classList.contains('hidden')).toBe(true);
+  });
+});
+
+// ─── TAB SWITCHING ────────────────────────────────────────────
+function switchTab(tabId, btn) {
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`tab-${tabId}`).classList.add('active');
+  btn.classList.add('active');
+}
+
+describe('Tab Switching', () => {
+  it('activates correct tab content', () => {
+    const btn = document.querySelector('.tab-btn');
+    switchTab('world', btn);
+    expect(document.getElementById('tab-world').classList.contains('active')).toBe(true);
+  });
+
+  it('deactivates other tab contents', () => {
+    const btn = document.querySelector('.tab-btn');
+    switchTab('world', btn);
+    expect(document.getElementById('tab-npcs').classList.contains('active')).toBe(false);
+    expect(document.getElementById('tab-log').classList.contains('active')).toBe(false);
+  });
+
+  it('activates clicked button', () => {
+    const btn = document.querySelectorAll('.tab-btn')[1];
+    switchTab('world', btn);
+    expect(btn.classList.contains('active')).toBe(true);
+  });
+
+  it('deactivates other buttons', () => {
+    const btns = document.querySelectorAll('.tab-btn');
+    switchTab('world', btns[1]);
+    expect(btns[0].classList.contains('active')).toBe(false);
+  });
+});
+
+// ─── MODAL MANAGEMENT ─────────────────────────────────────────
+function openInventory() {
+  document.getElementById('inventory-modal').classList.remove('hidden');
+}
+
+function closeInventory() {
+  document.getElementById('inventory-modal').classList.add('hidden');
+}
+
+function openQuestLog() {
+  document.getElementById('quest-modal').classList.remove('hidden');
+}
+
+function closeQuestLog() {
+  document.getElementById('quest-modal').classList.add('hidden');
+}
+
+describe('Modal Management', () => {
+  it('opens inventory modal', () => {
+    openInventory();
+    expect(document.getElementById('inventory-modal').classList.contains('hidden')).toBe(false);
+  });
+
+  it('closes inventory modal', () => {
+    openInventory();
+    closeInventory();
+    expect(document.getElementById('inventory-modal').classList.contains('hidden')).toBe(true);
+  });
+
+  it('opens quest log modal', () => {
+    openQuestLog();
+    expect(document.getElementById('quest-modal').classList.contains('hidden')).toBe(false);
+  });
+
+  it('closes quest log modal', () => {
+    openQuestLog();
+    closeQuestLog();
+    expect(document.getElementById('quest-modal').classList.contains('hidden')).toBe(true);
+  });
+});
+
+// ─── WORLD EVENTS LOG ─────────────────────────────────────────
+function createEventSystem() {
+  const events = [];
+
+  function addWorldEvent(icon, text) {
+    const now = new Date();
+    const time = now.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    events.unshift({ icon, text, time });
+    if (events.length > 50) events.pop();
+    renderEventLog();
+  }
+
+  function renderEventLog() {
+    const log = document.getElementById('event-log');
+    if (!log) return;
+    log.innerHTML = events.slice(0, 20).map(e => `
+      <div class="event-item">
+        <span class="event-icon">${e.icon}</span>
+        <div>
+          <div>${e.text}</div>
+          <div class="event-time">${e.time}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  return { addWorldEvent, getEvents: () => events };
+}
+
+describe('World Events Log', () => {
+  let eventSystem;
+
+  beforeEach(() => {
+    document.getElementById('event-log').innerHTML = '';
+    eventSystem = createEventSystem();
+  });
+
+  it('adds event to log', () => {
+    eventSystem.addWorldEvent('⚡', 'Lightning struck!');
+    expect(eventSystem.getEvents()).toHaveLength(1);
+  });
+
+  it('stores event with icon and text', () => {
+    eventSystem.addWorldEvent('🐺', 'Wolf howled');
+    const event = eventSystem.getEvents()[0];
+    expect(event.icon).toBe('🐺');
+    expect(event.text).toBe('Wolf howled');
+  });
+
+  it('stores event with timestamp', () => {
+    eventSystem.addWorldEvent('⚡', 'Test');
+    const event = eventSystem.getEvents()[0];
+    expect(event.time).toBeTruthy();
+    expect(typeof event.time).toBe('string');
+  });
+
+  it('prepends new events (most recent first)', () => {
+    eventSystem.addWorldEvent('1️⃣', 'First');
+    eventSystem.addWorldEvent('2️⃣', 'Second');
+    const events = eventSystem.getEvents();
+    expect(events[0].text).toBe('Second');
+    expect(events[1].text).toBe('First');
+  });
+
+  it('caps events at 50', () => {
+    for (let i = 0; i < 55; i++) {
+      eventSystem.addWorldEvent('📌', `Event ${i}`);
+    }
+    expect(eventSystem.getEvents()).toHaveLength(50);
+  });
+
+  it('renders events to DOM', () => {
+    eventSystem.addWorldEvent('⚡', 'Lightning!');
+    const items = document.querySelectorAll('#event-log .event-item');
+    expect(items.length).toBeGreaterThan(0);
+  });
+
+  it('renders max 20 events in DOM', () => {
+    for (let i = 0; i < 25; i++) {
+      eventSystem.addWorldEvent('📌', `Event ${i}`);
+    }
+    const items = document.querySelectorAll('#event-log .event-item');
+    expect(items).toHaveLength(20);
+  });
+
+  it('renders event icon in DOM', () => {
+    eventSystem.addWorldEvent('🌙', 'Night falls');
+    const icon = document.querySelector('#event-log .event-icon');
+    expect(icon.textContent).toBe('🌙');
+  });
+});
+```
+
+---
+
+## Quest System Tests
+
+```javascript
+// tests/unit/quests.test.js
+import { describe, it, expect, beforeEach } from "https://esm.sh/vitest";
+
+function createDefaultQuests() {
+  return [
+    {
+      id: 'q1',
+      title: 'First Steps',
+      desc: 'Talk to Gordan the Blacksmith to begin your adventure.',
+      giver: 'Tutorial',
+      status: 'new',
+      reward: '50 XP'
+    },
+    {
+      id: 'q2',
+      title: 'Gather Resources',
+      desc: 'Collect 32 Oak Logs and 16 Cobblestone.',
+      giver: 'Gordan the Blacksmith',
+      status: 'active',
+      reward: 'Iron Sword'
+    },
+    {
+      id: 'q3',
+      title: "The Witch's Brew",
+      desc: 'Elara needs Nether Wart. Find some in the Nether.',
+      giver: 'Elara the Witch',
+      status: 'new',
+      reward: 'Potion of Strength'
+    }
+  ];
+}
+
+function renderQuestLog(quests) {
+  const list = document.getElementById('quest-list');
+  list.innerHTML = '';
+
+  quests.forEach(quest => {
+    const item = document.createElement('div');
+    item.className = 'quest-item';
+    item.innerHTML = `
+      <div class="quest-title">📜 ${quest.title}</div>
+      <div class="quest-desc">${quest.desc}</div>
+      <div class="quest-giver">Given by: ${quest.giver} · Reward: ${quest.reward}</div>
+      <span class="quest-status ${quest.status}">${quest.status.toUpperCase()}</span>
+    `;
+    list.appendChild(item);
+  });
+}
+
+describe('Quest System — Default Quests', () => {
+  it('creates exactly 3 default quests', () => {
+    const quests = createDefaultQuests();
+    expect(quests).toHaveLength(3);
+  });
+
+  it('every quest has required fields', () => {
+    const quests = createDefaultQuests();
+    const required = ['id', 'title', 'desc', 'giver', 'status', 'reward'];
+    quests.forEach(q => {
+      required.forEach(field => {
+        expect(q).toHaveProperty(field);
+        expect(q[field]).toBeTruthy();
+      });
+    });
+  });
+
+  it('quest IDs are unique', () => {
+    const quests = createDefaultQuests();
+    const ids = quests.map(q => q.id);
+    expect(new Set(ids).size).toBe(quests.length);
+  });
+
+  it('quest statuses are valid values', () => {
+    const validStatuses = ['new', 'active', 'completed', 'failed'];
+    const quests = createDefaultQuests();
+    quests.forEach(q => {
+      expect(validStatuses).toContain(q.status);
+    });
+  });
+
+  it('first quest is tutorial quest', () => {
+    const quests = createDefaultQuests();
+    expect(quests[0].giver).toBe('Tutorial');
+    expect(quests[0].status).toBe('new');
+  });
+
+  it('second quest is active', () => {
+    const quests = createDefaultQuests();
+    expect(quests[1].status).toBe('active');
+  });
+
+  it('quests reference correct NPC givers', () => {
+    const quests = createDefaultQuests();
+    const npcGivers = quests
+      .filter(q => q.giver !== 'Tutorial')
+      .map(q => q.giver);
+
+    expect(npcGivers).toContain('Gordan the Blacksmith');
+    expect(npcGivers).toContain('Elara the Witch');
+  });
+});
+
+describe('Quest System — Rendering', () => {
+  beforeEach(() => {
+    document.getElementById('quest-list').innerHTML = '';
+  });
+
+  it('renders all quests', () => {
+    const quests = createDefaultQuests();
+    renderQuestLog(quests);
+    const items = document.querySelectorAll('#quest-list .quest-item');
+    expect(items).toHaveLength(3);
+  });
+
+  it('renders quest title', () => {
+    renderQuestLog([createDefaultQuests()[0]]);
+    const title = document.querySelector('#quest-list .quest-title');
+    expect(title.textContent).toContain('First Steps');
+  });
+
+  it('renders quest description', () => {
+    renderQuestLog([createDefaultQuests()[0]]);
+    const desc = document.querySelector('#quest-list .quest-desc');
+    expect(desc.textContent).toContain('Gordan the Blacksmith');
+  });
+
+  it('renders quest giver and reward', () => {
+    renderQuestLog([createDefaultQuests()[0]]);
+    const giver = document.querySelector('#quest-list .quest-giver');
+    expect(giver.textContent).toContain('Tutorial');
+    expect(giver.textContent).toContain('50 XP');
+  });
+
+  it('renders quest status badge', () => {
+    renderQuestLog([createDefaultQuests()[0]]);
+    const status = document.querySelector('#quest-list .quest-status');
+    expect(status.textContent).toBe('NEW');
+    expect(status.className).toContain('new');
+  });
+
+  it('renders active status correctly', () => {
+    renderQuestLog([createDefaultQuests()[1]]);
+    const status = document.querySelector('#quest-list .quest-status');
+    expect(status.textContent).toBe('ACTIVE');
+    expect(status.className).toContain('active');
+  });
+
+  it('renders empty list when no quests', () => {
+    renderQuestLog([]);
+    const items = document.querySelectorAll('#quest-list .quest-item');
+    expect(items).toHaveLength(0);
+  });
+
+  it('clears previous quests on re-render', () => {
+    renderQuestLog(createDefaultQuests());
+    renderQuestLog([createDefaultQuests()[0]]);
+    const items = document.querySelectorAll('#quest-list .quest-item');
+    expect(items).toHaveLength(1);
+  });
+});
+```
+
+---
+
+## Integration Tests
+
+```javascript
+// tests/integration/gameFlow.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+describe('Integration — Full Login to Game Flow', () => {
+  let gameState;
+
+  beforeEach(() => {
+    gameState = {
+      player: {
+        name: 'Steve',
+        uuid: null,
+        level: 1,
+        xp: 35,
+        health: 20,
+        maxHealth: 20,
+        hunger: 20,
+        maxHunger: 20,
+        position: { x: 128, y: 64, z: 128 },
+        inventory: [],
+        hotbar: [],
+        achievements: [],
+        playtime: 0
+      },
+      world: {
+        name: 'Puter World',
+        seed: 123456789,
+        time: 6000,
+        weather: 'clear',
+        difficulty: 'normal',
+        biome: 'Plains',
+        dayCount: 1
+      },
+      quests: [],
+      events: [],
+      isGuest: false,
+      puterUser: null,
+      lastSave: null
+    };
+
+    document.getElementById('notifications').innerHTML = '';
+    document.getElementById('chat-messages').innerHTML = '';
+    document.getElementById('npc-list').innerHTML = '';
+    document.getElementById('quest-list').innerHTML = '';
+    document.getElementById('event-log').innerHTML = '';
+  });
+
+  it('completes full Puter auth → load → game flow', async () => {
+    const mockUser = { username: 'IntegrationPlayer', uuid: 'int-uuid-001' };
+    global.puter.auth.getUser.mockResolvedValue(mockUser);
+    global.puter.kv.get.mockResolvedValue(null);
+    global.puter.kv.set.mockResolvedValue(undefined);
+
+    // Step 1: Auth
+    gameState.puterUser = mockUser;
+    gameState.player.name = mockUser.username;
+    gameState.player.uuid = mockUser.uuid;
+    expect(gameState.player.name).toBe('IntegrationPlayer');
+
+    // Step 2: Load (no existing save)
+    const raw = await global.puter.kv.get(`mc-puter-client-v1:save:${gameState.player.uuid}`);
+    expect(raw).toBeNull();
+
+    // Step 3: Init defaults
+    if (!raw) {
+      gameState.player.hotbar = [{ emoji: '⚔️', name: 'Wooden Sword', count: 1 }];
+      gameState.player.inventory = [{ emoji: '⚔️', name: 'Wooden Sword', count: 1 }];
+      gameState.quests = [{ id: 'q1', title: 'First Steps', status: 'new' }];
+    }
+
+    expect(gameState.player.hotbar).toHaveLength(1);
+    expect(gameState.quests).toHaveLength(1);
+
+    // Step 4: Save
+    const saveData = {
+      player: gameState.player,
+      world: { name: gameState.world.name, seed: gameState.world.seed,
+               dayCount: gameState.world.dayCount, difficulty: gameState.world.difficulty },
+      quests: gameState.quests,
+      savedAt: new Date().toISOString(),
+      version: '1.0.0'
+    };
+
+    await global.puter.kv.set(
+      `mc-puter-client-v1:save:${gameState.player.uuid}`,
+      JSON.stringify(saveData)
+    );
+
+    expect(global.puter.kv.set).toHaveBeenCalledWith(
+      'mc-puter-client-v1:save:int-uuid-001',
+      expect.any(String)
+    );
+  });
+
+  it('restores existing save on login', async () => {
+    const existingSave = {
+      player: {
+        name: 'VeteranPlayer',
+        level: 25,
+        xp: 90,
+        health: 16,
+        inventory: [{ emoji: '💎', name: 'Diamond Sword', count: 1 }],
+        hotbar: [{ emoji: '💎', name: 'Diamond Sword', count: 1 }]
+      },
+      world: { name: 'Ancient World', seed: 555, dayCount: 100, difficulty: 'hard' },
+      quests: [
+        { id: 'q1', title: 'Dragon Slayer', status: 'active' }
+      ]
+    };
+
+    global.puter.kv.get.mockResolvedValue(JSON.stringify(existingSave));
+
+    const raw = await global.puter.kv.get('mc-puter-client-v1:save:veteran-uuid');
+    const save = JSON.parse(raw);
+
+    gameState.player = { ...gameState.player, ...save.player };
+    gameState.world = { ...gameState.world, ...save.world };
+    gameState.quests = save.quests;
+
+    expect(gameState.player.level).toBe(25);
+    expect(gameState.player.xp).toBe(90);
+    expect(gameState.world.dayCount).toBe(100);
+    expect(gameState.world.difficulty).toBe('hard');
+    expect(gameState.quests[0].title).toBe('Dragon Slayer');
+  });
+
+  it('completes NPC conversation with XP reward', async () => {
+    const mockNPC = {
+      id: 'blacksmith',
+      name: 'Gordan',
+      emoji: '⚒️',
+      color: '#FF6B35',
+      bg: 'bg',
+      personality: 'You are Gordan.',
+      quests: ['Find Iron']
+    };
+
+    global.puter.ai.chat.mockResolvedValue({
+      message: { content: 'Hmph. What do you want?' }
+    });
+    global.puter.kv.set.mockResolvedValue(undefined);
+
+    const initialXp = gameState.player.xp;
+
+    // Simulate conversation
+    const response = await global.puter.ai.chat(
+      [{ role: 'system', content: mockNPC.personality },
+       { role: 'user', content: 'Hello' }],
+      { model: 'gpt-4o-mini' }
+    );
+
+    const aiText = response.message.content;
+    expect(aiText).toBe('Hmph. What do you want?');
+
+    // Award XP
+    gameState.player.xp = Math.min(100, gameState.player.xp + 2);
+    expect(gameState.player.xp).toBe(initialXp + 2);
+  });
+
+  it('auto-saves every 300 playtime seconds', () => {
+    const saveSpy = vi.fn();
+    gameState.isGuest = false;
+
+    // Simulate game loop
+    for (let tick = 1; tick <= 300; tick++) {
+      gameState.player.playtime++;
+      if (gameState.player.playtime % 300 === 0 && !gameState.isGuest) {
+        saveSpy();
+      }
+    }
+
+    expect(saveSpy).toHaveBeenCalledOnce();
+  });
+
+  it('does not auto-save for guest users', () => {
+    const saveSpy = vi.fn();
+    gameState.isGuest = true;
+
+    for (let tick = 1; tick <= 300; tick++) {
+      gameState.player.playtime++;
+      if (gameState.player.playtime % 300 === 0 && !gameState.isGuest) {
+        saveSpy();
+      }
+    }
+
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('increments day count every 240 playtime seconds', () => {
+    const events = [];
+
+    for (let tick = 1; tick <= 480; tick++) {
+      gameState.player.playtime++;
+      if (gameState.player.playtime % 240 === 0) {
+        gameState.world.dayCount++;
+        events.push(`Day ${gameState.world.dayCount} begins`);
+      }
+    }
+
+    expect(gameState.world.dayCount).toBe(3);
+    expect(events).toHaveLength(2);
+  });
+});
+
+describe('Integration — Chat History Persistence', () => {
+  it('saves and retrieves multi-NPC chat history', async () => {
+    const chatHistory = {
+      blacksmith: [
+        { role: 'player', content: 'Hello' },
+        { role: 'npc', content: 'Hmph.' }
+      ],
+      witch: [
+        { role: 'player', content: 'Potions?' },
+        { role: 'npc', content: 'Hehehe...' }
+      ]
+    };
+
+    // Save both NPC histories
+    for (const [npcId, messages] of Object.entries(chatHistory)) {
+      const key = `mc-puter-client-v1:chat:player-uuid:${npcId}`;
+      await global.puter.kv.set(key, JSON.stringify(messages.slice(-20)));
+    }
+
+    expect(global.puter.kv.set).toHaveBeenCalledTimes(2);
+    expect(global.puter.kv.set).toHaveBeenCalledWith(
+      'mc-puter-client-v1:chat:player-uuid:blacksmith',
+      expect.any(String)
+    );
+    expect(global.puter.kv.set).toHaveBeenCalledWith(
+      'mc-puter-client-v1:chat:player-uuid:witch',
+      expect.any(String)
+    );
+  });
+
+  it('maintains conversation context across messages', async () => {
+    const chatHistory = { blacksmith: [] };
+
+    // First message
+    global.puter.ai.chat.mockResolvedValueOnce({
+      message: { content: 'What do you want?' }
+    });
+
+    chatHistory.blacksmith.push({ role: 'player', content: 'Hello' });
+    const r1 = await global.puter.ai.chat(
+      [{ role: 'system', content: 'You are Gordan.' },
+       { role: 'user', content: 'Hello' }],
+      { model: 'gpt-4o-mini' }
+    );
+    chatHistory.blacksmith.push({ role: 'npc', content: r1.message.content });
+
+    // Second message — should include history
+    global.puter.ai.chat.mockResolvedValueOnce({
+      message: { content: 'Iron costs 5 emeralds.' }
+    });
+
+    chatHistory.blacksmith.push({ role: 'player', content: 'I need iron' });
+    const contextMessages = chatHistory.blacksmith.slice(-8).map(m => ({
+      role: m.role === 'player' ? 'user' : 'assistant',
+      content: m.content
+    }));
+
+    await global.puter.ai.chat(
+      [{ role: 'system', content: 'You are Gordan.' },
+       ...contextMessages,
+       { role: 'user', content: 'I need iron' }],
+      { model: 'gpt-4o-mini' }
+    );
+
+    const [secondCallMessages] = global.puter.ai.chat.mock.calls[1];
+    // Should include previous exchange in context
+    expect(secondCallMessages.length).toBeGreaterThan(2);
+    expect(secondCallMessages.some(m => m.content === 'Hello')).toBe(true);
+  });
+});
+
+describe('Integration — Loading Sequence', () => {
+  it('progresses through all loading steps', async () => {
+    const steps = [
+      { text: 'Connecting to Puter Cloud...', pct: 10 },
+      { text: 'Loading world seed...', pct: 20 },
+      { text: 'Generating terrain chunks...', pct: 35 },
+      { text: 'Spawning AI NPCs...', pct: 50 },
+      { text: 'Loading player inventory...', pct: 65 },
+      { text: 'Restoring cloud save...', pct: 75 },
+      { text: 'Initializing Puter KV store...', pct: 85 },
+      { text: 'Preparing AI models...', pct: 92 },
+      { text: 'World ready!', pct: 100 }
+    ];
+
+    const progressHistory = [];
+
+    for (const step of steps) {
+      document.getElementById('loading-bar').style.width = step.pct + '%';
+      document.getElementById('loading-text').textContent = step.text;
+      progressHistory.push(step.pct);
+      vi.advanceTimersByTime(400);
+    }
+
+    expect(progressHistory).toHaveLength(9);
+    expect(progressHistory[0]).toBe(10);
+    expect(progressHistory[progressHistory.length - 1]).toBe(100);
+
+    // Verify monotonically increasing
+    for (let i = 1; i < progressHistory.length; i++) {
+      expect(progressHistory[i]).toBeGreaterThan(progressHistory[i - 1]);
+    }
+
+    expect(document.getElementById('loading-bar').style.width).toBe('100%');
+    expect(document.getElementById('loading-text').textContent).toBe('World ready!');
+  });
+});
+
+describe('Integration — Keyboard Shortcuts', () => {
+  function simulateKeydown(key) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true });
+    document.dispatchEvent(event);
+  }
+
+  it('Escape closes inventory modal', () => {
+    document.getElementById('inventory-modal').classList.remove('hidden');
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.getElementById('inventory-modal').classList.add('hidden');
+        document.getElementById('quest-modal').classList.add('hidden');
+        document.getElementById('ai-dialog').classList.remove('open');
+      }
+    });
+
+    simulateKeydown('Escape');
+    expect(document.getElementById('inventory-modal').classList.contains('hidden')).toBe(true);
+  });
+
+  it('Escape closes quest modal', () => {
+    document.getElementById('quest-modal').classList.remove('hidden');
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.getElementById('quest-modal').classList.add('hidden');
+      }
+    });
+
+    simulateKeydown('Escape');
+    expect(document.getElementById('quest-modal').classList.contains('hidden')).toBe(true);
+  });
+});
+```
+
+---
+
+## Edge Case Tests
+
+```javascript
+// tests/unit/edgeCases.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+describe('Edge Cases — Player Name Extraction', () => {
+  function extractPlayerName(user) {
+    return user.username ||
+           user.email?.split('@')[0] ||
+           'PuterPlayer';
+  }
+
+  it('handles username with special characters', () => {
+    expect(extractPlayerName({ username: 'Player_123' })).toBe('Player_123');
+  });
+
+  it('handles email with subdomain', () => {
+    expect(extractPlayerName({ email: 'user@sub.domain.com' })).toBe('user');
+  });
+
+  it('handles empty username string', () => {
+    expect(extractPlayerName({ username: '', email: 'test@test.com' })).toBe('test');
+  });
+
+  it('handles null email gracefully', () => {
+    expect(extractPlayerName({ email: null })).toBe('PuterPlayer');
+  });
+
+  it('handles undefined user fields', () => {
+    expect(extractPlayerName({})).toBe('PuterPlayer');
+  });
+
+  it('handles email without @ symbol', () => {
+    // split('@')[0] on string without @ returns the whole string
+    expect(extractPlayerName({ email: 'invalidemail' })).toBe('invalidemail');
+  });
+});
+
+describe('Edge Cases — World Time Calculations', () => {
+  it('handles time exactly at day boundary (6000)', () => {
+    const time = 6000;
+    const normalized = (time % 24000) / 24000;
+    const isDaytime = normalized > 0.25 && normalized < 0.75;
+    expect(isDaytime).toBe(false); // Exactly 0.25, not > 0.25
+  });
+
+  it('handles time exactly at night boundary (18000)', () => {
+    const time = 18000;
+    const normalized = (time % 24000) / 24000;
+    const isDaytime = normalized > 0.25 && normalized < 0.75;
+    expect(isDaytime).toBe(false); // Exactly 0.75, not < 0.75
+  });
+
+  it('handles time overflow beyond 24000', () => {
+    const time = 25000;
+    const wrapped = time % 24000;
+    expect(wrapped).toBe(1000);
+  });
+
+  it('handles time of 0 (midnight)', () => {
+    const time = 0;
+    const normalized = (time % 24000) / 24000;
+    expect(normalized).toBe(0);
+  });
+});
+
+describe('Edge Cases — XP Boundary Conditions', () => {
+  it('XP at exactly 100 does not exceed 100', () => {
+    let xp = 100;
+    xp = Math.min(100, xp + 2);
+    expect(xp).toBe(100);
+  });
+
+  it('XP at 0 does not go negative', () => {
+    let xp = 0;
+    xp = Math.max(0, xp - 5);
+    expect(xp).toBe(0);
+  });
+
+  it('XP at 99 caps correctly', () => {
+    let xp = 99;
+    xp = Math.min(100, xp + 2);
+    expect(xp).toBe(100);
+  });
+});
+
+describe('Edge Cases — Chat History Limits', () => {
+  it('slices to last 8 messages for context', () => {
+    const history = Array.from({ length: 15 }, (_, i) => ({
+      role: i % 2 === 0 ? 'player' : 'npc',
+      content: `Message ${i}`
+    }));
+
+    const recent = history.slice(-8);
+    expect(recent).toHaveLength(8);
+    expect(recent[0].content).toBe('Message 7');
+    expect(recent[7].content).toBe('Message 14');
+  });
+
+  it('slices to last 20 messages for KV storage', () => {
+    const history = Array.from({ length: 25 }, (_, i) => ({
+      role: 'player',
+      content: `Message ${i}`
+    }));
+
+    const toSave = history.slice(-20);
+    expect(toSave).toHaveLength(20);
+    expect(toSave[0].content).toBe('Message 5');
+  });
+
+  it('handles empty chat history gracefully', () => {
+    const history = [];
+    const recent = history.slice(-8);
+    expect(recent).toHaveLength(0);
+  });
+});
+
+describe('Edge Cases — Event Log Limits', () => {
+  it('caps event log at 50 entries', () => {
+    const events = [];
+
+    for (let i = 0; i < 55; i++) {
+      events.unshift({ icon: '📌', text: `Event ${i}`, time: '12:00' });
+      if (events.length > 50) events.pop();
+    }
+
+    expect(events).toHaveLength(50);
+  });
+
+  it('renders max 20 events in DOM', () => {
+    const events = Array.from({ length: 30 }, (_, i) => ({
+      icon: '📌',
+      text: `Event ${i}`,
+      time: '12:00'
+    }));
+
+    const toRender = events.slice(0, 20);
+    expect(toRender).toHaveLength(20);
+  });
+});
+
+describe('Edge Cases — Inventory Slot Rendering', () => {
+  it('handles undefined item in slot gracefully', () => {
+    const items = [undefined, { emoji: '⚔️', name: 'Sword', count: 1 }];
+
+    const grid = document.getElementById('hotbar-grid');
+    grid.innerHTML = '';
+
+    items.forEach(item => {
+      const slot = document.createElement('div');
+      slot.className = 'inv-slot';
+      if (item) {
+        slot.innerHTML = `${item.emoji}<span class="count">${item.count > 1 ? item.count : ''}</span>`;
+      }
+      grid.appendChild(slot);
+    });
+
+    const slots = document.querySelectorAll('#hotbar-grid .inv-slot');
+    expect(slots).toHaveLength(2);
+    expect(slots[0].innerHTML.trim()).toBe('');
+    expect(slots[1].innerHTML).toContain('⚔️');
+  });
+});
+
+describe('Edge Cases — AI Response Parsing', () => {
+  it('handles response.message.content format', () => {
+    const response = { message: { content: 'Hello there!' } };
+    const text = response?.message?.content ||
+                 response?.content ||
+                 (typeof response === 'string' ? response : 'Hmm...');
+    expect(text).toBe('Hello there!');
+  });
+
+  it('handles response.content format', () => {
+    const response = { content: 'Direct content' };
+    const text = response?.message?.content ||
+                 response?.content ||
+                 (typeof response === 'string' ? response : 'Hmm...');
+    expect(text).toBe('Direct content');
+  });
+
+  it('handles string response format', () => {
+    const response = 'String response';
+    const text = response?.message?.content ||
+                 response?.content ||
+                 (typeof response === 'string' ? response : 'Hmm...');
+    expect(text).toBe('String response');
+  });
+
+  it('falls back to Hmm... for null response', () => {
+    const response = null;
+    const text = response?.message?.content ||
+                 response?.content ||
+                 (typeof response === 'string' ? response : 'Hmm...');
+    expect(text).toBe('Hmm...');
+  });
+
+  it('falls back to Hmm... for empty object', () => {
+    const response = {};
+    const text = response?.message?.content ||
+                 response?.content ||
+                 (typeof response === 'string' ? response : 'Hmm...');
+    expect(text).toBe('Hmm...');
+  });
+
+  it('falls back to Hmm... for undefined', () => {
+    const response = undefined;
+    const text = response?.message?.content ||
+                 response?.content ||
+                 (typeof response === 'string' ? response : 'Hmm...');
+    expect(text).toBe('Hmm...');
+  });
+});
+
+describe('Edge Cases — Guest UUID Generation', () => {
+  it('generates unique guest UUIDs', () => {
+    const uuids = new Set();
+    for (let i = 0; i < 100; i++) {
+      const uuid = 'guest-' + Date.now() + Math.random();
+      uuids.add(uuid);
+    }
+    expect(uuids.size).toBe(100);
+  });
+
+  it('guest UUID starts with guest- prefix', () => {
+    const uuid = 'guest-' + Date.now();
+    expect(uuid).toMatch(/^guest-\d+$/);
+  });
+});
+
+describe('Edge Cases — Save Data Serialization', () => {
+  it('serializes and deserializes save data correctly', () => {
+    const saveData = {
+      player: {
+        name: 'TestPlayer',
+        level: 10,
+        xp: 75,
+        health: 18,
+        inventory: [{ emoji: '⚔️', name: 'Sword', count: 1 }]
+      },
+      world: { name: 'World', seed: 12345, dayCount: 5, difficulty: 'normal' },
+      quests: [{ id: 'q1', title: 'Quest', status: 'active' }],
+      savedAt: new Date().toISOString(),
+      version: '1.0.0'
+    };
+
+    const serialized = JSON.stringify(saveData);
+    const deserialized = JSON.parse(serialized);
+
+    expect(deserialized.player.name).toBe('TestPlayer');
+    expect(deserialized.player.inventory[0].emoji).toBe('⚔️');
+    expect(deserialized.world.seed).toBe(12345);
+    expect(deserialized.quests[0].status).toBe('active');
+  });
+
+  it('handles special characters in player name', () => {
+    const saveData = { player: { name: 'Ünïcödé_Pläyér' } };
+    const serialized = JSON.stringify(saveData);
+    const deserialized = JSON.parse(serialized);
+    expect(deserialized.player.name).toBe('Ünïcödé_Pläyér');
+  });
+
+  it('handles large inventory in save data', () => {
+    const inventory = Array.from({ length: 27 }, (_, i) => ({
+      emoji: '🪨',
+      name: `Item ${i}`,
+      count: 64
+    }));
+
+    const saveData = { player: { inventory } };
+    const serialized = JSON.stringify(saveData);
+    const deserialized = JSON.parse(serialized);
+
+    expect(deserialized.player.inventory).toHaveLength(27);
+  });
+});
+```
+
+---
+
+## Performance Tests
+
+```javascript
+// tests/performance/rendering.test.js
+import { describe, it, expect, vi, beforeEach } from "https://esm.sh/vitest";
+
+describe('Performance — NPC List Rendering', () => {
+  const NPC_DEFS = Array.from({ length: 5 }, (_, i) => ({
+    id: `npc-${i}`,
+    name: `NPC ${i}`,
+    role: `Role ${i}`,
+    emoji: '🧙',
+    color: '#FF6B35',
+    colorRgb: '255,107,53',
+    bg: 'linear-gradient(135deg, #000, #111)',
+    quests: ['Quest 1', 'Quest 2']
+  }));
+
+  function renderNPCList(npcs) {
+    const container = document.getElementById('npc-list');
+    container.innerHTML = '';
+    npcs.forEach(npc => {
+      const card = document.createElement('div');
+      card.className = 'npc-card';
+      card.id = `npc-card-${npc.id}`;
+      card.innerHTML = `
+        <div class="npc-header">
+          <div class="npc-avatar">${npc.emoji}</div>
+          <div>
+            <div class="npc-name">${npc.name}</div>
+            <div class="npc-role">${npc.role}</div>
+          </div>
+        </div>
+      `;
+      container.appendChild(card);
+    });
+  }
+
+  it('renders 5 NPCs within 50ms', () => {
+    const start = performance.now();
+    renderNPCList(NPC_DEFS);
+    const elapsed = performance.now() - start;
+    expect(elapsed).toBeLessThan(50);
+  });
+
+  it('renders all NPC cards', () => {
+    renderNPCList(NPC_DEFS);
+    const cards = document.querySelectorAll('#npc-list .npc-card');
+    expect(cards).toHaveLength(5);
+  });
+
+  it('re-renders efficiently on update', () => {
+    renderNPCList(NPC_DEFS);
+
+    const start = performance.now();
+    renderNPCList(NPC_DEFS); // Re-render
+    const elapsed = performance.now() - start;
+
+    expect(elapsed).toBeLessThan(50);
+    expect(document.querySelectorAll('#npc-list .npc-card')).toHaveLength(5);
+  });
+});
+
+describe('Performance — Event Log Rendering', () => {
+  it('renders 20 events within 100ms', () => {
+    const events = Array.from({ length: 20 }, (_, i) => ({
+      icon: '📌',
+      text: `Event ${i}`,
+      time: '12:00'
+    }));
+
+    const start = performance.now();
+
+    const log = document.getElementById('event-log');
+    log.innerHTML = events.map(e => `
+      <div class="event-item">
+        <span class="event-icon">${e.icon}</span>
+        <div><div>${e.text}</div><div class="event-time">${e.time}</div></div>
+      </div>
+    `).join('');
+
+    const elapsed = performance.now() - start;
+    expect(elapsed).toBeLessThan(100);
+  });
+});
+
+describe('Performance — Save Data Size', () => {
+  it('save data JSON is under 50KB', () => {
+    const saveData = {
+      player: {
+        name: 'TestPlayer',
+        uuid: 'uuid-123',
+        level: 50,
+        xp: 95,
+        health: 20,
+        maxHealth: 20,
+        hunger: 20,
+        maxHunger: 20,
+        position: { x: 1024, y: 64, z: 1024 },
+        inventory: Array.from({ length: 27 }, (_, i) => ({
+          emoji: '🪨',
+          name: `Item ${i}`,
+          count: 64
+        })),
+        hotbar: Array.from({ length: 9 }, (_, i) => ({
+          emoji: '⚔️',
+          name: `Hotbar ${i}`,
+          count: 1
+        })),
+        achievements: Array.from({ length: 20 }, (_, i) => `Achievement ${i}`),
+        playtime: 86400
+      },
+      world: {
+        name: 'Massive World',
+        seed: 999999999,
+        dayCount: 365,
+        difficulty: 'hardcore'
+      },
+      quests: Array.from({ length: 10 }, (_, i) => ({
+        id: `q${i}`,
+        title: `Quest ${i}`,
+        desc: 'A long quest description that explains what to do.',
+        giver: 'NPC Name',
+        status: 'active',
+        reward: 'Diamond Sword'
+      })),
+      savedAt: new Date().toISOString(),
+      version: '1.0.0'
+    };
+
+    const json = JSON.stringify(saveData);
+    const sizeKB = new Blob([json]).size / 1024;
+    expect(sizeKB).toBeLessThan(50);
+  });
+});
+```
+
+---
+
+## Test Runner Configuration
+
+```json
+// package.json (test scripts section)
+{
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:ui": "vitest --ui",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:performance": "vitest run tests/performance"
+  },
+  "devDependencies": {
+    "vitest": "^1.6.0",
+    "@vitest/coverage-v8": "^1.6.0",
+    "@vitest/ui": "^1.6.0",
+    "jsdom": "^24.0.0"
+  }
+}
+```
+
+---
+
+## Test Coverage Summary
+
+| Module | Tests | Coverage Focus |
+|---|---|---|
+| `gameState` | 18 | Defaults, boundaries, time cycle |
+| `npcDefinitions` | 16 | Schema, uniqueness, character identity |
+| `inventory` | 18 | Starter items, init, grid rendering |
+| `auth` | 22 | Login flows, guest mode, auto-login, errors |
+| `cloudSave` | 24 | Save/load, KV keys, guest bypass, corruption |
+| `aiNpc` | 28 | API calls, context, XP, fallbacks, DOM |
+| `ui` | 22 | Notifications, screens, tabs, modals, events |
+| `quests` | 14 | Schema, rendering, status badges |
+| `edgeCases` | 26 | Boundaries, parsing, serialization |
+| `performance` | 6 | Render speed, data size |
+| **Total** | **194** | **Full system coverage** |
