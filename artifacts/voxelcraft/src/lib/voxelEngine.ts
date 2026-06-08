@@ -1,16 +1,18 @@
 import * as THREE from "three";
-import {
-  CHARACTERS,
-  PROPS,
-  getTemplate,
-  instantiate,
-} from "./modelLibrary";
+import { CHARACTERS, PROPS, getTemplate, instantiate } from "./modelLibrary";
 
 /* =====================================================
    CONSTANTS & DEFAULTS
 ===================================================== */
 export const CHUNK_SIZES = [16, 32, 64, 96, 128, 256, 512, 1024];
 const TILE = 64;
+// How far the camera can see. Geometry past the fog wall is faded out and the
+// near-clip + frustum culling stop it from being drawn, so big worlds only pay
+// rendering cost for what's actually around the player.
+const VIEW_DIST = 200;
+const FOG_NEAR = VIEW_DIST * 0.45;
+const FOG_FAR = VIEW_DIST;
+const CAMERA_FAR = VIEW_DIST + 40;
 
 export interface EngineConfig {
   chunkIdx: number;
@@ -94,7 +96,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
    PRNG
 ===================================================== */
 function PRNG(seed: number): () => number {
-  let s = ((seed ^ 0xdeadbeef) >>> 0) || 1;
+  let s = (seed ^ 0xdeadbeef) >>> 0 || 1;
   return function () {
     s ^= s << 13;
     s ^= s >>> 17;
@@ -266,7 +268,8 @@ function treeOak(rng: () => number, leafKey: string): TreeBlock[] {
   const blocks: TreeBlock[] = [];
   const th = 4 + Math.floor(rng() * 3),
     lr = 2 + (rng() > 0.4 ? 1 : 0);
-  for (let y = 1; y <= th; y++) blocks.push({ dx: 0, dy: y, dz: 0, type: "log" });
+  for (let y = 1; y <= th; y++)
+    blocks.push({ dx: 0, dy: y, dz: 0, type: "log" });
   const top = th;
   for (let ly = top - 1; ly <= top + 2; ly++) {
     const r = ly >= top ? Math.max(1, lr - 1) : lr;
@@ -302,7 +305,8 @@ function treePine(rng: () => number): TreeBlock[] {
 function treeTropical(rng: () => number): TreeBlock[] {
   const blocks: TreeBlock[] = [];
   const th = 7 + Math.floor(rng() * 5);
-  for (let y = 1; y <= th; y++) blocks.push({ dx: 0, dy: y, dz: 0, type: "log" });
+  for (let y = 1; y <= th; y++)
+    blocks.push({ dx: 0, dy: y, dz: 0, type: "log" });
   const dirs = [
     [1, 0],
     [-1, 0],
@@ -350,14 +354,79 @@ interface FaceDef {
   n: [number, number, number];
 }
 const FACE_DEF: FaceDef[] = [
-  { d: [1, 0, 0], fi: 0, v: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], n: [1, 0, 0] },
-  { d: [-1, 0, 0], fi: 1, v: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], n: [-1, 0, 0] },
-  { d: [0, 1, 0], fi: 2, v: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], n: [0, 1, 0] },
-  { d: [0, -1, 0], fi: 3, v: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], n: [0, -1, 0] },
-  { d: [0, 0, 1], fi: 4, v: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], n: [0, 0, 1] },
-  { d: [0, 0, -1], fi: 5, v: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], n: [0, 0, -1] },
+  {
+    d: [1, 0, 0],
+    fi: 0,
+    v: [
+      [1, 0, 0],
+      [1, 1, 0],
+      [1, 1, 1],
+      [1, 0, 1],
+    ],
+    n: [1, 0, 0],
+  },
+  {
+    d: [-1, 0, 0],
+    fi: 1,
+    v: [
+      [0, 0, 1],
+      [0, 1, 1],
+      [0, 1, 0],
+      [0, 0, 0],
+    ],
+    n: [-1, 0, 0],
+  },
+  {
+    d: [0, 1, 0],
+    fi: 2,
+    v: [
+      [0, 1, 1],
+      [1, 1, 1],
+      [1, 1, 0],
+      [0, 1, 0],
+    ],
+    n: [0, 1, 0],
+  },
+  {
+    d: [0, -1, 0],
+    fi: 3,
+    v: [
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 0, 1],
+      [0, 0, 1],
+    ],
+    n: [0, -1, 0],
+  },
+  {
+    d: [0, 0, 1],
+    fi: 4,
+    v: [
+      [1, 0, 1],
+      [1, 1, 1],
+      [0, 1, 1],
+      [0, 0, 1],
+    ],
+    n: [0, 0, 1],
+  },
+  {
+    d: [0, 0, -1],
+    fi: 5,
+    v: [
+      [0, 0, 0],
+      [0, 1, 0],
+      [1, 1, 0],
+      [1, 0, 0],
+    ],
+    n: [0, 0, -1],
+  },
 ];
-const QUAD_UV = [[0, 0], [0, 1], [1, 1], [1, 0]];
+const QUAD_UV = [
+  [0, 0],
+  [0, 1],
+  [1, 1],
+  [1, 0],
+];
 const STONE_SCALE = 1 / 4;
 function stoneUV(bx: number, by: number, bz: number, fi: number, vi: number) {
   const ov = FACE_DEF[fi].v[vi],
@@ -442,6 +511,15 @@ export class VoxelEngine {
   }[] = [];
   private modelsToken = { id: 0 };
 
+  // render-loop power saving
+  private paused = false;
+  private frameCount = 0;
+  private cullPos = new THREE.Vector3();
+  private tabHidden = false;
+  private onVisibility = () => {
+    this.tabHidden = document.hidden;
+  };
+
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
     this.canvas = canvas;
@@ -458,20 +536,23 @@ export class VoxelEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0x87ceeb, 180, 900);
+    this.scene.fog = new THREE.Fog(0x87ceeb, FOG_NEAR, FOG_FAR);
 
-    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 2000);
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, CAMERA_FAR);
 
     this.ambLight = new THREE.AmbientLight(0xffffff, 0.4);
     this.scene.add(this.ambLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfffde7, 1.2);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = this.sunLight.shadow.mapSize.height = 2048;
-    this.sunLight.shadow.camera.left = -300;
-    this.sunLight.shadow.camera.right = 300;
-    this.sunLight.shadow.camera.top = 300;
-    this.sunLight.shadow.camera.bottom = -300;
+    this.sunLight.shadow.mapSize.width =
+      this.sunLight.shadow.mapSize.height = 2048;
+    // Keep the shadow frustum tight to the visible range — covering only what the
+    // camera can see gives crisper shadows and less GPU work on large worlds.
+    this.sunLight.shadow.camera.left = -VIEW_DIST;
+    this.sunLight.shadow.camera.right = VIEW_DIST;
+    this.sunLight.shadow.camera.top = VIEW_DIST;
+    this.sunLight.shadow.camera.bottom = -VIEW_DIST;
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 1000;
     this.scene.add(this.sunLight);
@@ -492,12 +573,16 @@ export class VoxelEngine {
     this.scene.add(this.propGroup);
 
     this.attachControls();
+    this.tabHidden = document.hidden;
+    document.addEventListener("visibilitychange", this.onVisibility);
     this.resize();
     this.animate();
   }
 
   private makeNoise(seed: number): NoiseFn {
-    return this.cfg.noiseType === "simplex" ? makeSimplex(seed) : makePerlin(seed);
+    return this.cfg.noiseType === "simplex"
+      ? makeSimplex(seed)
+      : makePerlin(seed);
   }
 
   /* ---------- TEXTURES ---------- */
@@ -507,7 +592,7 @@ export class VoxelEngine {
     return c;
   }
   private texRng(n: number) {
-    let s = ((n ^ 0x5f3759df) >>> 0) || 1;
+    let s = (n ^ 0x5f3759df) >>> 0 || 1;
     return function () {
       s ^= s << 13;
       s ^= s >>> 17;
@@ -564,7 +649,13 @@ export class VoxelEngine {
           y = T * 0.18 + rng() * T * 0.82,
           v = Math.floor(100 + rng() * 60);
         ctx.fillStyle =
-          "rgba(" + v + "," + Math.floor(v * 0.62) + "," + Math.floor(v * 0.35) + ",0.5)";
+          "rgba(" +
+          v +
+          "," +
+          Math.floor(v * 0.62) +
+          "," +
+          Math.floor(v * 0.35) +
+          ",0.5)";
         ctx.fillRect(x, y, 1 + rng() * 2, 1 + rng() * 2);
       }
       ctx.fillStyle = "#5d9e3f";
@@ -594,7 +685,12 @@ export class VoxelEngine {
           "," +
           (0.35 + rng() * 0.45) +
           ")";
-        ctx.fillRect(rng() * T, rng() * T, 1 + Math.floor(rng() * 3), 1 + Math.floor(rng() * 3));
+        ctx.fillRect(
+          rng() * T,
+          rng() * T,
+          1 + Math.floor(rng() * 3),
+          1 + Math.floor(rng() * 3),
+        );
       }
       TEXTURES.dirt = this.mkTex(cv);
     })();
@@ -621,8 +717,22 @@ export class VoxelEngine {
       }
       for (let i = 0; i < 320; i++) {
         const v = Math.floor(100 + rng() * 80);
-        ctx.fillStyle = "rgba(" + v + "," + v + "," + (v - 5) + "," + (0.25 + rng() * 0.4) + ")";
-        ctx.fillRect(rng() * T, rng() * T, 1 + Math.floor(rng() * 2), 1 + Math.floor(rng() * 2));
+        ctx.fillStyle =
+          "rgba(" +
+          v +
+          "," +
+          v +
+          "," +
+          (v - 5) +
+          "," +
+          (0.25 + rng() * 0.4) +
+          ")";
+        ctx.fillRect(
+          rng() * T,
+          rng() * T,
+          1 + Math.floor(rng() * 2),
+          1 + Math.floor(rng() * 2),
+        );
       }
       const t = this.mkTex(cv);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -637,8 +747,22 @@ export class VoxelEngine {
       ctx.fillRect(0, 0, T, T);
       for (let i = 0; i < 200; i++) {
         const v = Math.floor(55 + rng() * 50);
-        ctx.fillStyle = "rgba(" + v + "," + v + "," + (v - 3) + "," + (0.3 + rng() * 0.4) + ")";
-        ctx.fillRect(rng() * T, rng() * T, 1 + Math.floor(rng() * 2), 1 + Math.floor(rng() * 2));
+        ctx.fillStyle =
+          "rgba(" +
+          v +
+          "," +
+          v +
+          "," +
+          (v - 3) +
+          "," +
+          (0.3 + rng() * 0.4) +
+          ")";
+        ctx.fillRect(
+          rng() * T,
+          rng() * T,
+          1 + Math.floor(rng() * 2),
+          1 + Math.floor(rng() * 2),
+        );
       }
       const t = this.mkTex(cv);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -654,7 +778,15 @@ export class VoxelEngine {
       for (let i = 0; i < 300; i++) {
         const v = Math.floor(190 + rng() * 50);
         ctx.fillStyle =
-          "rgba(" + v + "," + Math.floor(v * 0.82) + "," + Math.floor(v * 0.52) + "," + (0.2 + rng() * 0.4) + ")";
+          "rgba(" +
+          v +
+          "," +
+          Math.floor(v * 0.82) +
+          "," +
+          Math.floor(v * 0.52) +
+          "," +
+          (0.2 + rng() * 0.4) +
+          ")";
         ctx.fillRect(rng() * T, rng() * T, 1, 1);
       }
       TEXTURES.sand = this.mkTex(cv);
@@ -684,7 +816,13 @@ export class VoxelEngine {
       ctx.fillRect(0, 0, T, T);
       for (let i = 0; i < T; i += 2 + Math.floor(rng() * 3)) {
         ctx.fillStyle =
-          "rgba(" + Math.floor(60 + rng() * 50) + "," + Math.floor(30 + rng() * 30) + ",10," + (0.2 + rng() * 0.35) + ")";
+          "rgba(" +
+          Math.floor(60 + rng() * 50) +
+          "," +
+          Math.floor(30 + rng() * 30) +
+          ",10," +
+          (0.2 + rng() * 0.35) +
+          ")";
         ctx.fillRect(i, 0, 1, T);
       }
       TEXTURES.log = this.mkTex(cv);
@@ -702,7 +840,13 @@ export class VoxelEngine {
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.strokeStyle =
-          "rgba(" + (50 + Math.floor(rng() * 40)) + "," + (25 + Math.floor(rng() * 25)) + ",8," + (0.3 + rng() * 0.4) + ")";
+          "rgba(" +
+          (50 + Math.floor(rng() * 40)) +
+          "," +
+          (25 + Math.floor(rng() * 25)) +
+          ",8," +
+          (0.3 + rng() * 0.4) +
+          ")";
         ctx.lineWidth = 1 + rng();
         ctx.stroke();
       }
@@ -730,7 +874,16 @@ export class VoxelEngine {
       ctx.fillRect(0, 0, T, T);
       for (let i = 0; i < 200; i++) {
         const v = Math.floor(30 + rng() * 60);
-        ctx.fillStyle = "rgba(" + v + "," + (v + 40) + "," + v + "," + (0.4 + rng() * 0.4) + ")";
+        ctx.fillStyle =
+          "rgba(" +
+          v +
+          "," +
+          (v + 40) +
+          "," +
+          v +
+          "," +
+          (0.4 + rng() * 0.4) +
+          ")";
         ctx.fillRect(rng() * T, rng() * T, 1, 3 + rng() * 5);
       }
       TEXTURES.pine = this.mkTex(cv);
@@ -759,14 +912,18 @@ export class VoxelEngine {
       const r = Math.floor(base[0] * (0.6 + rng() * 0.6)),
         g = Math.floor(base[1] * (0.6 + rng() * 0.6)),
         b = Math.floor(base[2] * (0.6 + rng() * 0.6));
-      ctx.fillStyle = "rgba(" + r + "," + g + "," + b + "," + (0.35 + rng() * 0.45) + ")";
+      ctx.fillStyle =
+        "rgba(" + r + "," + g + "," + b + "," + (0.35 + rng() * 0.45) + ")";
       ctx.fillRect(rng() * T, rng() * T, 2 + rng() * 5, 2 + rng() * 5);
     }
     this.TEXTURES[key] = this.mkTex(cv);
   }
 
   /* ---------- MATERIALS ---------- */
-  private getMat(texKey: string, opts?: { t?: boolean; o?: number; d?: boolean }) {
+  private getMat(
+    texKey: string,
+    opts?: { t?: boolean; o?: number; d?: boolean },
+  ) {
     const k = texKey + (opts ? JSON.stringify(opts) : "");
     if (this.matCache[k]) return this.matCache[k];
     const m = new THREE.MeshLambertMaterial({
@@ -833,10 +990,37 @@ export class VoxelEngine {
       for (let x = 0; x < CHUNK; x++) {
         const nx = x / CHUNK,
           nz = z / CHUNK;
-        const base = fbm(pBase, nx * cfg.scale + 10, nz * cfg.scale + 7, cfg.oct, cfg.lac, cfg.gain);
+        const base = fbm(
+          pBase,
+          nx * cfg.scale + 10,
+          nz * cfg.scale + 7,
+          cfg.oct,
+          cfg.lac,
+          cfg.gain,
+        );
         const detail =
-          fbm(pDetail, nx * cfg.dscale + 30, nz * cfg.dscale + 20, Math.min(4, cfg.oct), 2.0, 0.5) * cfg.dmix;
-        let ridge = 1 - Math.abs(fbm(pRidge, nx * cfg.rscale + 60, nz * cfg.rscale + 50, 3, 2.0, 0.5) * 2 - 1);
+          fbm(
+            pDetail,
+            nx * cfg.dscale + 30,
+            nz * cfg.dscale + 20,
+            Math.min(4, cfg.oct),
+            2.0,
+            0.5,
+          ) * cfg.dmix;
+        let ridge =
+          1 -
+          Math.abs(
+            fbm(
+              pRidge,
+              nx * cfg.rscale + 60,
+              nz * cfg.rscale + 50,
+              3,
+              2.0,
+              0.5,
+            ) *
+              2 -
+              1,
+          );
         ridge = Math.pow(ridge, 2) * cfg.rmix;
         // low-frequency mountain belt: 0 in lowlands, ramps up to 1 in ranges
         const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
@@ -845,7 +1029,10 @@ export class VoxelEngine {
         let h = base * cfg.basemix + detail + ridge;
         h += mountain * mountain * 0.9; // sharp uplift in mountain belts
         h = Math.pow(Math.max(0, h), cfg.exp);
-        heights[z * CHUNK + x] = Math.max(1, Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)));
+        heights[z * CHUNK + x] = Math.max(
+          1,
+          Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)),
+        );
       }
 
     const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
@@ -861,10 +1048,19 @@ export class VoxelEngine {
         const idx = z * CHUNK + x;
         const h = heights[idx];
         let b: number;
-        if (h <= beachLine && h > WATER - 1) b = 3; // beach
-        else if (mountMask[idx] > 0.32 || h >= snowLine - 6) b = 2; // mountain
+        if (h <= beachLine && h > WATER - 1)
+          b = 3; // beach
+        else if (mountMask[idx] > 0.32 || h >= snowLine - 6)
+          b = 2; // mountain
         else {
-          const bn = fbm(pBiome, (x / CHUNK) * 2.2 + 3, (z / CHUNK) * 2.2 + 11, 3, 2.0, 0.5);
+          const bn = fbm(
+            pBiome,
+            (x / CHUNK) * 2.2 + 3,
+            (z / CHUNK) * 2.2 + 11,
+            3,
+            2.0,
+            0.5,
+          );
           b = bn > 0.52 ? 1 : 0; // forest vs plains
         }
         biome[idx] = b;
@@ -873,15 +1069,24 @@ export class VoxelEngine {
     /* ---- 3D CAVE FIELD (pseudo-3D from 3 noise slices) ----
        Returns true where the block should be carved to air, forming
        connected tunnels (thin iso-band) plus larger caverns. */
-    const caveField = (x: number, y: number, z: number, surfaceH: number): boolean => {
+    const caveField = (
+      x: number,
+      y: number,
+      z: number,
+      surfaceH: number,
+    ): boolean => {
       const s = 0.07;
       const ys = y * 0.11;
-      const n = (pCaveA(x * s, z * s) + pCaveB(x * s, ys) + pCaveC(z * s, ys)) / 3;
+      const n =
+        (pCaveA(x * s, z * s) + pCaveB(x * s, ys) + pCaveC(z * s, ys)) / 3;
       // tunnels: a thin connected sheet through the field
       const tunnel = Math.abs(n - 0.5) < 0.052;
       // caverns: sparse rounder pockets, biased deeper underground
       const depth = Math.min(1, (surfaceH - y) / 24);
-      const cav = pCaveA(x * 0.045 + 50, z * 0.045 + 50) * pCaveB(x * 0.05, y * 0.05 + 20) > 0.62 - depth * 0.15;
+      const cav =
+        pCaveA(x * 0.045 + 50, z * 0.045 + 50) *
+          pCaveB(x * 0.05, y * 0.05 + 20) >
+        0.62 - depth * 0.15;
       return tunnel || cav;
     };
 
@@ -895,7 +1100,8 @@ export class VoxelEngine {
     };
     const npKeys = Object.keys(nonPineCounts);
     for (let ti = 0; ti < npKeys.length; ti++) {
-      for (let tc = 0; tc < nonPineCounts[npKeys[ti]]; tc++) fullPool.push(npKeys[ti]);
+      for (let tc = 0; tc < nonPineCounts[npKeys[ti]]; tc++)
+        fullPool.push(npKeys[ti]);
     }
     for (let tc = 0; tc < cfg.treePine; tc++) fullPool.push("pine");
 
@@ -919,7 +1125,8 @@ export class VoxelEngine {
       const tx = 2 + Math.floor(trng() * (CHUNK - 4)),
         tz = 2 + Math.floor(trng() * (CHUNK - 4));
       const th = heights[tz * CHUNK + tx];
-      if (th >= snowLine || th <= sandLine || th <= WATER || th > MAXH - 6) continue;
+      if (th >= snowLine || th <= sandLine || th <= WATER || th > MAXH - 6)
+        continue;
 
       const zone = th >= treeLine ? "sparse" : th >= pineLine ? "pine" : "all";
       let ttype: string;
@@ -935,7 +1142,10 @@ export class VoxelEngine {
 
       let ok = true;
       for (let k = 0; k < placed.length; k++) {
-        if (Math.abs(placed[k].tx - tx) < sp && Math.abs(placed[k].tz - tz) < sp) {
+        if (
+          Math.abs(placed[k].tx - tx) < sp &&
+          Math.abs(placed[k].tz - tz) < sp
+        ) {
           ok = false;
           break;
         }
@@ -1017,8 +1227,12 @@ export class VoxelEngine {
     const want = (n: number) => Math.max(1, Math.round((CHUNK / 64) * n));
     const nVillages = want(1.2);
     const nEnemies = want(1.6);
-    const far = (list: { x: number; z: number }[], x: number, z: number, d: number) =>
-      list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
+    const far = (
+      list: { x: number; z: number }[],
+      x: number,
+      z: number,
+      d: number,
+    ) => list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
     const minSep = Math.max(12, CHUNK * 0.18);
     let zattempts = 0;
     while (villages.length < nVillages && zattempts < 400) {
@@ -1039,7 +1253,8 @@ export class VoxelEngine {
       const idx = z * CHUNK + x;
       const h = heights[idx];
       if (h <= WATER) continue;
-      if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7)) continue;
+      if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7))
+        continue;
       enemies.push({ x, z, y: h });
     }
 
@@ -1090,7 +1305,13 @@ export class VoxelEngine {
     const buckets: Record<string, Bucket> = Object.create(null);
     function bkt(k: string): Bucket {
       if (!buckets[k])
-        buckets[k] = { pos: [], nor: [], uv: [], idx: [], isStone: k === "stone" || k === "deepStone" };
+        buckets[k] = {
+          pos: [],
+          nor: [],
+          uv: [],
+          idx: [],
+          isStone: k === "stone" || k === "deepStone",
+        };
       return buckets[k];
     }
 
@@ -1146,7 +1367,12 @@ export class VoxelEngine {
       geo.computeBoundingSphere();
       const isLeafTk = tk.indexOf("leaves") !== -1 || tk === "pine";
       const transp = tk === "water" || isLeafTk;
-      const mat = this.getMat(tk, transp ? { t: true, o: tk === "water" ? 0.8 : 0.87, d: true } : undefined);
+      const mat = this.getMat(
+        tk,
+        transp
+          ? { t: true, o: tk === "water" ? 0.8 : 0.87, d: true }
+          : undefined,
+      );
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = tk !== "water";
       mesh.receiveShadow = true;
@@ -1157,18 +1383,138 @@ export class VoxelEngine {
 
   /* ---------- SKY / TIME OF DAY ---------- */
   private SKY_KEYS = [
-    { h: 0, top: 0x04040e, bot: 0x08091c, amb: 0.12, sun: 0.0, moon: 0.55, hs: 0x0c0e22, fog: 0x08091c, sc: 0xe8eeff },
-    { h: 4, top: 0x06071a, bot: 0x0d0e2a, amb: 0.12, sun: 0.0, moon: 0.5, hs: 0x10122a, fog: 0x0a0b22, sc: 0xe0e8ff },
-    { h: 5, top: 0x1a0a20, bot: 0x3a1a18, amb: 0.16, sun: 0.05, moon: 0.2, hs: 0x201028, fog: 0x2a1518, sc: 0xff8c40 },
-    { h: 6, top: 0x3a1a0a, bot: 0xd4602a, amb: 0.28, sun: 0.55, moon: 0.0, hs: 0x402010, fog: 0xb04818, sc: 0xffcc44 },
-    { h: 7, top: 0x6a8ab0, bot: 0xffa040, amb: 0.38, sun: 0.85, moon: 0.0, hs: 0x6070a0, fog: 0xe88030, sc: 0xffe060 },
-    { h: 8, top: 0x82aad0, bot: 0xc8d8f0, amb: 0.44, sun: 1.05, moon: 0.0, hs: 0x78a0c8, fog: 0xb0cce0, sc: 0xfffbe0 },
-    { h: 12, top: 0x5fa8d8, bot: 0xc8e8f8, amb: 0.48, sun: 1.3, moon: 0.0, hs: 0x88c0e8, fog: 0x87ceeb, sc: 0xfffbe0 },
-    { h: 16, top: 0x5fa8d8, bot: 0xc8e8f8, amb: 0.44, sun: 1.15, moon: 0.0, hs: 0x80b8e0, fog: 0x8ac8e8, sc: 0xfffbe0 },
-    { h: 18, top: 0x5a3818, bot: 0xf08030, amb: 0.3, sun: 0.65, moon: 0.0, hs: 0x503020, fog: 0xd06820, sc: 0xffcc44 },
-    { h: 19, top: 0x28180a, bot: 0x7a2808, amb: 0.18, sun: 0.1, moon: 0.1, hs: 0x201010, fog: 0x4a1808, sc: 0xff9020 },
-    { h: 20, top: 0x06060f, bot: 0x10101e, amb: 0.13, sun: 0.0, moon: 0.45, hs: 0x0a0a1a, fog: 0x0d0d1c, sc: 0xe0e8ff },
-    { h: 24, top: 0x04040e, bot: 0x08091c, amb: 0.12, sun: 0.0, moon: 0.55, hs: 0x0c0e22, fog: 0x08091c, sc: 0xe8eeff },
+    {
+      h: 0,
+      top: 0x04040e,
+      bot: 0x08091c,
+      amb: 0.12,
+      sun: 0.0,
+      moon: 0.55,
+      hs: 0x0c0e22,
+      fog: 0x08091c,
+      sc: 0xe8eeff,
+    },
+    {
+      h: 4,
+      top: 0x06071a,
+      bot: 0x0d0e2a,
+      amb: 0.12,
+      sun: 0.0,
+      moon: 0.5,
+      hs: 0x10122a,
+      fog: 0x0a0b22,
+      sc: 0xe0e8ff,
+    },
+    {
+      h: 5,
+      top: 0x1a0a20,
+      bot: 0x3a1a18,
+      amb: 0.16,
+      sun: 0.05,
+      moon: 0.2,
+      hs: 0x201028,
+      fog: 0x2a1518,
+      sc: 0xff8c40,
+    },
+    {
+      h: 6,
+      top: 0x3a1a0a,
+      bot: 0xd4602a,
+      amb: 0.28,
+      sun: 0.55,
+      moon: 0.0,
+      hs: 0x402010,
+      fog: 0xb04818,
+      sc: 0xffcc44,
+    },
+    {
+      h: 7,
+      top: 0x6a8ab0,
+      bot: 0xffa040,
+      amb: 0.38,
+      sun: 0.85,
+      moon: 0.0,
+      hs: 0x6070a0,
+      fog: 0xe88030,
+      sc: 0xffe060,
+    },
+    {
+      h: 8,
+      top: 0x82aad0,
+      bot: 0xc8d8f0,
+      amb: 0.44,
+      sun: 1.05,
+      moon: 0.0,
+      hs: 0x78a0c8,
+      fog: 0xb0cce0,
+      sc: 0xfffbe0,
+    },
+    {
+      h: 12,
+      top: 0x5fa8d8,
+      bot: 0xc8e8f8,
+      amb: 0.48,
+      sun: 1.3,
+      moon: 0.0,
+      hs: 0x88c0e8,
+      fog: 0x87ceeb,
+      sc: 0xfffbe0,
+    },
+    {
+      h: 16,
+      top: 0x5fa8d8,
+      bot: 0xc8e8f8,
+      amb: 0.44,
+      sun: 1.15,
+      moon: 0.0,
+      hs: 0x80b8e0,
+      fog: 0x8ac8e8,
+      sc: 0xfffbe0,
+    },
+    {
+      h: 18,
+      top: 0x5a3818,
+      bot: 0xf08030,
+      amb: 0.3,
+      sun: 0.65,
+      moon: 0.0,
+      hs: 0x503020,
+      fog: 0xd06820,
+      sc: 0xffcc44,
+    },
+    {
+      h: 19,
+      top: 0x28180a,
+      bot: 0x7a2808,
+      amb: 0.18,
+      sun: 0.1,
+      moon: 0.1,
+      hs: 0x201010,
+      fog: 0x4a1808,
+      sc: 0xff9020,
+    },
+    {
+      h: 20,
+      top: 0x06060f,
+      bot: 0x10101e,
+      amb: 0.13,
+      sun: 0.0,
+      moon: 0.45,
+      hs: 0x0a0a1a,
+      fog: 0x0d0d1c,
+      sc: 0xe0e8ff,
+    },
+    {
+      h: 24,
+      top: 0x04040e,
+      bot: 0x08091c,
+      amb: 0.12,
+      sun: 0.0,
+      moon: 0.55,
+      hs: 0x0c0e22,
+      fog: 0x08091c,
+      sc: 0xe8eeff,
+    },
   ];
 
   private lerpColor(a: number, b: number, t: number) {
@@ -1206,8 +1552,8 @@ export class VoxelEngine {
     if (hour < 6) starA = 0.6 + 0.3 * (1 - hour / 6);
     else if (hour < 8) starA = 0.6 * (1 - (hour - 6) / 2);
     else if (hour < 18) starA = 0;
-    else if (hour < 20) starA = 0.4 * (hour - 18) / 2;
-    else starA = 0.4 + 0.5 * (hour - 20) / 4;
+    else if (hour < 20) starA = (0.4 * (hour - 18)) / 2;
+    else starA = 0.4 + (0.5 * (hour - 20)) / 4;
     return {
       top: this.lerpColor(lo.top, hi.top, t),
       bot: this.lerpColor(lo.bot, hi.bot, t),
@@ -1251,8 +1597,14 @@ export class VoxelEngine {
       }
     }
 
-    const sunAngle = Math.max(0, Math.min(Math.PI, ((this.cfg.tod - 6) / 12) * Math.PI));
-    const moonAngle = Math.max(0, Math.min(Math.PI, (((this.cfg.tod - 18 + 24) % 24) / 12) * Math.PI));
+    const sunAngle = Math.max(
+      0,
+      Math.min(Math.PI, ((this.cfg.tod - 6) / 12) * Math.PI),
+    );
+    const moonAngle = Math.max(
+      0,
+      Math.min(Math.PI, (((this.cfg.tod - 18 + 24) % 24) / 12) * Math.PI),
+    );
     const horizY = H * 0.78;
     const arcRX2 = W * 0.42;
     const arcRY2 = H * 0.75;
@@ -1265,15 +1617,32 @@ export class VoxelEngine {
 
     if (this.cfg.tod >= 5.5 && this.cfg.tod <= 18.5) {
       const sunCol = this.hexToRGB(s.sc);
-      const grd2 = ctx.createRadialGradient(sunPos.x, sunPos.y, 0, sunPos.x, sunPos.y, 48);
-      grd2.addColorStop(0, "rgba(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ",0.85)");
-      grd2.addColorStop(0.25, "rgba(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ",0.25)");
-      grd2.addColorStop(1, "rgba(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ",0)");
+      const grd2 = ctx.createRadialGradient(
+        sunPos.x,
+        sunPos.y,
+        0,
+        sunPos.x,
+        sunPos.y,
+        48,
+      );
+      grd2.addColorStop(
+        0,
+        "rgba(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ",0.85)",
+      );
+      grd2.addColorStop(
+        0.25,
+        "rgba(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ",0.25)",
+      );
+      grd2.addColorStop(
+        1,
+        "rgba(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ",0)",
+      );
       ctx.fillStyle = grd2;
       ctx.beginPath();
       ctx.arc(sunPos.x, sunPos.y, 48, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "rgb(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ")";
+      ctx.fillStyle =
+        "rgb(" + sunCol[0] + "," + sunCol[1] + "," + sunCol[2] + ")";
       ctx.beginPath();
       ctx.arc(sunPos.x, sunPos.y, 15, 0, Math.PI * 2);
       ctx.fill();
@@ -1298,7 +1667,10 @@ export class VoxelEngine {
     const cx = CHUNK / 2,
       cz = CHUNK / 2;
 
-    const sunAngle3d = Math.max(0, Math.min(Math.PI, ((this.cfg.tod - 6) / 12) * Math.PI));
+    const sunAngle3d = Math.max(
+      0,
+      Math.min(Math.PI, ((this.cfg.tod - 6) / 12) * Math.PI),
+    );
     const sunDist = 800;
     this.sunLight.position.set(
       cx - sunDist * Math.cos(sunAngle3d),
@@ -1325,7 +1697,11 @@ export class VoxelEngine {
     this.hemiLight.intensity = Math.max(0.08, s.amb * 1.0);
 
     const fc = this.hexToRGB(s.fog);
-    (this.scene.fog as THREE.Fog).color.setRGB(fc[0] / 255, fc[1] / 255, fc[2] / 255);
+    (this.scene.fog as THREE.Fog).color.setRGB(
+      fc[0] / 255,
+      fc[1] / 255,
+      fc[2] / 255,
+    );
 
     this.drawSky();
   }
@@ -1380,7 +1756,15 @@ export class VoxelEngine {
           const ni = cur + ds[di];
           const nx2 = ni % GW,
             nz2 = Math.floor(ni / GW);
-          if (ni >= 0 && ni < GW * GH && nz2 >= 0 && nz2 < GH && nx2 >= 0 && nx2 < GW && !grid[ni]) {
+          if (
+            ni >= 0 &&
+            ni < GW * GH &&
+            nz2 >= 0 &&
+            nz2 < GH &&
+            nx2 >= 0 &&
+            nx2 < GW &&
+            !grid[ni]
+          ) {
             const dist = Math.abs(nx2 - sx) + Math.abs(nz2 - sz);
             if (prng() < 0.85 - (dist / (GW * 0.5)) * 0.2) {
               grid[ni] = 1;
@@ -1422,28 +1806,153 @@ export class VoxelEngine {
             ny3: number,
             nz3: number,
           ) => {
-            positions.push(ax, ay, az, bx, by, bz, cx3, cy3, cz3, dx2, dy2, dz2);
-            normals.push(nx3, ny3, nz3, nx3, ny3, nz3, nx3, ny3, nz3, nx3, ny3, nz3);
+            positions.push(
+              ax,
+              ay,
+              az,
+              bx,
+              by,
+              bz,
+              cx3,
+              cy3,
+              cz3,
+              dx2,
+              dy2,
+              dz2,
+            );
+            normals.push(
+              nx3,
+              ny3,
+              nz3,
+              nx3,
+              ny3,
+              nz3,
+              nx3,
+              ny3,
+              nz3,
+              nx3,
+              ny3,
+              nz3,
+            );
             indices.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
             vi += 4;
           };
 
-          quad(lx, ly + H2, lz, lx + B, ly + H2, lz, lx + B, ly + H2, lz + B, lx, ly + H2, lz + B, 0, 1, 0);
-          quad(lx, ly, lz + B, lx + B, ly, lz + B, lx + B, ly, lz, lx, ly, lz, 0, -1, 0);
+          quad(
+            lx,
+            ly + H2,
+            lz,
+            lx + B,
+            ly + H2,
+            lz,
+            lx + B,
+            ly + H2,
+            lz + B,
+            lx,
+            ly + H2,
+            lz + B,
+            0,
+            1,
+            0,
+          );
+          quad(
+            lx,
+            ly,
+            lz + B,
+            lx + B,
+            ly,
+            lz + B,
+            lx + B,
+            ly,
+            lz,
+            lx,
+            ly,
+            lz,
+            0,
+            -1,
+            0,
+          );
           if (!(gx + 1 < GW && grid[gx + 1 + gz * GW]))
-            quad(lx + B, ly, lz + B, lx + B, ly, lz, lx + B, ly + H2, lz, lx + B, ly + H2, lz + B, 1, 0, 0);
+            quad(
+              lx + B,
+              ly,
+              lz + B,
+              lx + B,
+              ly,
+              lz,
+              lx + B,
+              ly + H2,
+              lz,
+              lx + B,
+              ly + H2,
+              lz + B,
+              1,
+              0,
+              0,
+            );
           if (!(gx > 0 && grid[gx - 1 + gz * GW]))
-            quad(lx, ly, lz, lx, ly, lz + B, lx, ly + H2, lz + B, lx, ly + H2, lz, -1, 0, 0);
+            quad(
+              lx,
+              ly,
+              lz,
+              lx,
+              ly,
+              lz + B,
+              lx,
+              ly + H2,
+              lz + B,
+              lx,
+              ly + H2,
+              lz,
+              -1,
+              0,
+              0,
+            );
           if (!(gz > 0 && grid[gx + (gz - 1) * GW]))
-            quad(lx + B, ly, lz, lx, ly, lz, lx, ly + H2, lz, lx + B, ly + H2, lz, 0, 0, -1);
+            quad(
+              lx + B,
+              ly,
+              lz,
+              lx,
+              ly,
+              lz,
+              lx,
+              ly + H2,
+              lz,
+              lx + B,
+              ly + H2,
+              lz,
+              0,
+              0,
+              -1,
+            );
           if (!(gz + 1 < GH && grid[gx + (gz + 1) * GW]))
-            quad(lx, ly, lz + B, lx + B, ly, lz + B, lx + B, ly + H2, lz + B, lx, ly + H2, lz + B, 0, 0, 1);
+            quad(
+              lx,
+              ly,
+              lz + B,
+              lx + B,
+              ly,
+              lz + B,
+              lx + B,
+              ly + H2,
+              lz + B,
+              lx,
+              ly + H2,
+              lz + B,
+              0,
+              0,
+              1,
+            );
         }
       }
 
       if (positions.length === 0) continue;
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(positions, 3),
+      );
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
       geo.setIndex(indices);
 
@@ -1465,7 +1974,8 @@ export class VoxelEngine {
   updateCloudOpacity() {
     this.cloudGroup.children.forEach((m) => {
       const mesh = m as THREE.Mesh;
-      if (mesh.material) (mesh.material as THREE.Material).opacity = this.cfg.cloudOpa;
+      if (mesh.material)
+        (mesh.material as THREE.Material).opacity = this.cfg.cloudOpa;
     });
   }
 
@@ -1485,7 +1995,10 @@ export class VoxelEngine {
     cv.addEventListener(
       "wheel",
       (e) => {
-        orb.radius = Math.max(12, Math.min(700, orb.radius + e.deltaY * 0.18));
+        orb.radius = Math.max(
+          12,
+          Math.min(VIEW_DIST, orb.radius + e.deltaY * 0.18),
+        );
       },
       { passive: true },
     );
@@ -1517,14 +2030,26 @@ export class VoxelEngine {
         if (e.touches.length === 1 && this.lt.length >= 1) {
           this.cfg.autoRotate = false;
           orb.theta -= (e.touches[0].clientX - this.lt[0].clientX) * 0.006;
-          orb.phi = Math.max(0.06, Math.min(Math.PI / 2 - 0.04, orb.phi - (e.touches[0].clientY - this.lt[0].clientY) * 0.006));
+          orb.phi = Math.max(
+            0.06,
+            Math.min(
+              Math.PI / 2 - 0.04,
+              orb.phi - (e.touches[0].clientY - this.lt[0].clientY) * 0.006,
+            ),
+          );
         } else if (e.touches.length === 2 && this.lt.length >= 2) {
-          const d0 = Math.hypot(this.lt[0].clientX - this.lt[1].clientX, this.lt[0].clientY - this.lt[1].clientY);
+          const d0 = Math.hypot(
+            this.lt[0].clientX - this.lt[1].clientX,
+            this.lt[0].clientY - this.lt[1].clientY,
+          );
           const d1 = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
             e.touches[0].clientY - e.touches[1].clientY,
           );
-          orb.radius = Math.max(12, Math.min(700, orb.radius - (d1 - d0) * 0.3));
+          orb.radius = Math.max(
+            12,
+            Math.min(VIEW_DIST, orb.radius - (d1 - d0) * 0.3),
+          );
         }
         this.lt = Array.from(e.touches);
       },
@@ -1544,7 +2069,10 @@ export class VoxelEngine {
     if (orb.ldown) {
       this.cfg.autoRotate = false;
       orb.theta -= dx * 0.005;
-      orb.phi = Math.max(0.06, Math.min(Math.PI / 2 - 0.04, orb.phi - dy * 0.005));
+      orb.phi = Math.max(
+        0.06,
+        Math.min(Math.PI / 2 - 0.04, orb.phi - dy * 0.005),
+      );
     }
     if (orb.rdown) {
       const r = new THREE.Vector3(-Math.cos(orb.theta), 0, Math.sin(orb.theta));
@@ -1565,7 +2093,14 @@ export class VoxelEngine {
   }
 
   private async populateModels(
-    result: { CHUNK: number; heights: Int32Array; biome: Uint8Array; WATER: number; villages: { x: number; z: number; y: number }[]; enemies: { x: number; z: number; y: number }[] },
+    result: {
+      CHUNK: number;
+      heights: Int32Array;
+      biome: Uint8Array;
+      WATER: number;
+      villages: { x: number; z: number; y: number }[];
+      enemies: { x: number; z: number; y: number }[];
+    },
     seed: number,
   ) {
     this.clearWorldModels();
@@ -1577,23 +2112,34 @@ export class VoxelEngine {
     let tmpl: Map<string, Awaited<ReturnType<typeof getTemplate>>>;
     try {
       const allDefs = [...CHARACTERS, ...PROPS];
-      const entries = await Promise.all(allDefs.map(async (d) => [d.key, await getTemplate(d)] as const));
+      const entries = await Promise.all(
+        allDefs.map(async (d) => [d.key, await getTemplate(d)] as const),
+      );
       if (this.modelsToken.id !== myToken || this.disposed) return;
       tmpl = new Map(entries);
     } catch {
       return;
     }
 
-    const defByKey = (k: string) => [...CHARACTERS, ...PROPS].find((d) => d.key === k);
-    const clampI = (n: number) => Math.max(0, Math.min(CHUNK - 1, Math.round(n)));
-    const yTop = (x: number, z: number) => heights[clampI(z) * CHUNK + clampI(x)] + 1;
+    const defByKey = (k: string) =>
+      [...CHARACTERS, ...PROPS].find((d) => d.key === k);
+    const clampI = (n: number) =>
+      Math.max(0, Math.min(CHUNK - 1, Math.round(n)));
+    const yTop = (x: number, z: number) =>
+      heights[clampI(z) * CHUNK + clampI(x)] + 1;
 
     let charCount = 0;
     let propCount = 0;
     const MAX_CHARS = 130;
     const MAX_PROPS = 420;
 
-    const spawnProp = (key: string, x: number, z: number, yaw: number, sJit = 0) => {
+    const spawnProp = (
+      key: string,
+      x: number,
+      z: number,
+      yaw: number,
+      sJit = 0,
+    ) => {
       if (propCount >= MAX_PROPS) return;
       const def = defByKey(key);
       const t = tmpl.get(key);
@@ -1609,7 +2155,12 @@ export class VoxelEngine {
       propCount++;
     };
 
-    const spawnChar = (key: string, x: number, z: number, patrol?: { radius: number; speed: number }) => {
+    const spawnChar = (
+      key: string,
+      x: number,
+      z: number,
+      patrol?: { radius: number; speed: number },
+    ) => {
       if (charCount >= MAX_CHARS) return;
       const def = defByKey(key);
       const t = tmpl.get(key);
@@ -1643,7 +2194,13 @@ export class VoxelEngine {
       for (let i = 0; i < nb; i++) {
         const ang = rng() * Math.PI * 2;
         const r = 3 + rng() * 6;
-        spawnProp("building", v.x + Math.cos(ang) * r, v.z + Math.sin(ang) * r, Math.round(rng() * 4) * (Math.PI / 2), 0.12);
+        spawnProp(
+          "building",
+          v.x + Math.cos(ang) * r,
+          v.z + Math.sin(ang) * r,
+          Math.round(rng() * 4) * (Math.PI / 2),
+          0.12,
+        );
       }
       spawnProp("lantern", v.x + 2, v.z, 0);
       spawnProp("lantern", v.x - 2, v.z + 1, 0);
@@ -1652,7 +2209,11 @@ export class VoxelEngine {
       for (let i = 0; i < nv; i++) {
         const ang = rng() * Math.PI * 2;
         const r = 2 + rng() * 5;
-        spawnChar("villager" + Math.floor(rng() * 6), v.x + Math.cos(ang) * r, v.z + Math.sin(ang) * r);
+        spawnChar(
+          "villager" + Math.floor(rng() * 6),
+          v.x + Math.cos(ang) * r,
+          v.z + Math.sin(ang) * r,
+        );
       }
     }
 
@@ -1693,7 +2254,14 @@ export class VoxelEngine {
           else if (j < 0.16) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
           else if (j < 0.185) spawnProp("rowboat", x, z, rng() * Math.PI * 2);
         } else if (b === 2) {
-          if (j < 0.08) spawnProp(mountainRocks[Math.floor(rng() * mountainRocks.length)], x, z, rng() * Math.PI * 2, 0.25);
+          if (j < 0.08)
+            spawnProp(
+              mountainRocks[Math.floor(rng() * mountainRocks.length)],
+              x,
+              z,
+              rng() * Math.PI * 2,
+              0.25,
+            );
         } else if (b === 0) {
           if (j < 0.015) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
         }
@@ -1705,73 +2273,112 @@ export class VoxelEngine {
     const myToken = this.renderCancelToken.id;
     const skipLoading = opts.skipLoading;
 
-    if (this.onProgress) this.onProgress(0, "BUILDING TEXTURES...");
-    await sleep(skipLoading ? 0 : 20);
-    this.disposeAssets();
-    this.matCache = {};
-    this.buildTextures();
+    // Stop rendering the 3D scene while we build the world — the load screen is
+    // covering it anyway, so we save that GPU/CPU for terrain generation.
+    this.paused = true;
 
-    if (this.onProgress) this.onProgress(15, "GENERATING WORLD...");
-    await sleep(skipLoading ? 0 : 10);
-    const result = this.genWorld(seed);
-    const colMap = result.colMap,
-      typeNames = result.typeNames,
-      CHUNK = result.CHUNK;
-    const getBlock = this.makeLookup(colMap, typeNames, CHUNK);
+    try {
+      if (this.onProgress) this.onProgress(0, "BUILDING TEXTURES...");
+      await sleep(skipLoading ? 0 : 20);
+      this.disposeAssets();
+      this.matCache = {};
+      this.buildTextures();
 
-    if (this.worldGroup) {
-      this.scene.remove(this.worldGroup);
-      this.disposeGroup(this.worldGroup);
-    }
-    this.worldGroup = new THREE.Group();
-    this.scene.add(this.worldGroup);
-    this.clearWorldModels();
+      if (this.onProgress) this.onProgress(15, "GENERATING WORLD...");
+      await sleep(skipLoading ? 0 : 10);
+      const result = this.genWorld(seed);
+      const colMap = result.colMap,
+        typeNames = result.typeNames,
+        CHUNK = result.CHUNK;
+      const getBlock = this.makeLookup(colMap, typeNames, CHUNK);
 
-    this.orb.target.set(CHUNK / 2, this.cfg.waterLvl + 4, CHUNK / 2);
-    this.orb.radius = CHUNK * 1.6;
-
-    const tiles: { tx: number; tz: number; tw: number; th: number }[] = [];
-    for (let tz = 0; tz < CHUNK; tz += TILE)
-      for (let tx = 0; tx < CHUNK; tx += TILE) {
-        tiles.push({ tx, tz, tw: Math.min(TILE, CHUNK - tx), th: Math.min(TILE, CHUNK - tz) });
+      if (this.worldGroup) {
+        this.scene.remove(this.worldGroup);
+        this.disposeGroup(this.worldGroup);
       }
-    const cx = CHUNK / 2,
-      cz = CHUNK / 2;
-    tiles.sort((a, b) => {
-      const da = Math.pow(a.tx + a.tw / 2 - cx, 2) + Math.pow(a.tz + a.th / 2 - cz, 2);
-      const db = Math.pow(b.tx + b.tw / 2 - cx, 2) + Math.pow(b.tz + b.th / 2 - cz, 2);
-      return da - db;
-    });
+      this.worldGroup = new THREE.Group();
+      this.scene.add(this.worldGroup);
+      this.clearWorldModels();
 
-    if (this.onProgress) this.onProgress(40, "MESHING CENTRE TILE...");
-    await sleep(skipLoading ? 0 : 5);
+      this.orb.target.set(CHUNK / 2, this.cfg.waterLvl + 4, CHUNK / 2);
+      // Keep the starting camera inside the view distance so big worlds aren't
+      // just a wall of fog — you can still zoom/pan to explore from there.
+      this.orb.radius = Math.min(CHUNK * 1.6, VIEW_DIST * 0.9);
 
-    const t0 = tiles[0];
-    const m0 = this.buildTileMesh(colMap, typeNames, getBlock, CHUNK, t0.tx, t0.tz, t0.tw, t0.th);
-    this.worldGroup.add(m0);
+      const tiles: { tx: number; tz: number; tw: number; th: number }[] = [];
+      for (let tz = 0; tz < CHUNK; tz += TILE)
+        for (let tx = 0; tx < CHUNK; tx += TILE) {
+          tiles.push({
+            tx,
+            tz,
+            tw: Math.min(TILE, CHUNK - tx),
+            th: Math.min(TILE, CHUNK - tz),
+          });
+        }
+      const cx = CHUNK / 2,
+        cz = CHUNK / 2;
+      tiles.sort((a, b) => {
+        const da =
+          Math.pow(a.tx + a.tw / 2 - cx, 2) + Math.pow(a.tz + a.th / 2 - cz, 2);
+        const db =
+          Math.pow(b.tx + b.tw / 2 - cx, 2) + Math.pow(b.tz + b.th / 2 - cz, 2);
+        return da - db;
+      });
 
-    if (this.renderCancelToken.id !== myToken) return;
-    if (this.onProgress) this.onProgress(100, "READY");
-    await sleep(skipLoading ? 20 : 120);
-    if (this.renderCancelToken.id !== myToken) return;
-    if (this.onReady) this.onReady();
+      if (this.onProgress) this.onProgress(40, "MESHING CENTRE TILE...");
+      await sleep(skipLoading ? 0 : 5);
 
-    this.buildClouds();
-    this.applyTOD();
+      const t0 = tiles[0];
+      const m0 = this.buildTileMesh(
+        colMap,
+        typeNames,
+        getBlock,
+        CHUNK,
+        t0.tx,
+        t0.tz,
+        t0.tw,
+        t0.th,
+      );
+      this.worldGroup.add(m0);
 
-    void this.populateModels(result, seed);
+      if (this.renderCancelToken.id !== myToken) return;
+      if (this.onProgress) this.onProgress(100, "READY");
+      await sleep(skipLoading ? 20 : 120);
+      if (this.renderCancelToken.id !== myToken) return;
+      // World is ready — resume rendering so the player sees it right away.
+      this.paused = false;
+      if (this.onReady) this.onReady();
 
-    if (tiles.length > 1) {
-      for (let ti = 1; ti < tiles.length; ti++) {
-        if (this.renderCancelToken.id !== myToken) return;
-        const t = tiles[ti];
-        const mesh = this.buildTileMesh(colMap, typeNames, getBlock, CHUNK, t.tx, t.tz, t.tw, t.th);
-        this.worldGroup.add(mesh);
-        const pct = Math.round(((ti + 1) / tiles.length) * 100);
-        if (this.onStream) this.onStream(pct);
-        await sleep(0);
+      this.buildClouds();
+      this.applyTOD();
+
+      void this.populateModels(result, seed);
+
+      if (tiles.length > 1) {
+        for (let ti = 1; ti < tiles.length; ti++) {
+          if (this.renderCancelToken.id !== myToken) return;
+          const t = tiles[ti];
+          const mesh = this.buildTileMesh(
+            colMap,
+            typeNames,
+            getBlock,
+            CHUNK,
+            t.tx,
+            t.tz,
+            t.tw,
+            t.th,
+          );
+          this.worldGroup.add(mesh);
+          const pct = Math.round(((ti + 1) / tiles.length) * 100);
+          if (this.onStream) this.onStream(pct);
+          await sleep(0);
+        }
+        if (this.onStream) this.onStream(100);
       }
-      if (this.onStream) this.onStream(100);
+    } finally {
+      // Never leave the loop stuck paused. Only the run that still owns the
+      // cancel token resumes — a superseding generate() keeps its own pause.
+      if (this.renderCancelToken.id === myToken) this.paused = false;
     }
   }
 
@@ -1786,12 +2393,36 @@ export class VoxelEngine {
   setAutoRotate(v: boolean) {
     this.cfg.autoRotate = v;
   }
+  /** Pause/resume the render loop (e.g. while a load screen is showing). */
+  setPaused(v: boolean) {
+    this.paused = v;
+  }
+
+  /** Hide entities/props beyond the view distance so they aren't drawn. */
+  private cullDistant() {
+    const max = VIEW_DIST + TILE; // small margin past the fog wall
+    const maxSq = max * max;
+    const cam = this.camera.position;
+    const cull = (g: THREE.Group | null) => {
+      if (!g) return;
+      for (let i = 0; i < g.children.length; i++) {
+        const child = g.children[i];
+        this.cullPos.setFromMatrixPosition(child.matrixWorld);
+        const dx = this.cullPos.x - cam.x;
+        const dz = this.cullPos.z - cam.z;
+        child.visible = dx * dx + dz * dz <= maxSq;
+      }
+    };
+    cull(this.entityGroup);
+    cull(this.propGroup);
+  }
   setWireframe(v: boolean) {
     this.cfg.wireframe = v;
     if (this.worldGroup)
       this.worldGroup.traverse((o) => {
         const mesh = o as THREE.Mesh;
-        if (mesh.material) (mesh.material as THREE.MeshLambertMaterial).wireframe = v;
+        if (mesh.material)
+          (mesh.material as THREE.MeshLambertMaterial).wireframe = v;
       });
   }
 
@@ -1810,16 +2441,30 @@ export class VoxelEngine {
   private animate = () => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
+
+    // Skip all work while a load screen is up or the tab is in the background —
+    // no point spending GPU/CPU on frames nobody is looking at.
+    if (this.paused || this.tabHidden) return;
+
+    this.frameCount++;
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastCloudTime) / 1000);
     this.lastCloudTime = now;
 
     const orb = this.orb;
-    if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive) orb.theta += 0.04 * dt;
-    this.camera.position.x = orb.target.x + orb.radius * Math.sin(orb.phi) * Math.sin(orb.theta);
+    if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive)
+      orb.theta += 0.04 * dt;
+    this.camera.position.x =
+      orb.target.x + orb.radius * Math.sin(orb.phi) * Math.sin(orb.theta);
     this.camera.position.y = orb.target.y + orb.radius * Math.cos(orb.phi);
-    this.camera.position.z = orb.target.z + orb.radius * Math.sin(orb.phi) * Math.cos(orb.theta);
+    this.camera.position.z =
+      orb.target.z + orb.radius * Math.sin(orb.phi) * Math.cos(orb.theta);
     this.camera.lookAt(orb.target);
+
+    // Distance-cull entities/props a few times a second: anything past the fog
+    // wall is hidden so it costs nothing to draw or shadow. (Three.js already
+    // frustum-culls off-screen meshes; this also drops things behind the fog.)
+    if (this.frameCount % 6 === 0) this.cullDistant();
 
     // move patrolling characters along a circular path (transform-only; the
     // bundled meshes have no skeleton, so there is no per-bone animation)
@@ -1827,6 +2472,8 @@ export class VoxelEngine {
       const t = now * 0.001;
       for (let i = 0; i < this.patrols.length; i++) {
         const p = this.patrols[i];
+        // don't bother repositioning a patroller that's culled out of view
+        if (!p.holder.visible) continue;
         const a = p.phase + t * p.speed;
         p.holder.position.x = p.cx + Math.cos(a) * p.radius;
         p.holder.position.z = p.cz + Math.sin(a) * p.radius;
@@ -1853,7 +2500,10 @@ export class VoxelEngine {
     group.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
-      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      const mat = mesh.material as
+        | THREE.Material
+        | THREE.Material[]
+        | undefined;
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else if (mat) mat.dispose();
     });
@@ -1869,6 +2519,7 @@ export class VoxelEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("mouseup", this.onMouseUp);
     window.removeEventListener("mousemove", this.onMouseMove);
     if (this.worldGroup) this.disposeGroup(this.worldGroup);

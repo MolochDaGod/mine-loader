@@ -46,7 +46,10 @@ export default function Game() {
     setLoading(true);
     setProgress({ pct: 0, msg: "REBUILDING WORLD..." });
     eng.cfg.chunkIdx = chunkIdx;
-    void eng.generate(seed);
+    eng.generate(seed).catch(() => {
+      // generation failed — drop the load screen so the UI isn't stuck on it
+      setLoading(false);
+    });
   };
 
   const activeQuests = quests.filter((q) => !q.completed).length;
@@ -69,7 +72,9 @@ export default function Game() {
         <div className="flex items-center gap-2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 backdrop-blur">
           <span className="text-lg">🧊</span>
           <div className="leading-tight">
-            <div className="font-mono text-xs font-black uppercase tracking-tight">Voxel Realms</div>
+            <div className="font-mono text-xs font-black uppercase tracking-tight">
+              Voxel Realms
+            </div>
             <div className="font-mono text-[10px] text-muted-foreground">
               {world.name} · {account.guest ? "Guest" : account.username}
             </div>
@@ -117,7 +122,9 @@ export default function Game() {
               key={t.id}
               onClick={() => setTab(t.id)}
               className={`relative flex-1 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
-                tab === t.id ? "bg-primary text-primary-foreground" : "hover:bg-muted"
+                tab === t.id
+                  ? "bg-primary text-primary-foreground"
+                  : "hover:bg-muted"
               }`}
             >
               <span className="mr-1">{t.icon}</span>
@@ -136,8 +143,12 @@ export default function Game() {
             <WorldControls
               onRegenerate={regenerate}
               onTod={(tod) => canvasRef.current?.engine?.setTimeOfDay(tod)}
-              onToggleRotate={(v) => canvasRef.current?.engine?.setAutoRotate(v)}
-              onToggleWireframe={(v) => canvasRef.current?.engine?.setWireframe(v)}
+              onToggleRotate={(v) =>
+                canvasRef.current?.engine?.setAutoRotate(v)
+              }
+              onToggleWireframe={(v) =>
+                canvasRef.current?.engine?.setWireframe(v)
+              }
             />
           )}
           {tab === "chat" && <NpcChat />}
@@ -152,20 +163,29 @@ export default function Game() {
         )}
       </div>
 
-      {/* Loading overlay */}
+      {/* Loading overlay — looping animation covers the scene so the 3D render
+          loop can pause and spend that power on world generation instead. */}
       {loading && (
-        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-black/80 backdrop-blur">
-          <div className="text-5xl">🧊</div>
-          <div className="font-mono text-sm font-bold uppercase tracking-widest text-white">
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-black">
+          <img
+            src={`${import.meta.env.BASE_URL}loading.gif`}
+            alt=""
+            aria-hidden
+            className="absolute inset-0 h-full w-full object-cover opacity-90"
+          />
+          <div className="absolute inset-0 bg-black/40" />
+          <div className="relative z-10 font-mono text-sm font-bold uppercase tracking-widest text-white drop-shadow-lg">
             {progress.msg}
           </div>
-          <div className="h-2 w-64 overflow-hidden rounded-full border border-white/20 bg-white/10">
+          <div className="relative z-10 h-2 w-64 overflow-hidden rounded-full border border-white/20 bg-white/10">
             <div
               className="h-full bg-gradient-to-r from-chart-1 to-primary transition-all"
               style={{ width: `${progress.pct}%` }}
             />
           </div>
-          <div className="font-mono text-xs text-white/60">{Math.round(progress.pct)}%</div>
+          <div className="relative z-10 font-mono text-xs text-white/70">
+            {Math.round(progress.pct)}%
+          </div>
         </div>
       )}
     </div>
