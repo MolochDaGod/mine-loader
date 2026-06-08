@@ -25,9 +25,10 @@ A Minecraft-style voxel world explorer ("Puter Edition"): a procedural THREE.js 
 - `artifacts/voxelcraft/src/lib/modelLibrary.ts` — Synty/MagicaVoxel asset loader: FBX/OBJ/MTL loaders, bbox-normalizes models to voxel scale (1 voxel = 1 unit, base at y=0), caches templates, and instantiates static clones. `CHARACTERS` + `PROPS` catalogs.
 - `artifacts/voxelcraft/public/assets/{characters,animations,props,dungeon,weapons}` — curated 3D assets (~7MB; atlases downscaled to ≤1024²).
 - `.local/build_assets.mjs` — one-off asset curation/compression pipeline (already run; uses `sharp`).
-- `artifacts/voxelcraft/src/hooks/useGame.tsx` — `GameProvider` context: player/world/inventory/quests state + localStorage save with 20s autosave.
+- `artifacts/voxelcraft/src/lib/editorTypes.ts` — `SceneDoc` data model for authored content (props/npcs/colliders/triggers/paths/blockEdits/spawn) + helpers (`emptyScene`/`normalizeScene`/`cloneScene`/`newId`) and `EDITOR_BLOCKS`/`TRIGGER_EVENTS` catalogs.
+- `artifacts/voxelcraft/src/hooks/useGame.tsx` — `GameProvider` context: player/world/inventory/quests/**scene** state + localStorage save with 20s autosave. `flushScene()` synchronously merges a scene into the save and writes it (used on Exit so editor changes aren't lost to async setState).
 - `artifacts/voxelcraft/src/lib/{npcs,items,gameTypes,storage}.ts` — game data + persistence helpers.
-- `artifacts/voxelcraft/src/components/` — `VoxelCanvas` (engine mount), `HUD`, `InventoryPanel`, `NpcChat`, `QuestLog`, `WorldControls`.
+- `artifacts/voxelcraft/src/components/` — `VoxelCanvas` (engine mount + editor/play callbacks), `EditorUI` (toolbar/palette/inspector/export-import), `HUD`, `InventoryPanel`, `NpcChat`, `QuestLog`, `WorldControls`.
 - `artifacts/voxelcraft/src/pages/` — `Login` (guest/named) and `Game`.
 - `artifacts/api-server/src/routes/npc.ts` — NPC defs, system prompts, and `POST /api/npc/chat`.
 
@@ -39,10 +40,12 @@ A Minecraft-style voxel world explorer ("Puter Edition"): a procedural THREE.js 
 - NPC chat is OpenAPI-first: client uses the generated `useChatWithNpc` hook; the server validates with the shared Zod schema, keeps per-NPC system prompts, and caps payload size + rate-limits per IP.
 - World models are placed procedurally from the biome/zone map returned by `genWorld` (villages → buildings/lanterns/chest/villagers; enemy zones → patrolling zombies + dungeon prop clusters; biome scatter → palms/rocks/boats). Templates are loaded/cached once and cloned per instance; clones share template geo/materials, so `clearWorldModels()` only detaches them (never disposes).
 - Characters are **static posed meshes**, not skeletally animated: the bundled character FBX have no skeleton and the bundled animation FBX have no mesh, so the two can't retarget. Enemy "movement" is transform-only (the holder is moved along a circular patrol path in the render loop).
+- The World Editor is part of the same engine class (`EngineMode = "view" | "editor" | "play"`, set via `setMode`). Authored `SceneDoc` content (props/npcs/colliders/triggers/paths/blockEdits/spawn) is applied on top of the procedural world: block edits during `generate()`, props/npcs in a separate authored group, and gizmos (colliders/triggers/paths/spawn) only rendered in editor mode. The engine raises `onSceneChange/onSelect/onTrigger/onModeChange` callbacks back to React.
+- Play/Test mode is a pointer-lock first-person controller (WASD + mouse-look + space jump) with gravity and per-axis AABB collision against both terrain blocks and authored box colliders; trigger volumes fire `onTrigger` on entry (message/spawn/quest/teleport) and path-bound objects move along their authored paths. Mover/trigger state resets on each entry into play mode.
 
 ## Product
 
-Players log in (named or guest), spawn into a procedurally generated voxel world (plains/forest/mountain/beach biomes with mountains, beaches, and hollow caves/tunnels carved by 3D noise), and can: regenerate/resize the world and change time of day, view their HUD (health hearts, hunger, XP bar, level, coordinates), browse a hotbar/backpack inventory, chat with five AI villagers (each with a distinct personality), accept quests from them, and track those quests in a quest log. The world is populated with 3D models — villages (buildings, lanterns, chests, villagers), enemy zones (patrolling zombies + dungeon props), and biome-appropriate scatter (palm trees, rocks, boats). Progress autosaves to the browser.
+Players log in (named or guest), spawn into a procedurally generated voxel world (plains/forest/mountain/beach biomes with mountains, beaches, and hollow caves/tunnels carved by 3D noise), and can: regenerate/resize the world and change time of day, view their HUD (health hearts, hunger, XP bar, level, coordinates), browse a hotbar/backpack inventory, chat with five AI villagers (each with a distinct personality), accept quests from them, and track those quests in a quest log. The world is populated with 3D models — villages (buildings, lanterns, chests, villagers), enemy zones (patrolling zombies + dungeon props), and biome-appropriate scatter (palm trees, rocks, boats). Progress autosaves to the browser. A built-in **World Editor** lets players author their own content on top of the world — place/remove blocks, drop props and NPCs, draw box colliders, motion paths, and triggers (message/spawn/quest/teleport), and set a spawn point — then jump into a first-person **Play/Test mode** to walk the world (WASD + mouse-look + jump, gravity, collisions, live triggers). Authored scenes persist per-user and can be exported/imported as JSON.
 
 ## User preferences
 
@@ -55,6 +58,8 @@ _Populate as you build — explicit user instructions worth remembering across s
 - `three` must be in Vite `resolve.dedupe` (alongside react/react-dom). The `three/examples/jsm` loaders pull a second copy otherwise → "Multiple instances of Three.js" warning and broken `instanceof` checks.
 - Model instances clone shared cached templates; never dispose entity/prop group children (only detach) or you corrupt the template cache for future regenerations.
 - Don't try to re-add skeletal animation for NPCs with the current assets — the character meshes have no skeleton and the animation clips have no mesh (see Architecture decisions). Adding a mixer just spams "PropertyBinding: No target node found" warnings and animates nothing.
+- The engine adds global listeners (keydown/keyup/pointerlockchange/pointerup/pointermove on window/document, plus mouse/visibility). `dispose()` must remove **all** of them and release pointer lock if held — otherwise stale handlers from a disposed instance keep firing after remount and break input.
+- Editor scene persistence on Exit/unmount must use `flushScene()` (synchronous write), not `setScene()` — `setScene` is async and the following `logout()`/`saveGame()` would read the stale save and drop the latest edits.
 
 ## Pointers
 

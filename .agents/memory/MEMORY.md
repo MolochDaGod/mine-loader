@@ -2,3 +2,4 @@
 - [WebGL in test/headless](webgl-headless.md) — runTest/screenshot headless browser has no WebGL; engine has a graceful fallback, don't treat as a bug.
 - [Voxel model assets](voxel-model-assets.md) — Synty/MagicaVoxel FBX/OBJ loading & placement; NPCs are static (char meshes have no skeleton, anim clips have no mesh — can't retarget); dedupe `three` in Vite.
 - [Voxel render performance](voxel-render-performance.md) — VIEW_DIST drives fog/camera/shadow/zoom; render loop self-pauses during generate via token-aware finally (never stuck paused).
+- [Voxel World Editor + Play mode](voxel-editor.md) — editor/play live in the engine class (EngineMode); dispose() must remove ALL listeners; persist scene with flushScene() not async setScene().

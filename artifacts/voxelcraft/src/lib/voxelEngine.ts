@@ -1,5 +1,23 @@
 import * as THREE from "three";
 import { CHARACTERS, PROPS, getTemplate, instantiate } from "./modelLibrary";
+import {
+  cloneScene,
+  newId,
+  type ColliderObject,
+  type EditorTool,
+  type NpcObject,
+  type PathObject,
+  type PropObject,
+  type SceneDoc,
+  type SceneObject,
+  type TriggerObject,
+  type Vec3,
+} from "./editorTypes";
+
+/* ---- first-person play-mode player capsule ---- */
+const PLAYER_R = 0.3;
+const PLAYER_H = 1.7;
+const PLAYER_EYE = 1.5;
 
 /* =====================================================
    CONSTANTS & DEFAULTS
@@ -456,6 +474,17 @@ function isLeafBlock(t: string) {
 ===================================================== */
 export interface GenerateOpts {
   skipLoading?: boolean;
+  /** Don't reset the orbit camera target/radius (used for undo/redo regen). */
+  keepCamera?: boolean;
+}
+
+export type EngineMode = "view" | "editor" | "play";
+
+interface PathMover {
+  node: THREE.Object3D;
+  path: PathObject;
+  t: number;
+  speed: number;
 }
 
 export type ProgressCb = (pct: number, msg: string) => void;
@@ -520,6 +549,59 @@ export class VoxelEngine {
     this.tabHidden = document.hidden;
   };
 
+  /* ---------- EDITOR / PLAY STATE ---------- */
+  private mode: EngineMode = "view";
+  private scene_: SceneDoc | null = null;
+  private editorTool: EditorTool = "select";
+  private placeBlockType = "stone";
+  private placeProp = "rock4";
+  private placeNpcModel = "villager0";
+  private selectedId: string | null = null;
+  private activePathId: string | null = null;
+  private lastSeed = 0;
+
+  // persisted world-gen state so blocks can be edited/looked up after gen
+  private colMap: number[][] | null = null;
+  private typeNames: string[] = [];
+  private typeIdMap: Record<string, number> = Object.create(null);
+  private heights: Int32Array | null = null;
+  private genCHUNK = 0;
+  private getBlockFn:
+    | ((x: number, y: number, z: number) => string | null)
+    | null = null;
+  private tileMeshes = new Map<string, THREE.Group>();
+
+  private authoredGroup: THREE.Group | null = null; // authored props + npcs
+  private gizmoGroup: THREE.Group | null = null; // colliders / triggers / paths
+  private selectionBox: THREE.Object3D | null = null;
+
+  private raycaster = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private pointerDown = { x: 0, y: 0, t: 0, moved: false, active: false };
+
+  // play-mode first-person controller
+  private playKeys: Record<string, boolean> = Object.create(null);
+  private playYaw = 0;
+  private playPitch = 0;
+  private playPos = new THREE.Vector3();
+  private playVel = new THREE.Vector3();
+  private playOnGround = false;
+  private pointerLocked = false;
+  private lastPlayTime = 0;
+  private movers: PathMover[] = [];
+  private firedTriggers = new Set<string>();
+  private insideTriggers = new Set<string>();
+
+  // undo / redo
+  private undoStack: SceneDoc[] = [];
+  private redoStack: SceneDoc[] = [];
+
+  // callbacks for the React editor UI
+  onSceneChange?: (scene: SceneDoc) => void;
+  onSelect?: (obj: SceneObject | null) => void;
+  onTrigger?: (t: TriggerObject) => void;
+  onModeChange?: (mode: EngineMode) => void;
+
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
     this.canvas = canvas;
@@ -572,7 +654,16 @@ export class VoxelEngine {
     this.propGroup = new THREE.Group();
     this.scene.add(this.propGroup);
 
+    this.authoredGroup = new THREE.Group();
+    this.scene.add(this.authoredGroup);
+    this.gizmoGroup = new THREE.Group();
+    this.gizmoGroup.visible = false;
+    this.scene.add(this.gizmoGroup);
+
     this.attachControls();
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    document.addEventListener("pointerlockchange", this.onPointerLockChange);
     this.tabHidden = document.hidden;
     document.addEventListener("visibilitychange", this.onVisibility);
     this.resize();
@@ -1984,6 +2075,7 @@ export class VoxelEngine {
     const cv = this.canvas;
     const orb = this.orb;
     cv.addEventListener("mousedown", (e) => {
+      if (this.mode === "play") return;
       if (e.button === 0) orb.ldown = true;
       if (e.button === 2) orb.rdown = true;
       orb.mx = e.clientX;
@@ -1992,6 +2084,9 @@ export class VoxelEngine {
     cv.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("mouseup", this.onMouseUp);
     window.addEventListener("mousemove", this.onMouseMove);
+    cv.addEventListener("pointerdown", this.onPointerDown2);
+    window.addEventListener("pointerup", this.onPointerUp2);
+    window.addEventListener("pointermove", this.onPointerMove2);
     cv.addEventListener(
       "wheel",
       (e) => {
@@ -2061,6 +2156,7 @@ export class VoxelEngine {
     this.orb.ldown = this.orb.rdown = false;
   };
   private onMouseMove = (e: MouseEvent) => {
+    if (this.mode === "play") return;
     const orb = this.orb;
     const dx = e.clientX - orb.mx,
       dy = e.clientY - orb.my;
@@ -2290,7 +2386,21 @@ export class VoxelEngine {
       const colMap = result.colMap,
         typeNames = result.typeNames,
         CHUNK = result.CHUNK;
+
+      // Persist gen state so the editor can look up / mutate blocks after gen.
+      this.lastSeed = seed;
+      this.colMap = colMap;
+      this.typeNames = typeNames;
+      this.genCHUNK = CHUNK;
+      this.heights = result.heights;
+      this.typeIdMap = Object.create(null);
+      for (let i = 0; i < typeNames.length; i++) this.typeIdMap[typeNames[i]] = i;
+      this.tileMeshes.clear();
+      // Apply authored block edits into the column map BEFORE meshing.
+      this.applyBlockEdits();
+
       const getBlock = this.makeLookup(colMap, typeNames, CHUNK);
+      this.getBlockFn = getBlock;
 
       if (this.worldGroup) {
         this.scene.remove(this.worldGroup);
@@ -2300,10 +2410,12 @@ export class VoxelEngine {
       this.scene.add(this.worldGroup);
       this.clearWorldModels();
 
-      this.orb.target.set(CHUNK / 2, this.cfg.waterLvl + 4, CHUNK / 2);
-      // Keep the starting camera inside the view distance so big worlds aren't
-      // just a wall of fog — you can still zoom/pan to explore from there.
-      this.orb.radius = Math.min(CHUNK * 1.6, VIEW_DIST * 0.9);
+      if (!opts.keepCamera) {
+        this.orb.target.set(CHUNK / 2, this.cfg.waterLvl + 4, CHUNK / 2);
+        // Keep the starting camera inside the view distance so big worlds aren't
+        // just a wall of fog — you can still zoom/pan to explore from there.
+        this.orb.radius = Math.min(CHUNK * 1.6, VIEW_DIST * 0.9);
+      }
 
       const tiles: { tx: number; tz: number; tw: number; th: number }[] = [];
       for (let tz = 0; tz < CHUNK; tz += TILE)
@@ -2340,6 +2452,7 @@ export class VoxelEngine {
         t0.th,
       );
       this.worldGroup.add(m0);
+      this.tileMeshes.set(`${t0.tx},${t0.tz}`, m0);
 
       if (this.renderCancelToken.id !== myToken) return;
       if (this.onProgress) this.onProgress(100, "READY");
@@ -2353,6 +2466,7 @@ export class VoxelEngine {
       this.applyTOD();
 
       void this.populateModels(result, seed);
+      void this.applyScene();
 
       if (tiles.length > 1) {
         for (let ti = 1; ti < tiles.length; ti++) {
@@ -2369,6 +2483,7 @@ export class VoxelEngine {
             t.th,
           );
           this.worldGroup.add(mesh);
+          this.tileMeshes.set(`${t.tx},${t.tz}`, mesh);
           const pct = Math.round(((ti + 1) / tiles.length) * 100);
           if (this.onStream) this.onStream(pct);
           await sleep(0);
@@ -2451,15 +2566,19 @@ export class VoxelEngine {
     const dt = Math.min(0.1, (now - this.lastCloudTime) / 1000);
     this.lastCloudTime = now;
 
-    const orb = this.orb;
-    if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive)
-      orb.theta += 0.04 * dt;
-    this.camera.position.x =
-      orb.target.x + orb.radius * Math.sin(orb.phi) * Math.sin(orb.theta);
-    this.camera.position.y = orb.target.y + orb.radius * Math.cos(orb.phi);
-    this.camera.position.z =
-      orb.target.z + orb.radius * Math.sin(orb.phi) * Math.cos(orb.theta);
-    this.camera.lookAt(orb.target);
+    if (this.mode === "play") {
+      this.updatePlay(now);
+    } else {
+      const orb = this.orb;
+      if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive)
+        orb.theta += 0.04 * dt;
+      this.camera.position.x =
+        orb.target.x + orb.radius * Math.sin(orb.phi) * Math.sin(orb.theta);
+      this.camera.position.y = orb.target.y + orb.radius * Math.cos(orb.phi);
+      this.camera.position.z =
+        orb.target.z + orb.radius * Math.sin(orb.phi) * Math.cos(orb.theta);
+      this.camera.lookAt(orb.target);
+    }
 
     // Distance-cull entities/props a few times a second: anything past the fog
     // wall is hidden so it costs nothing to draw or shadow. (Three.js already
@@ -2496,6 +2615,1017 @@ export class VoxelEngine {
     this.renderer.render(this.scene, this.camera);
   };
 
+  /* =====================================================
+     EDITOR / PLAY MODE
+  ===================================================== */
+
+  /** Replace the working scene (called once when the editor mounts). */
+  setScene(scene: SceneDoc) {
+    this.scene_ = scene;
+    this.undoStack = [];
+    this.redoStack = [];
+  }
+
+  /** Replace the scene and rebuild the world (import / load). */
+  async loadScene(scene: SceneDoc) {
+    this.scene_ = scene;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.selectedId = null;
+    await this.generate(this.lastSeed, { skipLoading: true, keepCamera: true });
+    this.commitScene();
+  }
+
+  getScene(): SceneDoc | null {
+    return this.scene_;
+  }
+
+  setEditorTool(tool: EditorTool) {
+    this.editorTool = tool;
+    if (tool === "path") this.activePathId = null;
+  }
+  setPlaceBlock(type: string) {
+    this.placeBlockType = type;
+  }
+  setPlaceProp(model: string) {
+    this.placeProp = model;
+  }
+  setPlaceNpc(model: string) {
+    this.placeNpcModel = model;
+  }
+  getMode(): EngineMode {
+    return this.mode;
+  }
+
+  /* ---------- block type registry ---------- */
+  private typeId(name: string): number {
+    let id = this.typeIdMap[name];
+    if (id == null) {
+      id = this.typeNames.length;
+      this.typeNames.push(name);
+      this.typeIdMap[name] = id;
+    }
+    return id;
+  }
+
+  private applyBlockEdits() {
+    if (!this.scene_ || !this.colMap) return;
+    const CHUNK = this.genCHUNK;
+    for (const e of this.scene_.blockEdits) {
+      if (e.x < 0 || e.x >= CHUNK || e.z < 0 || e.z >= CHUNK || e.y < 0)
+        continue;
+      this.mutateCell(e.x, e.y, e.z, e.type);
+    }
+  }
+
+  private mutateCell(x: number, y: number, z: number, type: string | null) {
+    if (!this.colMap) return;
+    const col = this.colMap[x + z * this.genCHUNK];
+    if (!col) return;
+    let found = -1;
+    for (let ci = 0; ci < col.length; ci += 2)
+      if (col[ci] === y) {
+        found = ci;
+        break;
+      }
+    if (type === null) {
+      if (found >= 0) col.splice(found, 2);
+    } else {
+      const id = this.typeId(type);
+      if (found >= 0) col[found + 1] = id;
+      else col.push(y, id);
+    }
+  }
+
+  private tileOriginsForCell(x: number, z: number): [number, number][] {
+    const set = new Set<string>();
+    const add = (cx: number, cz: number) => {
+      if (cx < 0 || cx >= this.genCHUNK || cz < 0 || cz >= this.genCHUNK) return;
+      const ox = Math.floor(cx / TILE) * TILE;
+      const oz = Math.floor(cz / TILE) * TILE;
+      set.add(`${ox},${oz}`);
+    };
+    add(x, z);
+    add(x + 1, z);
+    add(x - 1, z);
+    add(x, z + 1);
+    add(x, z - 1);
+    return [...set].map((s) => {
+      const [a, b] = s.split(",");
+      return [Number(a), Number(b)] as [number, number];
+    });
+  }
+
+  private remeshTile(ox: number, oz: number) {
+    if (!this.worldGroup || !this.colMap || !this.getBlockFn) return;
+    const key = `${ox},${oz}`;
+    const old = this.tileMeshes.get(key);
+    if (old) {
+      this.worldGroup.remove(old);
+      // geometry-only dispose: materials are shared from matCache.
+      old.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+      });
+    }
+    const tw = Math.min(TILE, this.genCHUNK - ox);
+    const th = Math.min(TILE, this.genCHUNK - oz);
+    const mesh = this.buildTileMesh(
+      this.colMap,
+      this.typeNames,
+      this.getBlockFn,
+      this.genCHUNK,
+      ox,
+      oz,
+      tw,
+      th,
+    );
+    this.worldGroup.add(mesh);
+    this.tileMeshes.set(key, mesh);
+  }
+
+  /* ---------- raycasting ---------- */
+  private toNdc(clientX: number, clientY: number): THREE.Vector2 {
+    const r = this.canvas.getBoundingClientRect();
+    this.ndc.x = ((clientX - r.left) / r.width) * 2 - 1;
+    this.ndc.y = -((clientY - r.top) / r.height) * 2 + 1;
+    return this.ndc;
+  }
+
+  private raycastTerrain(
+    clientX: number,
+    clientY: number,
+  ): { point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    if (!this.worldGroup) return null;
+    this.raycaster.setFromCamera(this.toNdc(clientX, clientY), this.camera);
+    const hits = this.raycaster.intersectObjects(
+      this.worldGroup.children,
+      true,
+    );
+    for (const h of hits) {
+      const mesh = h.object as THREE.Mesh;
+      const mat = mesh.material as THREE.MeshLambertMaterial | undefined;
+      if (mat && mat.map === this.TEXTURES.water) continue;
+      if (!h.face) continue;
+      return { point: h.point.clone(), normal: h.face.normal.clone() };
+    }
+    return null;
+  }
+
+  private raycastObjects(clientX: number, clientY: number): string | null {
+    this.raycaster.setFromCamera(this.toNdc(clientX, clientY), this.camera);
+    const targets: THREE.Object3D[] = [];
+    if (this.authoredGroup) targets.push(this.authoredGroup);
+    if (this.gizmoGroup && this.gizmoGroup.visible)
+      targets.push(this.gizmoGroup);
+    const hits = this.raycaster.intersectObjects(targets, true);
+    for (const h of hits) {
+      let o: THREE.Object3D | null = h.object;
+      while (o) {
+        if (o.userData && o.userData.editorId)
+          return o.userData.editorId as string;
+        o = o.parent;
+      }
+    }
+    return null;
+  }
+
+  /* ---------- editor pointer handling ---------- */
+  private onPointerDown2 = (e: PointerEvent) => {
+    this.pointerDown = {
+      x: e.clientX,
+      y: e.clientY,
+      t: performance.now(),
+      moved: false,
+      active: true,
+    };
+  };
+  private onPointerMove2 = (e: PointerEvent) => {
+    if (this.mode === "play" && this.pointerLocked) {
+      this.playYaw -= e.movementX * 0.0025;
+      this.playPitch = Math.max(
+        -1.4,
+        Math.min(1.4, this.playPitch - e.movementY * 0.0025),
+      );
+      return;
+    }
+    if (this.pointerDown.active) {
+      const dx = e.clientX - this.pointerDown.x;
+      const dy = e.clientY - this.pointerDown.y;
+      if (dx * dx + dy * dy > 16) this.pointerDown.moved = true;
+    }
+  };
+  private onPointerUp2 = (e: PointerEvent) => {
+    const wasActive = this.pointerDown.active;
+    const moved = this.pointerDown.moved;
+    this.pointerDown.active = false;
+    if (this.mode === "play") {
+      if (!this.pointerLocked && e.button === 0)
+        this.canvas.requestPointerLock?.();
+      return;
+    }
+    if (this.mode !== "editor" || !wasActive) return;
+    if (e.button === 2) {
+      if (this.editorTool === "path") this.activePathId = null;
+      return;
+    }
+    if (e.button !== 0 || moved) return;
+    this.handleEditorClick(e.clientX, e.clientY);
+  };
+
+  private handleEditorClick(clientX: number, clientY: number) {
+    const tool = this.editorTool;
+    if (tool === "select") {
+      this.selectObject(this.raycastObjects(clientX, clientY));
+      return;
+    }
+    if (tool === "placeBlock" || tool === "removeBlock") {
+      const hit = this.raycastTerrain(clientX, clientY);
+      if (!hit) return;
+      if (tool === "placeBlock") {
+        const c = this.cellFromHit(hit, +1);
+        this.editAddBlock(c.x, c.y, c.z, this.placeBlockType);
+      } else {
+        const c = this.cellFromHit(hit, -1);
+        this.editRemoveBlock(c.x, c.y, c.z);
+      }
+      return;
+    }
+    const hit = this.raycastTerrain(clientX, clientY);
+    if (!hit) return;
+    const p = hit.point;
+    if (tool === "placeProp") this.addProp(this.placeProp, p);
+    else if (tool === "placeNpc") this.addNpc(this.placeNpcModel, p);
+    else if (tool === "collider") this.addCollider(p);
+    else if (tool === "trigger") this.addTrigger(p);
+    else if (tool === "path") this.addPathPoint(p);
+  }
+
+  private cellFromHit(
+    hit: { point: THREE.Vector3; normal: THREE.Vector3 },
+    dir: number,
+  ): { x: number; y: number; z: number } {
+    const p = hit.point,
+      n = hit.normal;
+    return {
+      x: Math.floor(p.x + n.x * 0.5 * dir),
+      y: Math.floor(p.y + n.y * 0.5 * dir),
+      z: Math.floor(p.z + n.z * 0.5 * dir),
+    };
+  }
+
+  /* ---------- block editing ---------- */
+  private pushUndo() {
+    if (!this.scene_) return;
+    this.undoStack.push(cloneScene(this.scene_));
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack = [];
+  }
+  private commitScene() {
+    if (this.scene_ && this.onSceneChange)
+      this.onSceneChange(cloneScene(this.scene_));
+  }
+
+  private setBlockEdit(
+    x: number,
+    y: number,
+    z: number,
+    type: string | null,
+  ) {
+    if (!this.scene_) return;
+    const arr = this.scene_.blockEdits;
+    const i = arr.findIndex((e) => e.x === x && e.y === y && e.z === z);
+    if (i >= 0) arr[i] = { x, y, z, type };
+    else arr.push({ x, y, z, type });
+  }
+
+  private editAddBlock(x: number, y: number, z: number, type: string) {
+    if (
+      !this.scene_ ||
+      x < 0 ||
+      x >= this.genCHUNK ||
+      z < 0 ||
+      z >= this.genCHUNK ||
+      y < 0
+    )
+      return;
+    this.pushUndo();
+    this.setBlockEdit(x, y, z, type);
+    this.mutateCell(x, y, z, type);
+    for (const [ox, oz] of this.tileOriginsForCell(x, z))
+      this.remeshTile(ox, oz);
+    this.commitScene();
+  }
+
+  private editRemoveBlock(x: number, y: number, z: number) {
+    if (!this.scene_ || !this.getBlockFn) return;
+    if (this.getBlockFn(x, y, z) === null) return;
+    this.pushUndo();
+    this.setBlockEdit(x, y, z, null);
+    this.mutateCell(x, y, z, null);
+    for (const [ox, oz] of this.tileOriginsForCell(x, z))
+      this.remeshTile(ox, oz);
+    this.commitScene();
+  }
+
+  /* ---------- object placement ---------- */
+  private addProp(model: string, p: THREE.Vector3) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    const obj: PropObject = {
+      id: newId("prop"),
+      kind: "prop",
+      model,
+      pos: { x: p.x, y: p.y, z: p.z },
+      yaw: 0,
+      scale: 1,
+    };
+    this.scene_.props.push(obj);
+    void this.spawnAuthoredProp(obj);
+    this.commitScene();
+    this.selectObject(obj.id);
+  }
+
+  private addNpc(model: string, p: THREE.Vector3) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    const obj: NpcObject = {
+      id: newId("npc"),
+      kind: "npc",
+      model,
+      pos: { x: p.x, y: p.y, z: p.z },
+      yaw: 0,
+      scale: 1,
+      npcId: null,
+      behavior: "idle",
+      patrolRadius: 3,
+      patrolSpeed: 0.5,
+    };
+    this.scene_.npcs.push(obj);
+    void this.spawnAuthoredNpc(obj);
+    this.commitScene();
+    this.selectObject(obj.id);
+  }
+
+  private addCollider(p: THREE.Vector3) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    const obj: ColliderObject = {
+      id: newId("col"),
+      kind: "collider",
+      pos: { x: Math.round(p.x), y: Math.round(p.y) + 2, z: Math.round(p.z) },
+      size: { x: 4, y: 4, z: 4 },
+    };
+    this.scene_.colliders.push(obj);
+    this.buildGizmoFor(obj);
+    this.commitScene();
+    this.selectObject(obj.id);
+  }
+
+  private addTrigger(p: THREE.Vector3) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    const obj: TriggerObject = {
+      id: newId("trg"),
+      kind: "trigger",
+      pos: { x: Math.round(p.x), y: Math.round(p.y) + 2, z: Math.round(p.z) },
+      size: { x: 4, y: 4, z: 4 },
+      event: "message",
+      message: "Hello!",
+      once: true,
+    };
+    this.scene_.triggers.push(obj);
+    this.buildGizmoFor(obj);
+    this.commitScene();
+    this.selectObject(obj.id);
+  }
+
+  private addPathPoint(p: THREE.Vector3) {
+    if (!this.scene_) return;
+    const wp: Vec3 = { x: p.x, y: p.y, z: p.z };
+    let path = this.activePathId
+      ? this.scene_.paths.find((pa) => pa.id === this.activePathId)
+      : undefined;
+    this.pushUndo();
+    if (!path) {
+      path = {
+        id: newId("path"),
+        kind: "path",
+        waypoints: [wp],
+        loop: true,
+        speed: 2,
+      };
+      this.scene_.paths.push(path);
+      this.activePathId = path.id;
+    } else {
+      path.waypoints.push(wp);
+    }
+    this.rebuildGizmos();
+    this.commitScene();
+    this.selectObject(path.id);
+  }
+
+  /* ---------- authored model spawning ---------- */
+  private async spawnAuthoredProp(obj: PropObject) {
+    const def = PROPS.find((d) => d.key === obj.model);
+    if (!def || !this.authoredGroup) return;
+    try {
+      const tmpl = await getTemplate(def);
+      if (this.disposed || !this.authoredGroup || !tmpl) return;
+      const inst = instantiate(def, tmpl);
+      const wrap = new THREE.Group();
+      wrap.add(inst.holder);
+      wrap.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
+      wrap.rotation.y = obj.yaw;
+      wrap.scale.setScalar(obj.scale);
+      wrap.userData.editorId = obj.id;
+      wrap.userData.kind = "prop";
+      this.authoredGroup.add(wrap);
+    } catch {
+      /* asset failed to load — skip */
+    }
+  }
+
+  private async spawnAuthoredNpc(obj: NpcObject) {
+    const def = CHARACTERS.find((d) => d.key === obj.model);
+    if (!def || !this.authoredGroup) return;
+    try {
+      const tmpl = await getTemplate(def);
+      if (this.disposed || !this.authoredGroup || !tmpl) return;
+      const inst = instantiate(def, tmpl);
+      const wrap = new THREE.Group();
+      wrap.add(inst.holder);
+      wrap.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
+      wrap.rotation.y = obj.yaw;
+      wrap.scale.setScalar(obj.scale);
+      wrap.userData.editorId = obj.id;
+      wrap.userData.kind = "npc";
+      this.authoredGroup.add(wrap);
+    } catch {
+      /* asset failed to load — skip */
+    }
+  }
+
+  /* ---------- gizmos ---------- */
+  private makeBoxGizmo(
+    pos: Vec3,
+    size: Vec3,
+    color: number,
+    opacity: number,
+  ): THREE.Group {
+    const g = new THREE.Group();
+    const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const fill = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      }),
+    );
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color }),
+    );
+    g.add(fill);
+    g.add(edges);
+    g.position.set(pos.x, pos.y, pos.z);
+    return g;
+  }
+
+  private makePathGizmo(obj: PathObject): THREE.Group {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 0x33ff88 });
+    const sgeo = new THREE.SphereGeometry(0.5, 8, 8);
+    for (const w of obj.waypoints) {
+      const s = new THREE.Mesh(sgeo, mat);
+      s.position.set(w.x, w.y, w.z);
+      g.add(s);
+    }
+    if (obj.waypoints.length >= 2) {
+      const pts = obj.waypoints.map(
+        (w) => new THREE.Vector3(w.x, w.y, w.z),
+      );
+      const lgeo = new THREE.BufferGeometry().setFromPoints(pts);
+      g.add(new THREE.Line(lgeo, new THREE.LineBasicMaterial({ color: 0x33ff88 })));
+    }
+    return g;
+  }
+
+  private buildGizmoFor(
+    obj: ColliderObject | TriggerObject | PathObject,
+  ) {
+    if (!this.gizmoGroup) return;
+    let node: THREE.Object3D;
+    if (obj.kind === "collider")
+      node = this.makeBoxGizmo(obj.pos, obj.size, 0x44aaff, 0.12);
+    else if (obj.kind === "trigger")
+      node = this.makeBoxGizmo(obj.pos, obj.size, 0xffcc33, 0.18);
+    else node = this.makePathGizmo(obj);
+    node.userData.editorId = obj.id;
+    node.userData.kind = obj.kind;
+    this.gizmoGroup.add(node);
+  }
+
+  private disposeGizmos() {
+    if (!this.gizmoGroup) return;
+    this.gizmoGroup.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const mat = mesh.material as
+        | THREE.Material
+        | THREE.Material[]
+        | undefined;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else if (mat) mat.dispose();
+    });
+  }
+
+  private rebuildGizmos() {
+    if (!this.gizmoGroup) return;
+    this.disposeGizmos();
+    this.gizmoGroup.clear();
+    if (this.scene_) {
+      for (const c of this.scene_.colliders) this.buildGizmoFor(c);
+      for (const t of this.scene_.triggers) this.buildGizmoFor(t);
+      for (const p of this.scene_.paths) this.buildGizmoFor(p);
+    }
+    this.gizmoGroup.visible = this.mode === "editor";
+    this.refreshSelectionBox();
+  }
+
+  /* ---------- scene application ---------- */
+  private async applyScene() {
+    this.rebuildGizmos();
+    await this.respawnAuthored();
+  }
+
+  private async respawnAuthored() {
+    if (!this.authoredGroup || !this.scene_) return;
+    // clones share cached templates — detach only, never dispose.
+    this.authoredGroup.clear();
+    for (const obj of this.scene_.props) await this.spawnAuthoredProp(obj);
+    for (const obj of this.scene_.npcs) await this.spawnAuthoredNpc(obj);
+  }
+
+  /* ---------- selection ---------- */
+  selectObject(id: string | null) {
+    this.selectedId = id;
+    this.refreshSelectionBox();
+    if (this.onSelect) this.onSelect(this.findObject(id));
+  }
+
+  private findObject(id: string | null): SceneObject | null {
+    if (!id || !this.scene_) return null;
+    const s = this.scene_;
+    return (
+      s.props.find((o) => o.id === id) ||
+      s.npcs.find((o) => o.id === id) ||
+      s.colliders.find((o) => o.id === id) ||
+      s.triggers.find((o) => o.id === id) ||
+      s.paths.find((o) => o.id === id) ||
+      null
+    );
+  }
+
+  private findNode(id: string): THREE.Object3D | null {
+    const search = (g: THREE.Group | null): THREE.Object3D | null => {
+      if (!g) return null;
+      for (const c of g.children)
+        if (c.userData.editorId === id) return c;
+      return null;
+    };
+    return search(this.authoredGroup) ?? search(this.gizmoGroup);
+  }
+
+  private refreshSelectionBox() {
+    if (this.selectionBox) {
+      this.scene.remove(this.selectionBox);
+      this.selectionBox.traverse((o) => {
+        const m = o as THREE.Mesh | THREE.LineSegments;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material as THREE.Material | undefined;
+        if (mat) mat.dispose();
+      });
+      this.selectionBox = null;
+    }
+    if (!this.selectedId || this.mode !== "editor") return;
+    const node = this.findNode(this.selectedId);
+    if (!node) return;
+    const box = new THREE.Box3().setFromObject(node);
+    if (box.isEmpty()) return;
+    const helper = new THREE.Box3Helper(box, new THREE.Color(0xffee00));
+    this.selectionBox = helper;
+    this.scene.add(helper);
+  }
+
+  /* ---------- inspector edits ---------- */
+  updateObject(id: string, patch: Record<string, unknown>) {
+    const obj = this.findObject(id);
+    if (!obj || !this.scene_) return;
+    this.pushUndo();
+    Object.assign(obj as unknown as Record<string, unknown>, patch);
+    if (obj.kind === "prop" || obj.kind === "npc") {
+      const node = this.findNode(id);
+      if (node) {
+        node.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
+        node.rotation.y = obj.yaw;
+        node.scale.setScalar(obj.scale);
+      }
+    } else {
+      this.rebuildGizmos();
+    }
+    this.refreshSelectionBox();
+    this.commitScene();
+  }
+
+  deleteObject(id: string) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    const s = this.scene_;
+    s.props = s.props.filter((o) => o.id !== id);
+    s.npcs = s.npcs.filter((o) => o.id !== id);
+    s.colliders = s.colliders.filter((o) => o.id !== id);
+    s.triggers = s.triggers.filter((o) => o.id !== id);
+    s.paths = s.paths.filter((o) => o.id !== id);
+    if (this.selectedId === id) this.selectedId = null;
+    if (this.activePathId === id) this.activePathId = null;
+    this.rebuildGizmos();
+    void this.respawnAuthored();
+    if (this.onSelect) this.onSelect(null);
+    this.commitScene();
+  }
+
+  setSpawnHere() {
+    if (!this.scene_) return;
+    // place spawn at the orbit target's column surface
+    const x = Math.floor(this.orb.target.x);
+    const z = Math.floor(this.orb.target.z);
+    const y = this.surfaceY(x, z) + 1;
+    this.pushUndo();
+    this.scene_.spawn = { x: x + 0.5, y, z: z + 0.5 };
+    this.commitScene();
+  }
+
+  /* ---------- undo / redo ---------- */
+  undo() {
+    if (!this.scene_ || !this.undoStack.length) return;
+    const prev = this.scene_;
+    this.redoStack.push(cloneScene(prev));
+    this.scene_ = this.undoStack.pop()!;
+    void this.applyUndoRedo(prev);
+  }
+  redo() {
+    if (!this.scene_ || !this.redoStack.length) return;
+    const prev = this.scene_;
+    this.undoStack.push(cloneScene(prev));
+    this.scene_ = this.redoStack.pop()!;
+    void this.applyUndoRedo(prev);
+  }
+  private async applyUndoRedo(prev: SceneDoc) {
+    const terrainChanged =
+      JSON.stringify(prev.blockEdits) !==
+      JSON.stringify(this.scene_!.blockEdits);
+    if (terrainChanged) {
+      await this.generate(this.lastSeed, {
+        skipLoading: true,
+        keepCamera: true,
+      });
+    } else {
+      this.rebuildGizmos();
+      await this.respawnAuthored();
+    }
+    this.selectedId = null;
+    this.refreshSelectionBox();
+    if (this.onSelect) this.onSelect(null);
+    this.commitScene();
+  }
+
+  /* ---------- mode switching ---------- */
+  setMode(mode: EngineMode) {
+    if (mode === this.mode) return;
+    if (mode === "play") {
+      this.enterPlay();
+      return;
+    }
+    if (this.mode === "play") {
+      this.exitPlay(mode);
+      return;
+    }
+    this.mode = mode;
+    if (this.gizmoGroup) this.gizmoGroup.visible = mode === "editor";
+    this.refreshSelectionBox();
+    if (this.onModeChange) this.onModeChange(mode);
+  }
+
+  private surfaceY(x: number, z: number): number {
+    if (!this.heights || !this.genCHUNK) return 40;
+    const ix = Math.max(0, Math.min(this.genCHUNK - 1, x));
+    const iz = Math.max(0, Math.min(this.genCHUNK - 1, z));
+    return this.heights[iz * this.genCHUNK + ix];
+  }
+
+  private enterPlay() {
+    this.mode = "play";
+    if (this.gizmoGroup) this.gizmoGroup.visible = false;
+    this.selectedId = null;
+    this.refreshSelectionBox();
+    this.cfg.autoRotate = false;
+    this.firedTriggers.clear();
+    this.insideTriggers.clear();
+    this.playKeys = Object.create(null);
+    this.setupMovers();
+    const sp = this.scene_?.spawn;
+    const cx = this.genCHUNK / 2,
+      cz = this.genCHUNK / 2;
+    const x = sp ? sp.x : cx;
+    const z = sp ? sp.z : cz;
+    const y = sp ? sp.y : this.surfaceY(Math.floor(x), Math.floor(z)) + 2;
+    this.playPos.set(x, y, z);
+    this.playVel.set(0, 0, 0);
+    this.playYaw = 0;
+    this.playPitch = 0;
+    this.playOnGround = false;
+    this.lastPlayTime = performance.now();
+    this.canvas.requestPointerLock?.();
+    if (this.onModeChange) this.onModeChange("play");
+  }
+
+  private exitPlay(to: "editor" | "view") {
+    this.mode = to;
+    if (document.pointerLockElement === this.canvas)
+      document.exitPointerLock?.();
+    this.movers = [];
+    this.firedTriggers.clear();
+    this.insideTriggers.clear();
+    // restore authored objects (clears trigger-spawned clones, resets movers)
+    void this.respawnAuthored();
+    if (this.gizmoGroup) this.gizmoGroup.visible = to === "editor";
+    this.refreshSelectionBox();
+    if (this.onModeChange) this.onModeChange(to);
+  }
+
+  /* ---------- play update ---------- */
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (this.mode !== "play") return;
+    this.playKeys[e.key.toLowerCase()] = true;
+    if (e.key === " ") e.preventDefault();
+  };
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.playKeys[e.key.toLowerCase()] = false;
+  };
+  private onPointerLockChange = () => {
+    this.pointerLocked = document.pointerLockElement === this.canvas;
+  };
+
+  private updatePlay(now: number) {
+    const dt = Math.min(0.05, (now - this.lastPlayTime) / 1000);
+    this.lastPlayTime = now;
+    const speed = this.playKeys["shift"] ? 9 : 5;
+    const fwd = new THREE.Vector3(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
+    const right = new THREE.Vector3(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
+    const move = new THREE.Vector3();
+    if (this.playKeys["w"]) move.add(fwd);
+    if (this.playKeys["s"]) move.sub(fwd);
+    if (this.playKeys["d"]) move.add(right);
+    if (this.playKeys["a"]) move.sub(right);
+    if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    this.playVel.x = move.x;
+    this.playVel.z = move.z;
+    this.playVel.y -= 25 * dt;
+    if (this.playKeys[" "] && this.playOnGround) {
+      this.playVel.y = 8.5;
+      this.playOnGround = false;
+    }
+    this.movePlayer(this.playVel.x * dt, 0, 0);
+    this.movePlayer(0, 0, this.playVel.z * dt);
+    this.playOnGround = false;
+    this.movePlayer(0, this.playVel.y * dt, 0);
+    if (this.playPos.y < -20) {
+      const y =
+        this.surfaceY(
+          Math.floor(this.playPos.x),
+          Math.floor(this.playPos.z),
+        ) + 2;
+      this.playPos.set(this.playPos.x, y, this.playPos.z);
+      this.playVel.set(0, 0, 0);
+    }
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    this.camera.position.copy(eye);
+    const dir = new THREE.Vector3(
+      -Math.sin(this.playYaw) * Math.cos(this.playPitch),
+      Math.sin(this.playPitch),
+      -Math.cos(this.playYaw) * Math.cos(this.playPitch),
+    );
+    this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    this.updateMovers(dt);
+    this.updateAuthoredPatrols(now);
+    this.checkTriggers();
+  }
+
+  private solidAtCell(x: number, y: number, z: number): boolean {
+    if (!this.getBlockFn) return false;
+    const t = this.getBlockFn(x, y, z);
+    if (!t) return false;
+    if (t === "water") return false;
+    if (t.indexOf("leaves") !== -1) return false;
+    return true;
+  }
+
+  private collides(px: number, py: number, pz: number): boolean {
+    const R = PLAYER_R,
+      H = PLAYER_H;
+    const x0 = Math.floor(px - R),
+      x1 = Math.floor(px + R);
+    const y0 = Math.floor(py),
+      y1 = Math.floor(py + H - 0.001);
+    const z0 = Math.floor(pz - R),
+      z1 = Math.floor(pz + R);
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        for (let z = z0; z <= z1; z++)
+          if (this.solidAtCell(x, y, z)) return true;
+    if (this.scene_) {
+      for (const c of this.scene_.colliders) {
+        const hx = c.size.x / 2,
+          hy = c.size.y / 2,
+          hz = c.size.z / 2;
+        if (
+          px + R > c.pos.x - hx &&
+          px - R < c.pos.x + hx &&
+          py + H > c.pos.y - hy &&
+          py < c.pos.y + hy &&
+          pz + R > c.pos.z - hz &&
+          pz - R < c.pos.z + hz
+        )
+          return true;
+      }
+    }
+    return false;
+  }
+
+  private movePlayer(dx: number, dy: number, dz: number) {
+    if (dx !== 0) {
+      const nx = this.playPos.x + dx;
+      if (!this.collides(nx, this.playPos.y, this.playPos.z))
+        this.playPos.x = nx;
+      else this.playVel.x = 0;
+    }
+    if (dz !== 0) {
+      const nz = this.playPos.z + dz;
+      if (!this.collides(this.playPos.x, this.playPos.y, nz))
+        this.playPos.z = nz;
+      else this.playVel.z = 0;
+    }
+    if (dy !== 0) {
+      const ny = this.playPos.y + dy;
+      if (!this.collides(this.playPos.x, ny, this.playPos.z))
+        this.playPos.y = ny;
+      else {
+        if (dy < 0) this.playOnGround = true;
+        this.playVel.y = 0;
+      }
+    }
+  }
+
+  /* ---------- triggers ---------- */
+  private pointInBox(p: THREE.Vector3, c: Vec3, s: Vec3): boolean {
+    return (
+      p.x > c.x - s.x / 2 &&
+      p.x < c.x + s.x / 2 &&
+      p.y > c.y - s.y / 2 &&
+      p.y < c.y + s.y / 2 &&
+      p.z > c.z - s.z / 2 &&
+      p.z < c.z + s.z / 2
+    );
+  }
+
+  private checkTriggers() {
+    if (!this.scene_) return;
+    for (const t of this.scene_.triggers) {
+      const inside = this.pointInBox(this.playPos, t.pos, t.size);
+      const was = this.insideTriggers.has(t.id);
+      if (inside && !was) {
+        this.insideTriggers.add(t.id);
+        if (t.once && this.firedTriggers.has(t.id)) continue;
+        if (t.once) this.firedTriggers.add(t.id);
+        this.fireTrigger(t);
+      } else if (!inside && was) {
+        this.insideTriggers.delete(t.id);
+      }
+    }
+  }
+
+  private fireTrigger(t: TriggerObject) {
+    if (t.event === "teleport" && t.teleport) {
+      this.playPos.set(t.teleport.x, t.teleport.y, t.teleport.z);
+      this.playVel.set(0, 0, 0);
+    } else if (t.event === "spawn" && t.spawnModel) {
+      void this.spawnAuthoredProp({
+        id: newId("spawned"),
+        kind: "prop",
+        model: t.spawnModel,
+        pos: { x: t.pos.x, y: t.pos.y, z: t.pos.z },
+        yaw: 0,
+        scale: 1,
+      });
+    }
+    if (this.onTrigger) this.onTrigger(t);
+  }
+
+  /* ---------- movers / patrols ---------- */
+  private setupMovers() {
+    this.movers = [];
+    if (!this.scene_) return;
+    const pathById = new Map(this.scene_.paths.map((p) => [p.id, p]));
+    const addMover = (
+      id: string,
+      pathId: string | null | undefined,
+      speed: number | undefined,
+    ) => {
+      if (!pathId) return;
+      const path = pathById.get(pathId);
+      if (!path || path.waypoints.length < 2) return;
+      const node = this.findNode(id);
+      if (!node) return;
+      this.movers.push({ node, path, t: 0, speed: speed ?? path.speed ?? 2 });
+    };
+    for (const p of this.scene_.props) addMover(p.id, p.pathId, p.speed);
+    for (const n of this.scene_.npcs)
+      if (n.behavior === "path") addMover(n.id, n.pathId, n.speed);
+  }
+
+  private dist(a: Vec3, b: Vec3): number {
+    const dx = a.x - b.x,
+      dy = a.y - b.y,
+      dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
+  private samplePath(path: PathObject, dist: number): Vec3 {
+    const wps = path.waypoints;
+    if (wps.length === 1) return wps[0];
+    const segs: number[] = [];
+    let total = 0;
+    for (let i = 0; i < wps.length - 1; i++) {
+      const d = this.dist(wps[i], wps[i + 1]);
+      segs.push(d);
+      total += d;
+    }
+    if (path.loop && wps.length > 1) {
+      const d = this.dist(wps[wps.length - 1], wps[0]);
+      segs.push(d);
+      total += d;
+    }
+    if (total === 0) return wps[0];
+    let dd = path.loop
+      ? ((dist % total) + total) % total
+      : Math.min(dist, total);
+    for (let i = 0; i < segs.length; i++) {
+      if (dd <= segs[i]) {
+        const a = wps[i];
+        const b = wps[(i + 1) % wps.length];
+        const f = segs[i] === 0 ? 0 : dd / segs[i];
+        return {
+          x: a.x + (b.x - a.x) * f,
+          y: a.y + (b.y - a.y) * f,
+          z: a.z + (b.z - a.z) * f,
+        };
+      }
+      dd -= segs[i];
+    }
+    return wps[wps.length - 1];
+  }
+
+  private updateMovers(dt: number) {
+    for (const m of this.movers) {
+      m.t += dt * m.speed;
+      const pos = this.samplePath(m.path, m.t);
+      m.node.position.set(pos.x, pos.y, pos.z);
+      const ahead = this.samplePath(m.path, m.t + 0.1);
+      m.node.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
+    }
+  }
+
+  private updateAuthoredPatrols(now: number) {
+    if (!this.scene_) return;
+    const t = now * 0.001;
+    for (const n of this.scene_.npcs) {
+      if (n.behavior !== "patrol") continue;
+      const node = this.findNode(n.id);
+      if (!node) continue;
+      const r = n.patrolRadius ?? 3,
+        sp = n.patrolSpeed ?? 0.5;
+      const a = t * sp;
+      node.position.x = n.pos.x + Math.cos(a) * r;
+      node.position.z = n.pos.z + Math.sin(a) * r;
+      node.position.y = n.pos.y;
+      node.rotation.y = -a + Math.PI / 2;
+    }
+  }
+
   private disposeGroup(group: THREE.Group) {
     group.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -2522,6 +3652,13 @@ export class VoxelEngine {
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("mouseup", this.onMouseUp);
     window.removeEventListener("mousemove", this.onMouseMove);
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    document.removeEventListener("pointerlockchange", this.onPointerLockChange);
+    window.removeEventListener("pointerup", this.onPointerUp2);
+    window.removeEventListener("pointermove", this.onPointerMove2);
+    if (document.pointerLockElement === this.canvas)
+      document.exitPointerLock?.();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
     // model instances share cached templates — detach only, don't dispose

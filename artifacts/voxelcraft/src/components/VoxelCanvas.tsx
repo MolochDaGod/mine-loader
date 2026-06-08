@@ -1,5 +1,11 @@
 import { useEffect, useImperativeHandle, useRef, forwardRef, useState } from "react";
 import { VoxelEngine } from "@/lib/voxelEngine";
+import type {
+  SceneDoc,
+  SceneObject,
+  TriggerObject,
+} from "@/lib/editorTypes";
+import type { EngineMode } from "@/lib/voxelEngine";
 
 export interface VoxelCanvasHandle {
   engine: VoxelEngine | null;
@@ -11,14 +17,34 @@ interface Props {
   tod: number;
   autoRotate: boolean;
   wireframe: boolean;
+  scene?: SceneDoc | null;
   onProgress?: (pct: number, msg: string) => void;
   onStream?: (pct: number) => void;
   onReady?: () => void;
   onError?: () => void;
+  onSceneChange?: (scene: SceneDoc) => void;
+  onSelect?: (obj: SceneObject | null) => void;
+  onTrigger?: (t: TriggerObject) => void;
+  onModeChange?: (mode: EngineMode) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
-  { seed, chunkIdx, tod, autoRotate, wireframe, onProgress, onStream, onReady, onError },
+  {
+    seed,
+    chunkIdx,
+    tod,
+    autoRotate,
+    wireframe,
+    scene,
+    onProgress,
+    onStream,
+    onReady,
+    onError,
+    onSceneChange,
+    onSelect,
+    onTrigger,
+    onModeChange,
+  },
   ref,
 ) {
   const glRef = useRef<HTMLCanvasElement>(null);
@@ -43,12 +69,17 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onProgress = onProgress;
     engine.onStream = onStream;
     engine.onReady = onReady;
+    engine.onSceneChange = onSceneChange;
+    engine.onSelect = onSelect;
+    engine.onTrigger = onTrigger;
+    engine.onModeChange = onModeChange;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;
     engine.cfg.wireframe = wireframe;
     engine.setTimeOfDay(tod);
     engine.setAutoRotate(autoRotate);
+    if (scene) engine.setScene(scene);
     void engine.generate(seed).catch(() => {
       setFailed(true);
       onReady?.();

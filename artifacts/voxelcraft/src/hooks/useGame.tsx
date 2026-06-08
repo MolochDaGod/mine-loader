@@ -24,6 +24,7 @@ import {
   saveAccount,
   writeSave,
 } from "@/lib/storage";
+import { emptyScene, normalizeScene, type SceneDoc } from "@/lib/editorTypes";
 
 interface GameContextValue {
   account: AccountState | null;
@@ -31,12 +32,16 @@ interface GameContextValue {
   world: WorldState;
   inventory: InventoryItem[];
   quests: QuestEntry[];
+  scene: SceneDoc;
   lastSavedAt: number | null;
   login: (username: string, guest: boolean) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
   setWorld: (updater: (w: WorldState) => WorldState) => void;
   setInventory: (updater: (i: InventoryItem[]) => InventoryItem[]) => void;
+  setScene: (next: SceneDoc) => void;
+  /** Synchronously merge a scene into the save and write it to storage now. */
+  flushScene: (next: SceneDoc) => void;
   acceptQuest: (quest: QuestEntry) => void;
   completeQuest: (questId: string) => void;
   saveGame: () => void;
@@ -48,10 +53,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<AccountState | null>(() => loadAccount());
   const [save, setSave] = useState<GameSave>(() => {
     const acct = loadAccount();
-    if (acct) {
-      return loadSave(acct.username) ?? newGameSave(acct.username);
-    }
-    return newGameSave("Steve");
+    const base = acct
+      ? (loadSave(acct.username) ?? newGameSave(acct.username))
+      : newGameSave("Steve");
+    return { ...base, scene: normalizeScene(base.scene) };
   });
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(save.savedAt ?? null);
   const saveRef = useRef(save);
@@ -75,6 +80,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const existing = loadSave(username);
     const next = existing ?? newGameSave(username);
     next.player.name = username;
+    next.scene = normalizeScene(next.scene);
     setSave(next);
     writeSave(username, { ...next, savedAt: Date.now() });
     setLastSavedAt(Date.now());
@@ -95,6 +101,24 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const setInventory = useCallback((updater: (i: InventoryItem[]) => InventoryItem[]) => {
     setSave((s) => ({ ...s, inventory: updater(s.inventory) }));
   }, []);
+  const setScene = useCallback((next: SceneDoc) => {
+    setSave((s) => ({ ...s, scene: next }));
+  }, []);
+  const flushScene = useCallback(
+    (next: SceneDoc) => {
+      const merged = { ...saveRef.current, scene: next };
+      // Update the ref synchronously so a subsequent logout()/saveGame() in the
+      // same handler sees the new scene (setState is async).
+      saveRef.current = merged;
+      setSave(merged);
+      if (account) {
+        const stamped = { ...merged, savedAt: Date.now() };
+        writeSave(account.username, stamped);
+        setLastSavedAt(stamped.savedAt);
+      }
+    },
+    [account],
+  );
 
   const acceptQuest = useCallback((quest: QuestEntry) => {
     setSave((s) => {
@@ -129,17 +153,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
       world: save.world,
       inventory: save.inventory,
       quests: save.quests,
+      scene: save.scene ?? emptyScene(),
       lastSavedAt,
       login,
       logout,
       setPlayer,
       setWorld,
       setInventory,
+      setScene,
+      flushScene,
       acceptQuest,
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, login, logout, setPlayer, setWorld, setInventory, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

@@ -7,7 +7,14 @@ import { InventoryPanel } from "@/components/InventoryPanel";
 import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
+import { EditorUI } from "@/components/EditorUI";
 import { Button } from "@/components/ui/button";
+import type {
+  EditorTool,
+  SceneObject,
+  TriggerObject,
+} from "@/lib/editorTypes";
+import type { EngineMode } from "@/lib/voxelEngine";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
@@ -26,7 +33,17 @@ function todClock(tod: number) {
 }
 
 export default function Game() {
-  const { account, world, quests, lastSavedAt, logout, saveGame } = useGame();
+  const {
+    account,
+    world,
+    quests,
+    scene,
+    flushScene,
+    lastSavedAt,
+    logout,
+    saveGame,
+    acceptQuest,
+  } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
   const [tab, setTab] = useState<Tab>("world");
@@ -34,9 +51,55 @@ export default function Game() {
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState({ pct: 0, msg: "INITIALIZING..." });
 
+  // Editor / Play mode state
+  const [mode, setMode] = useState<EngineMode>("view");
+  const [tool, setTool] = useState<EditorTool>("select");
+  const [selected, setSelected] = useState<SceneObject | null>(null);
+  const [sceneRev, setSceneRev] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The latest scene from the engine — persisted to the game save on exit.
+  const liveScene = useRef(scene);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
+  };
+
+  const onTrigger = (t: TriggerObject) => {
+    if (t.event === "message") showToast(t.message || "…");
+    else if (t.event === "teleport") showToast("🌀 Teleported");
+    else if (t.event === "spawn") showToast("✨ Something appeared");
+    else if (t.event === "quest" && t.questTitle) {
+      acceptQuest({
+        id: `trg_${t.id}`,
+        npcId: t.questNpcId ?? "",
+        title: t.questTitle,
+        accepted: true,
+        completed: false,
+      });
+      showToast(`📜 New quest: ${t.questTitle}`);
+    }
+  };
+
+  const switchMode = (next: EngineMode) => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    eng.setMode(next);
+  };
+
   useEffect(() => {
     if (!account) navigate("/");
   }, [account, navigate]);
+
+  useEffect(() => {
+    return () => {
+      // Persist any editor changes when leaving the page.
+      if (liveScene.current) flushScene(liveScene.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!account) return null;
 
@@ -63,8 +126,19 @@ export default function Game() {
         tod={world.tod}
         autoRotate
         wireframe={false}
+        scene={scene}
         onProgress={(pct, msg) => setProgress({ pct, msg })}
         onReady={() => setLoading(false)}
+        onSceneChange={(s) => {
+          liveScene.current = s;
+          setSceneRev((r) => r + 1);
+        }}
+        onSelect={(o) => setSelected(o)}
+        onTrigger={onTrigger}
+        onModeChange={(m) => {
+          setMode(m);
+          if (m !== "editor") setSelected(null);
+        }}
       />
 
       {/* Top bar */}
@@ -81,7 +155,30 @@ export default function Game() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-xs backdrop-blur">
+          {/* Mode switcher */}
+          <div className="flex gap-1 rounded-lg border border-card-border bg-card/80 p-1 backdrop-blur">
+            {(
+              [
+                { id: "view", label: "View", icon: "👁️" },
+                { id: "editor", label: "Edit", icon: "🛠️" },
+                { id: "play", label: "Play", icon: "🎮" },
+              ] as { id: EngineMode; label: string; icon: string }[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                onClick={() => switchMode(m.id)}
+                className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold transition ${
+                  mode === m.id
+                    ? "bg-primary text-primary-foreground"
+                    : "hover:bg-muted"
+                }`}
+              >
+                <span className="mr-1">{m.icon}</span>
+                <span className="hidden sm:inline">{m.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="hidden items-center gap-1.5 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-xs backdrop-blur sm:flex">
             <span>{todClock(world.tod)}</span>
             <span className="text-muted-foreground">Day {world.dayCount}</span>
           </div>
@@ -89,7 +186,8 @@ export default function Game() {
             size="sm"
             variant="secondary"
             onClick={() => {
-              saveGame();
+              if (liveScene.current) flushScene(liveScene.current);
+              else saveGame();
               logout();
               navigate("/");
             }}
@@ -99,69 +197,105 @@ export default function Game() {
         </div>
       </div>
 
-      <HUD />
+      {mode === "play" && <HUD />}
 
-      {/* Side panel toggle */}
-      <button
-        onClick={() => setPanelOpen((o) => !o)}
-        className="absolute right-3 top-1/2 z-30 -translate-y-1/2 rounded-l-lg border border-card-border bg-card/90 px-1.5 py-4 backdrop-blur md:hidden"
-        style={{ right: panelOpen ? undefined : 0 }}
-      >
-        {panelOpen ? "›" : "‹"}
-      </button>
+      {/* Play-mode crosshair + hint */}
+      {mode === "play" && (
+        <>
+          <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-4 w-4 -translate-x-1/2 -translate-y-1/2">
+            <div className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-white/70" />
+            <div className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-white/70" />
+          </div>
+          <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
+            WASD move · Mouse look · Space jump · Shift sprint · click to lock
+          </div>
+        </>
+      )}
+
+      {/* Trigger / event toast */}
+      {toast && (
+        <div className="pointer-events-none absolute left-1/2 top-20 z-40 max-w-md -translate-x-1/2 rounded-lg border border-card-border bg-card/95 px-4 py-2 text-center font-mono text-sm shadow-lg backdrop-blur">
+          {toast}
+        </div>
+      )}
+
+      {/* Side panel toggle (hidden during play) */}
+      {mode !== "play" && (
+        <button
+          onClick={() => setPanelOpen((o) => !o)}
+          className="absolute right-3 top-1/2 z-30 -translate-y-1/2 rounded-l-lg border border-card-border bg-card/90 px-1.5 py-4 backdrop-blur md:hidden"
+          style={{ right: panelOpen ? undefined : 0 }}
+        >
+          {panelOpen ? "›" : "‹"}
+        </button>
+      )}
 
       {/* Side panel */}
-      <div
-        className={`absolute right-0 top-0 z-20 flex h-full w-full max-w-sm flex-col gap-3 p-3 pt-16 transition-transform ${
-          panelOpen ? "translate-x-0" : "translate-x-full"
-        }`}
-      >
-        <div className="flex gap-1 rounded-lg border border-card-border bg-card/80 p-1 backdrop-blur">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`relative flex-1 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
-                tab === t.id
-                  ? "bg-primary text-primary-foreground"
-                  : "hover:bg-muted"
-              }`}
-            >
-              <span className="mr-1">{t.icon}</span>
-              <span className="hidden sm:inline">{t.label}</span>
-              {t.id === "quests" && activeQuests > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-black text-accent-foreground">
-                  {activeQuests}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-card-border bg-card/85 p-4 backdrop-blur">
-          {tab === "world" && (
-            <WorldControls
-              onRegenerate={regenerate}
-              onTod={(tod) => canvasRef.current?.engine?.setTimeOfDay(tod)}
-              onToggleRotate={(v) =>
-                canvasRef.current?.engine?.setAutoRotate(v)
-              }
-              onToggleWireframe={(v) =>
-                canvasRef.current?.engine?.setWireframe(v)
-              }
+      {mode !== "play" && (
+        <div
+          className={`absolute right-0 top-0 z-20 flex h-full w-full max-w-sm flex-col gap-3 p-3 pt-16 transition-transform ${
+            panelOpen ? "translate-x-0" : "translate-x-full"
+          }`}
+        >
+          {mode === "editor" && canvasRef.current?.engine ? (
+            <EditorUI
+              engine={canvasRef.current.engine}
+              tool={tool}
+              setTool={setTool}
+              selected={selected}
+              rev={sceneRev}
             />
-          )}
-          {tab === "chat" && <NpcChat />}
-          {tab === "inventory" && <InventoryPanel />}
-          {tab === "quests" && <QuestLog />}
-        </div>
+          ) : (
+            <>
+              <div className="flex gap-1 rounded-lg border border-card-border bg-card/80 p-1 backdrop-blur">
+                {TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setTab(t.id)}
+                    className={`relative flex-1 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
+                      tab === t.id
+                        ? "bg-primary text-primary-foreground"
+                        : "hover:bg-muted"
+                    }`}
+                  >
+                    <span className="mr-1">{t.icon}</span>
+                    <span className="hidden sm:inline">{t.label}</span>
+                    {t.id === "quests" && activeQuests > 0 && (
+                      <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-black text-accent-foreground">
+                        {activeQuests}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
 
-        {lastSavedAt && (
-          <div className="text-center font-mono text-[10px] text-muted-foreground">
-            ☁ Saved {new Date(lastSavedAt).toLocaleTimeString()}
-          </div>
-        )}
-      </div>
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-card-border bg-card/85 p-4 backdrop-blur">
+                {tab === "world" && (
+                  <WorldControls
+                    onRegenerate={regenerate}
+                    onTod={(tod) => canvasRef.current?.engine?.setTimeOfDay(tod)}
+                    onToggleRotate={(v) =>
+                      canvasRef.current?.engine?.setAutoRotate(v)
+                    }
+                    onToggleWireframe={(v) =>
+                      canvasRef.current?.engine?.setWireframe(v)
+                    }
+                  />
+                )}
+                {tab === "chat" && <NpcChat />}
+                {tab === "inventory" && <InventoryPanel />}
+                {tab === "quests" && <QuestLog />}
+              </div>
+
+              {lastSavedAt && (
+                <div className="text-center font-mono text-[10px] text-muted-foreground">
+                  ☁ Saved {new Date(lastSavedAt).toLocaleTimeString()}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Loading overlay — looping animation covers the scene so the 3D render
           loop can pause and spend that power on world generation instead. */}

@@ -1,4 +1,5 @@
 import type { EngineConfig } from "./voxelEngine";
+import type { SceneDoc } from "./editorTypes";
 
 export interface InventoryItem {
   id: string;
@@ -43,6 +44,7 @@ export interface GameSave {
   inventory: InventoryItem[];
   quests: QuestEntry[];
   engineConfig: Partial<EngineConfig>;
+  scene?: SceneDoc;
   savedAt: number;
 }
 

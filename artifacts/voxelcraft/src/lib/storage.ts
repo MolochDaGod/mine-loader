@@ -1,5 +1,6 @@
 import type { AccountState, GameSave, PlayerState, WorldState } from "./gameTypes";
 import { STARTING_INVENTORY } from "./items";
+import { emptyScene } from "./editorTypes";
 
 const ACCOUNT_KEY = "voxelrealms.account";
 const SAVE_PREFIX = "voxelrealms.save.";
@@ -71,6 +72,7 @@ export function newGameSave(name: string): GameSave {
     inventory: STARTING_INVENTORY.map((i) => ({ ...i })),
     quests: [],
     engineConfig: {},
+    scene: emptyScene(),
     savedAt: Date.now(),
   };
 }
