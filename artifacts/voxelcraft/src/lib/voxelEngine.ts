@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHARACTERS, PROPS, ANIMALS, getTemplate, instantiate } from "./modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, TOOLS, getTemplate, instantiate } from "./modelLibrary";
 import {
   cloneScene,
   newId,
@@ -618,6 +618,12 @@ export class VoxelEngine {
   private firedTriggers = new Set<string>();
   private insideTriggers = new Set<string>();
 
+  // first-person held item (tool/weapon view-model), parented to the camera
+  private heldHolder: THREE.Group | null = null;
+  private heldKey: string | null = null;
+  private heldToken = 0;
+  private heldBob = 0;
+
   // undo / redo
   private undoStack: SceneDoc[] = [];
   private redoStack: SceneDoc[] = [];
@@ -647,6 +653,12 @@ export class VoxelEngine {
     this.scene.fog = new THREE.Fog(0x87ceeb, FOG_NEAR, FOG_FAR);
 
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, CAMERA_FAR);
+    // Held first-person view-model lives as a child of the camera so it tracks
+    // head movement. The camera must be in the scene graph for its children to
+    // render. Hidden until Play mode.
+    this.heldHolder = new THREE.Group();
+    this.heldHolder.visible = false;
+    this.camera.add(this.heldHolder);
 
     this.ambLight = new THREE.AmbientLight(0xffffff, 0.4);
     this.scene.add(this.ambLight);
@@ -682,6 +694,8 @@ export class VoxelEngine {
 
     this.authoredGroup = new THREE.Group();
     this.scene.add(this.authoredGroup);
+    // Camera in the graph so the held view-model (its child) renders.
+    this.scene.add(this.camera);
     this.gizmoGroup = new THREE.Group();
     this.gizmoGroup.visible = false;
     this.scene.add(this.gizmoGroup);
@@ -2895,6 +2909,34 @@ export class VoxelEngine {
     return this.mode;
   }
 
+  /** Show a tool/weapon (a TOOLS model key) as a first-person held view-model,
+   *  or pass null to clear it. Only visible in Play mode. Clones share cached
+   *  templates — detach only, never dispose. */
+  setHeldItem(modelKey: string | null) {
+    if (modelKey === this.heldKey) return;
+    this.heldKey = modelKey;
+    const token = ++this.heldToken;
+    if (this.heldHolder) this.heldHolder.clear();
+    if (!modelKey) return;
+    const def = TOOLS.find((d) => d.key === modelKey);
+    if (!def) return;
+    void getTemplate(def).then((tmpl) => {
+      if (this.disposed || !tmpl || !this.heldHolder) return;
+      // a newer setHeldItem ran while this template was loading — bail
+      if (token !== this.heldToken) return;
+      const inst = instantiate(def, tmpl);
+      // small view-model scale; angled so the tool reads in the lower-right
+      inst.holder.scale.multiplyScalar(0.42);
+      inst.holder.rotation.set(
+        THREE.MathUtils.degToRad(8),
+        THREE.MathUtils.degToRad(-28),
+        THREE.MathUtils.degToRad(28),
+      );
+      this.heldHolder.clear();
+      this.heldHolder.add(inst.holder);
+    });
+  }
+
   /* ---------- block type registry ---------- */
   private typeId(name: string): number {
     let id = this.typeIdMap[name];
@@ -3265,7 +3307,9 @@ export class VoxelEngine {
 
   /* ---------- authored model spawning ---------- */
   private async spawnAuthoredProp(obj: PropObject, token?: number) {
-    const def = PROPS.find((d) => d.key === obj.model);
+    const def =
+      PROPS.find((d) => d.key === obj.model) ??
+      TOOLS.find((d) => d.key === obj.model);
     if (!def || !this.authoredGroup) return;
     try {
       const tmpl = await getTemplate(def);
@@ -3622,12 +3666,15 @@ export class VoxelEngine {
     this.playPitch = 0;
     this.playOnGround = false;
     this.lastPlayTime = performance.now();
+    this.heldBob = 0;
+    if (this.heldHolder) this.heldHolder.visible = true;
     this.canvas.requestPointerLock?.();
     if (this.onModeChange) this.onModeChange("play");
   }
 
   private exitPlay(to: "editor" | "view") {
     this.mode = to;
+    if (this.heldHolder) this.heldHolder.visible = false;
     if (document.pointerLockElement === this.canvas)
       document.exitPointerLock?.();
     this.movers = [];
@@ -3694,6 +3741,17 @@ export class VoxelEngine {
       -Math.cos(this.playYaw) * Math.cos(this.playPitch),
     );
     this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    // position the held view-model in the lower-right of view, with a subtle
+    // walking bob when moving on the ground
+    if (this.heldHolder) {
+      const moving =
+        this.playOnGround &&
+        this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z > 0.5;
+      this.heldBob += dt * (moving ? 9 : 0);
+      const bobY = moving ? Math.sin(this.heldBob) * 0.015 : 0;
+      const bobX = moving ? Math.cos(this.heldBob * 0.5) * 0.01 : 0;
+      this.heldHolder.position.set(0.32 + bobX, -0.28 + bobY, -0.6);
+    }
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();

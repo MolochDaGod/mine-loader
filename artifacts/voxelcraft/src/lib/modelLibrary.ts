@@ -16,12 +16,12 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.j
 
 const ASSET_BASE = `${import.meta.env.BASE_URL}assets/`;
 
-export type ModelKind = "character" | "prop" | "animal";
+export type ModelKind = "character" | "prop" | "animal" | "tool";
 
 export interface ModelDef {
   key: string;
   kind: ModelKind;
-  format: "fbx" | "obj" | "glb";
+  format: "fbx" | "obj" | "glb" | "gltf";
   /** subfolder under /assets and the file name */
   dir: string;
   file: string;
@@ -90,6 +90,39 @@ export const ANIMALS: ModelDef[] = [
   { key: "chick", kind: "animal", format: "glb", dir: "animals", file: "Chick.glb", targetHeight: 0.5 },
 ];
 
+/* Static tool/weapon glTFs (Axe/Pickaxe/Shovel/Sword × Wood/Stone/Gold/
+   Diamond). Self-contained .gltf (embedded buffers + Atlas PNG), single static
+   mesh, no skeleton/animations. Used as inventory item icons, the held
+   first-person view-model, and editor-placeable props. */
+export const TOOLS: ModelDef[] = [
+  { key: "axe_wood", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Wood.gltf", targetHeight: 1.4 },
+  { key: "axe_stone", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Stone.gltf", targetHeight: 1.4 },
+  { key: "axe_gold", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Gold.gltf", targetHeight: 1.4 },
+  { key: "axe_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Diamond.gltf", targetHeight: 1.4 },
+  { key: "pickaxe_wood", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Wood.gltf", targetHeight: 1.4 },
+  { key: "pickaxe_stone", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Stone.gltf", targetHeight: 1.4 },
+  { key: "pickaxe_gold", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Gold.gltf", targetHeight: 1.4 },
+  { key: "pickaxe_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Diamond.gltf", targetHeight: 1.4 },
+  { key: "shovel_wood", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Wood.gltf", targetHeight: 1.4 },
+  { key: "shovel_stone", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Stone.gltf", targetHeight: 1.4 },
+  { key: "shovel_gold", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Gold.gltf", targetHeight: 1.4 },
+  { key: "shovel_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Diamond.gltf", targetHeight: 1.4 },
+  { key: "sword_wood", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Wood.gltf", targetHeight: 1.6 },
+  { key: "sword_stone", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Stone.gltf", targetHeight: 1.6 },
+  { key: "sword_gold", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Gold.gltf", targetHeight: 1.6 },
+  { key: "sword_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Diamond.gltf", targetHeight: 1.6 },
+];
+
+/** Lookup a model def by key across every catalog. */
+export function findModelDef(key: string): ModelDef | undefined {
+  return (
+    TOOLS.find((d) => d.key === key) ??
+    PROPS.find((d) => d.key === key) ??
+    CHARACTERS.find((d) => d.key === key) ??
+    ANIMALS.find((d) => d.key === key)
+  );
+}
+
 const templateCache = new Map<string, Promise<Template | null>>();
 const textureCache = new Map<string, THREE.Texture>();
 
@@ -126,7 +159,7 @@ async function loadRaw(
   def: ModelDef,
 ): Promise<{ obj: THREE.Object3D; animations: THREE.AnimationClip[] }> {
   const dirUrl = `${ASSET_BASE}${def.dir}/`;
-  if (def.format === "glb") {
+  if (def.format === "glb" || def.format === "gltf") {
     const loader = new GLTFLoader();
     loader.setPath(dirUrl);
     const gltf = await loader.loadAsync(def.file);

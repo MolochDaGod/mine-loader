@@ -3,11 +3,13 @@ import { useLocation } from "wouter";
 import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
 import { HUD } from "@/components/HUD";
+import { PlayHotbar } from "@/components/PlayHotbar";
 import { InventoryPanel } from "@/components/InventoryPanel";
 import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
 import { EditorUI } from "@/components/EditorUI";
+import { HOTBAR_SIZE } from "@/lib/items";
 import { Button } from "@/components/ui/button";
 import type {
   EditorTool,
@@ -38,6 +40,9 @@ export default function Game() {
     world,
     quests,
     scene,
+    inventory,
+    heldSlot,
+    setHeldSlot,
     flushScene,
     lastSavedAt,
     logout,
@@ -92,6 +97,35 @@ export default function Game() {
   useEffect(() => {
     if (!account) navigate("/");
   }, [account, navigate]);
+
+  // Show the selected hotbar item in the player's hand during Play mode; clear
+  // it in any other mode.
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    if (mode === "play") {
+      eng.setHeldItem(inventory[heldSlot]?.model ?? null);
+    } else {
+      eng.setHeldItem(null);
+    }
+  }, [mode, heldSlot, inventory]);
+
+  // Hotbar selection via number keys (1-9) and mouse wheel while playing.
+  useEffect(() => {
+    if (mode !== "play") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key >= "1" && e.key <= "9") setHeldSlot(Number(e.key) - 1);
+    };
+    const onWheel = (e: WheelEvent) => {
+      setHeldSlot((s) => (s + (e.deltaY > 0 ? 1 : -1) + HOTBAR_SIZE) % HOTBAR_SIZE);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, [mode, setHeldSlot]);
 
   useEffect(() => {
     return () => {
@@ -198,6 +232,7 @@ export default function Game() {
       </div>
 
       {mode === "play" && <HUD />}
+      {mode === "play" && <PlayHotbar />}
 
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (

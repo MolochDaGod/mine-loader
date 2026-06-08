@@ -6,7 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import type {
   AccountState,
@@ -34,6 +36,9 @@ interface GameContextValue {
   quests: QuestEntry[];
   scene: SceneDoc;
   lastSavedAt: number | null;
+  /** active hotbar slot (0..HOTBAR_SIZE-1) — the item held in Play mode */
+  heldSlot: number;
+  setHeldSlot: Dispatch<SetStateAction<number>>;
   login: (username: string, guest: boolean) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
@@ -59,6 +64,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     return { ...base, scene: normalizeScene(base.scene) };
   });
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(save.savedAt ?? null);
+  const [heldSlot, setHeldSlot] = useState(0);
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -155,6 +161,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       quests: save.quests,
       scene: save.scene ?? emptyScene(),
       lastSavedAt,
+      heldSlot,
+      setHeldSlot,
       login,
       logout,
       setPlayer,
@@ -166,7 +174,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

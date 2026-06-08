@@ -1,3 +1,2 @@
-- [Block texture atlas](block-atlas.md) — block faces come from one pixel-art atlas; identify tiles visually, and getTexKey must fall back to procedural keys when the atlas isn't loaded.
-- [World Editor + Play mode](voxel-editor.md) — editor/play live inside the engine class; dispose() must remove ALL listeners; persist scenes with flushScene() not setScene().
-- [3D model assets](voxel-model-assets.md) — FBX characters are static (no skeleton, can't animate); GLB animals are self-contained skinned meshes that DO animate via per-clone mixer (set frustumCulled=false).
+- [Held first-person view-model](held-view-model.md) — camera children only render if the camera is in the scene graph; attach held items to a camera-child Group.
+- [Shared offscreen icon renderer](offscreen-icon-renderer.md) — one reused WebGLRenderer for model icons; always detach temp holders in `finally` or context-loss orphans them.

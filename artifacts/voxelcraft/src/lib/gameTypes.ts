@@ -6,6 +6,9 @@ export interface InventoryItem {
   name: string;
   emoji: string;
   count: number;
+  /** modelLibrary key (TOOLS) for a 3D icon + held view-model; falls back to
+   *  the emoji when absent or when WebGL is unavailable */
+  model?: string;
 }
 
 export interface QuestEntry {

@@ -10,7 +10,7 @@ import {
   type NpcBehavior,
   type TriggerEvent,
 } from "@/lib/editorTypes";
-import { CHARACTERS, PROPS, ANIMALS } from "@/lib/modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, TOOLS as TOOL_MODELS } from "@/lib/modelLibrary";
 import { NPC_DEFS } from "@/lib/npcs";
 import { Button } from "@/components/ui/button";
 
@@ -141,7 +141,7 @@ export function EditorUI({ engine, tool, setTool, selected, rev }: Props) {
       )}
       {tool === "placeProp" && (
         <Palette title="Prop">
-          {PROPS.map((p) => (
+          {[...PROPS, ...TOOL_MODELS].map((p) => (
             <PaletteItem
               key={p.key}
               active={propModel === p.key}
@@ -569,7 +569,7 @@ function TriggerFields({
             className={inputCls}
           >
             <option value="">— pick —</option>
-            {PROPS.map((p) => (
+            {[...PROPS, ...TOOL_MODELS].map((p) => (
               <option key={p.key} value={p.key}>
                 {prettyKey(p.key)}
               </option>
