@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { CHARACTERS, PROPS, ANIMALS, TOOLS, getTemplate, instantiate } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
+import { rollChestLoot, type LootStack } from "./items";
 import {
   cloneScene,
   newId,
@@ -47,6 +48,7 @@ const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
 const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
 const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishing
 const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
+const CHEST_OPEN_RANGE = 2.6; // walk within this of a chest to open it (Play mode)
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
 const DODGE_DUR = 0.4; // Q: roll length
@@ -789,6 +791,10 @@ export class VoxelEngine {
   // boat mounts: rowboat holders placed in the world, plus the one the player is
   // currently driving (null when on foot) and its heading/throttle.
   private boats: THREE.Object3D[] = [];
+  // openable world chests (villages + dungeon rooms). Walking up to one in Play
+  // mode and pressing E grants loot once; `dungeon` chests roll richer loot.
+  private chests: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }[] =
+    [];
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
@@ -899,6 +905,8 @@ export class VoxelEngine {
   onCombat?: (s: CombatState) => void;
   /** Contextual play-mode hint (e.g. "Press E to board"); null clears it. */
   onPrompt?: (text: string | null) => void;
+  /** Loot rolled from an opened world chest — React folds it into inventory. */
+  onLoot?: (loot: LootStack[]) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -2822,6 +2830,7 @@ export class VoxelEngine {
     this.humanoids = [];
     this.foeAnim.clear();
     this.boats = [];
+    this.chests = [];
     this.mountedBoat = null;
     // NOTE: instances share cached template geometry/materials — only detach,
     // never dispose, or the shared templates would be corrupted.
@@ -2894,6 +2903,14 @@ export class VoxelEngine {
       // rowboats are rideable mounts in Play mode — track their holders so the
       // boarding code can find the nearest one.
       if (key === "rowboat") this.boats.push(inst.holder);
+      // chests are openable loot containers in Play mode — track their holders +
+      // tier so the interact code can grant loot once each.
+      if (key === "chest" || key === "dungeon_chest")
+        this.chests.push({
+          holder: inst.holder,
+          dungeon: key === "dungeon_chest",
+          opened: false,
+        });
       propCount++;
     };
 
@@ -4801,8 +4818,8 @@ export class VoxelEngine {
     // Discrete combat actions — guarded by cooldowns so key auto-repeat can't
     // refire them. (Held movement keys stay in playKeys, polled in updatePlay.)
     if (k === "e") {
-      // board the nearest boat / dismount the current one
-      this.toggleBoat();
+      // interact: dismount, open the nearest chest, or board the nearest boat
+      this.interact();
       return;
     }
     if (k === "v") {
@@ -5043,6 +5060,73 @@ export class VoxelEngine {
      BOATS (Play mode) — rideable rowboat mounts
      ===================================================== */
 
+  /** E: context interact. While mounted, dismount; otherwise open the nearest
+   *  unopened chest, falling back to boarding the nearest boat — whichever is in
+   *  reach and closer. */
+  private interact() {
+    if (this.mode !== "play" || this.playDead) return;
+    if (this.mountedBoat) {
+      this.dismountBoat();
+      return;
+    }
+    const chest = this.nearestChest();
+    const boat = this.nearestBoat();
+    if (chest && (!boat || chest.d <= boat.d)) {
+      this.openChest(chest.entry);
+      return;
+    }
+    if (boat) this.toggleBoat();
+  }
+
+  /** Nearest openable (unopened) chest within reach + its distance, or null. */
+  private nearestChest():
+    | { entry: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }; d: number }
+    | null {
+    let best = null as
+      | { entry: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }; d: number }
+      | null;
+    for (const c of this.chests) {
+      if (c.opened || !c.holder.visible) continue;
+      const d = Math.hypot(
+        c.holder.position.x - this.playPos.x,
+        c.holder.position.z - this.playPos.z,
+      );
+      if (d < CHEST_OPEN_RANGE && (!best || d < best.d)) best = { entry: c, d };
+    }
+    return best;
+  }
+
+  /** Nearest boardable boat within reach + its distance, or null. */
+  private nearestBoat(): { boat: THREE.Object3D; d: number } | null {
+    let best = null as { boat: THREE.Object3D; d: number } | null;
+    for (const b of this.boats) {
+      if (!b.visible) continue;
+      const d = Math.hypot(
+        b.position.x - this.playPos.x,
+        b.position.z - this.playPos.z,
+      );
+      if (d < 3.2 && (!best || d < best.d)) best = { boat: b, d };
+    }
+    return best;
+  }
+
+  /** Open a chest once: roll its loot, hand it to React, and mark it spent so it
+   *  can't be re-looted. A small lid-tilt + sink reads as "opened". */
+  private openChest(c: {
+    holder: THREE.Object3D;
+    dungeon: boolean;
+    opened: boolean;
+  }) {
+    if (c.opened) return;
+    c.opened = true;
+    // visual cue: tilt the chest open and settle it slightly
+    c.holder.rotation.x = -0.18;
+    const loot = rollChestLoot(c.dungeon);
+    this.onLoot?.(loot);
+    // refresh the prompt immediately so the "open chest" hint clears
+    this.updatePrompt();
+  }
+
   /** E: board the nearest boat within reach, or dismount the current one. */
   private toggleBoat() {
     if (this.mode !== "play" || this.playDead) return;
@@ -5181,16 +5265,15 @@ export class VoxelEngine {
       if (this.mountedBoat) {
         text = "Press E to dismount";
       } else {
-        for (const b of this.boats) {
-          if (!b.visible) continue;
-          const d = Math.hypot(
-            b.position.x - this.playPos.x,
-            b.position.z - this.playPos.z,
-          );
-          if (d < 3.2) {
-            text = "Press E to board the boat";
-            break;
-          }
+        // prefer whichever interactable is closer (matches interact())
+        const chest = this.nearestChest();
+        const boat = this.nearestBoat();
+        if (chest && (!boat || chest.d <= boat.d)) {
+          text = chest.entry.dungeon
+            ? "Press E to open the dungeon chest"
+            : "Press E to open the chest";
+        } else if (boat) {
+          text = "Press E to board the boat";
         }
       }
     }

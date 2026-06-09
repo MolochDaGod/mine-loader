@@ -12,7 +12,14 @@ import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { SettingsOverlay } from "@/components/SettingsOverlay";
 import { CombatHUD } from "@/components/CombatHUD";
-import { HOTBAR_SIZE, isRangedItem, countBolts, withBoltCount } from "@/lib/items";
+import {
+  HOTBAR_SIZE,
+  isRangedItem,
+  countBolts,
+  withBoltCount,
+  BOLT_ITEM_ID,
+  type LootStack,
+} from "@/lib/items";
 import { Crosshair } from "@/components/Crosshair";
 import {
   CROSSHAIR_HEX,
@@ -118,6 +125,32 @@ export default function Game() {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3500);
+  };
+
+  // Loot rolled from an opened world chest — fold each stack into the inventory.
+  // Bolts also re-sync the engine's live ammo (the Play-mode authority) so the
+  // crossbow can use them immediately without the onCombat mirror fighting back.
+  const onLoot = (loot: LootStack[]) => {
+    if (!loot.length) return;
+    setInventory((inv) => {
+      const next = inv.map((it) => ({ ...it }));
+      for (const stack of loot) {
+        const slot = next.find((it) => it.id === stack.id);
+        if (slot) slot.count += stack.count;
+        else next.push({ ...stack });
+      }
+      return next;
+    });
+    const bolts = loot
+      .filter((l) => l.id === BOLT_ITEM_ID)
+      .reduce((n, l) => n + l.count, 0);
+    if (bolts > 0) {
+      const newTotal = lastAmmoRef.current + bolts;
+      lastAmmoRef.current = newTotal;
+      canvasRef.current?.engine?.setAmmo(newTotal);
+    }
+    const summary = loot.map((l) => `${l.count} ${l.name}`).join(", ");
+    showToast(`📦 Found ${summary}`);
   };
 
   const onTrigger = (t: TriggerObject) => {
@@ -236,6 +269,7 @@ export default function Game() {
         }}
         onCombat={onCombat}
         onPrompt={setPrompt}
+        onLoot={onLoot}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
@@ -369,7 +403,7 @@ export default function Game() {
           )}
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
             WASD move · Mouse look · Click attack · RMB aim · F parry · Q dodge ·
-            R lock-on · V view · Space jump/swim · E boat
+            R lock-on · V view · Space jump/swim · E interact
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">

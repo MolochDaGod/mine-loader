@@ -7,8 +7,16 @@ description: How crossbow bolts tie the engine combat ammo to the React inventor
 
 Bolts are a stackable inventory item; the crossbow consumes one per shot, fire is
 blocked at zero, and there is **no passive ammo regen**. Restock is by recovering
-spent bolts: a shot that hits terrain/a foe drops a recoverable mesh; walking over
-it adds a bolt back.
+spent bolts (a shot that hits terrain/a foe drops a recoverable mesh; walking over
+it adds a bolt back) **or by opening world chests** (loot includes bolts).
+
+**Chest loot path (a second restock source):** the engine tracks chest holders
+(village `chest` + `dungeon_chest`), `interact()` (E key) opens the nearest one
+once, rolls `rollChestLoot(dungeon)` from `items.ts`, and emits the stacks via the
+`onLoot` callback. React folds non-bolt stacks straight into the inventory; for the
+bolt stacks it ALSO re-syncs the engine via `setAmmo(lastAmmoRef + bolts)` and bumps
+`lastAmmoRef` so the `onCombat` mirror doesn't fight the grant (don't also add bolts
+to `playAmmo` inside the engine, or they'd double-count).
 
 **Authority / sync model (mirror of the health pattern):**
 - The React inventory is the source of truth between sessions; during Play the

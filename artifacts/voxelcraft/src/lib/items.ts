@@ -116,6 +116,82 @@ export function withBoltCount(
   return next;
 }
 
+/** A single stack of loot granted from a chest. Mirrors the inventory item
+ *  shape so it can be folded straight into the player's inventory. */
+export interface LootStack {
+  id: string;
+  name: string;
+  emoji: string;
+  count: number;
+  /** modelLibrary key for tool loot (so it keeps its 3D icon in the inventory) */
+  model?: string;
+}
+
+/** Loot building blocks: each entry is a possible drop with its metadata and a
+ *  randomized count range. The roller picks a few of these per chest. */
+interface LootDef {
+  id: string;
+  name: string;
+  emoji: string;
+  min: number;
+  max: number;
+  model?: string;
+}
+
+const randInt = (min: number, max: number) =>
+  Math.floor(min + Math.random() * (max - min + 1));
+
+/** Pull `n` distinct entries from a weighted-ish pool (plain random sample). */
+function sample<T>(pool: T[], n: number): T[] {
+  const copy = pool.slice();
+  const out: T[] = [];
+  while (out.length < n && copy.length) {
+    out.push(copy.splice(Math.floor(Math.random() * copy.length), 1)[0]);
+  }
+  return out;
+}
+
+// Common loot found in both village and dungeon chests (food + basic blocks).
+const COMMON_LOOT: LootDef[] = [
+  { id: "bread", name: "Bread", emoji: "🍞", min: 1, max: 3 },
+  { id: "apple", name: "Apple", emoji: "🍎", min: 1, max: 3 },
+  { id: "torch", name: "Torch", emoji: "🔦", min: 2, max: 6 },
+  { id: "oak_log", name: "Oak Log", emoji: "🪵", min: 2, max: 6 },
+  { id: "stone", name: "Stone", emoji: "🪨", min: 4, max: 10 },
+];
+
+// Rarer, higher-value loot reserved for dungeon chests.
+const DUNGEON_LOOT: LootDef[] = [
+  { id: "sword_gold", name: "Golden Sword", emoji: "🗡️", min: 1, max: 1, model: "sword_gold" },
+  { id: "pickaxe_gold", name: "Golden Pickaxe", emoji: "⛏️", min: 1, max: 1, model: "pickaxe_gold" },
+  { id: "axe_gold", name: "Golden Axe", emoji: "🪓", min: 1, max: 1, model: "axe_gold" },
+];
+
+const rollDef = (d: LootDef): LootStack => ({
+  id: d.id,
+  name: d.name,
+  emoji: d.emoji,
+  count: randInt(d.min, d.max),
+  ...(d.model ? { model: d.model } : {}),
+});
+
+/** Roll the contents of a chest. Dungeon chests yield more bolts, more stacks,
+ *  and a chance at a rarer tool than ordinary village chests. Always returns at
+ *  least one stack so opening a chest is never empty. */
+export function rollChestLoot(dungeon: boolean): LootStack[] {
+  const loot: LootStack[] = [];
+  // Bolts are the headline reward and the second way to restock ammo.
+  const bolts = dungeon ? randInt(10, 18) : randInt(4, 9);
+  loot.push({ ...BOLT_ITEM, count: bolts });
+  // A couple of common stacks (food/blocks).
+  for (const d of sample(COMMON_LOOT, dungeon ? 3 : 2)) loot.push(rollDef(d));
+  // Dungeon chests sometimes also yield a rarer tool.
+  if (dungeon && Math.random() < 0.5) {
+    loot.push(rollDef(sample(DUNGEON_LOOT, 1)[0]));
+  }
+  return loot;
+}
+
 /** Hotbar (first 9 slots) leads with blocks + the diamond-tier tools so the
  *  held-in-hand view-model works out of the box; the remaining tiers live in
  *  the backpack. */

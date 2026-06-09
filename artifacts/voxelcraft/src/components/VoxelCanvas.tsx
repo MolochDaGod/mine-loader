@@ -6,6 +6,7 @@ import type {
   TriggerObject,
 } from "@/lib/editorTypes";
 import type { EngineMode, CombatState } from "@/lib/voxelEngine";
+import type { LootStack } from "@/lib/items";
 
 export interface VoxelCanvasHandle {
   engine: VoxelEngine | null;
@@ -28,6 +29,7 @@ interface Props {
   onModeChange?: (mode: EngineMode) => void;
   onCombat?: (s: CombatState) => void;
   onPrompt?: (text: string | null) => void;
+  onLoot?: (loot: LootStack[]) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -48,6 +50,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onModeChange,
     onCombat,
     onPrompt,
+    onLoot,
   },
   ref,
 ) {
@@ -79,6 +82,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onModeChange = onModeChange;
     engine.onCombat = onCombat;
     engine.onPrompt = onPrompt;
+    engine.onLoot = onLoot;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;
