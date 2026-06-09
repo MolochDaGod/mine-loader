@@ -40,7 +40,9 @@ export interface CoopHandlers {
   onName?(id: string, name: string): void;
   onState?(id: string, s: PeerTransform): void;
   onBlock?(id: string, b: BlockMsg): void;
-  onWorld?(snap: WorldSnapshot): void;
+  /** A shared world snapshot from the host. `isUpdate` is false for the initial
+   *  adopt-on-join and true for a later re-broadcast (host changed the world). */
+  onWorld?(snap: WorldSnapshot, isUpdate: boolean): void;
   onStatus?(status: CoopStatus): void;
 }
 
@@ -146,11 +148,14 @@ export class CoopSession {
     };
     worldAct.onMessage = (data, ctx) => {
       if (this.left || this.isHost) return;
-      // Authority + adopt-once: only accept the world from the first responder
-      // to our request (the host); ignore any later or non-host world pushes.
+      // Authority: only accept the world from the first responder to our request
+      // (the host); ignore world pushes from any other (non-host) peer. We DO
+      // accept later snapshots from the locked host so its world regenerations /
+      // time-of-day changes re-sync us — flagged as updates, not the first adopt.
       if (this.hostId && this.hostId !== ctx.peerId) return;
+      const isUpdate = this.hostId !== null;
       this.hostId = ctx.peerId;
-      this.handlers.onWorld?.(data);
+      this.handlers.onWorld?.(data, isUpdate);
     };
     reqAct.onMessage = (_data, ctx) => {
       if (this.left) return;
@@ -179,6 +184,14 @@ export class CoopSession {
 
   sendBlock(b: BlockMsg): void {
     if (!this.left) void this.sendBlockFn(b).catch(() => {});
+  }
+
+  /** Host-only: push the current world snapshot to ALL connected peers (e.g.
+   *  after the host regenerates the world or changes time of day) so joiners
+   *  re-sync instead of silently desyncing into the old world. */
+  broadcastWorld(): void {
+    if (this.left || !this.isHost) return;
+    void this.sendWorldFn(this.getWorld()).catch(() => {});
   }
 
   setName(name: string): void {

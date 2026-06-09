@@ -24,8 +24,10 @@ export interface UseCoopOptions {
   playerName: string;
   /** Build the host's shareable world snapshot (params + authored scene). */
   getWorldSnapshot: () => WorldSnapshot | null;
-  /** Joiner: adopt the host's world (regenerate terrain + apply scene). */
-  onAdoptWorld: (snap: WorldSnapshot) => void;
+  /** Joiner: adopt the host's world (regenerate terrain + apply scene).
+   *  `isUpdate` is false for the initial adopt-on-join and true for a later
+   *  re-broadcast (the host changed the world after we joined). */
+  onAdoptWorld: (snap: WorldSnapshot, isUpdate: boolean) => void;
 }
 
 export interface UseCoopApi {
@@ -39,6 +41,9 @@ export interface UseCoopApi {
   leave: () => void;
   /** Relay a locally-made block edit to peers (wired to engine.onBlockEdit). */
   relayBlock: (e: RemoteBlockEdit) => void;
+  /** Host-only: re-broadcast the current world to all peers (after regenerate /
+   *  time-of-day change) so joiners re-sync. No-op when not hosting. */
+  broadcastWorld: () => void;
 }
 
 export function useCoop(opts: UseCoopOptions): UseCoopApi {
@@ -127,8 +132,8 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
             onBlock: (_id, b) => {
               optsRef.current.getEngine()?.applyRemoteBlock(b);
             },
-            onWorld: (snap) => {
-              optsRef.current.onAdoptWorld(snap);
+            onWorld: (snap, isUpdate) => {
+              optsRef.current.onAdoptWorld(snap, isUpdate);
             },
           },
         });
@@ -170,6 +175,10 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     sessionRef.current?.sendBlock(e);
   }, []);
 
+  const broadcastWorld = useCallback(() => {
+    sessionRef.current?.broadcastWorld();
+  }, []);
+
   // push name changes to the live session
   useEffect(() => {
     sessionRef.current?.setName(opts.playerName);
@@ -194,5 +203,6 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     join,
     leave,
     relayBlock,
+    broadcastWorld,
   };
 }

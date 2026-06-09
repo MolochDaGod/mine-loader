@@ -113,6 +113,9 @@ export default function Game() {
   };
   // The latest scene from the engine — persisted to the game save on exit.
   const liveScene = useRef(scene);
+  // Debounce timer for re-broadcasting the world after time-of-day changes —
+  // the slider fires continuously while dragging, so we coalesce to one push.
+  const todBroadcastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Live combat snapshot from the engine (Play mode only). Health is mirrored
   // into the persistent player save so the hearts HUD reflects combat damage.
@@ -156,8 +159,9 @@ export default function Game() {
       const params = eng.getWorldParams();
       return { ...params, scene: liveScene.current ?? scene };
     },
-    onAdoptWorld: (snap: WorldSnapshot) => {
-      // adopt the host's shared world: persist params+scene, then regenerate
+    onAdoptWorld: (snap: WorldSnapshot, isUpdate: boolean) => {
+      // adopt the host's shared world: persist params+scene, then regenerate.
+      // `isUpdate` means the host changed the world after we joined (re-sync).
       liveScene.current = snap.scene;
       flushWorld(
         { seed: snap.seed, chunkIdx: snap.chunkIdx, tod: snap.tod },
@@ -166,12 +170,17 @@ export default function Game() {
       const eng = canvasRef.current?.engine;
       if (!eng) return;
       setLoading(true);
-      setProgress({ pct: 0, msg: "JOINING HOST'S WORLD..." });
+      setProgress({
+        pct: 0,
+        msg: isUpdate ? "HOST CHANGED THE WORLD..." : "JOINING HOST'S WORLD...",
+      });
       eng.cfg.chunkIdx = snap.chunkIdx;
       eng.setScene(snap.scene);
       eng.setTimeOfDay(snap.tod);
       eng.generate(snap.seed).catch(() => setLoading(false));
-      showToast("🌐 Joined the host's world");
+      showToast(
+        isUpdate ? "🔄 Host changed the world" : "🌐 Joined the host's world",
+      );
     },
   });
 
@@ -335,6 +344,7 @@ export default function Game() {
     return () => {
       // Persist any editor changes when leaving the page.
       if (liveScene.current) flushScene(liveScene.current);
+      if (todBroadcastTimer.current) clearTimeout(todBroadcastTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -347,10 +357,31 @@ export default function Game() {
     setLoading(true);
     setProgress({ pct: 0, msg: "REBUILDING WORLD..." });
     eng.cfg.chunkIdx = chunkIdx;
-    eng.generate(seed).catch(() => {
-      // generation failed — drop the load screen so the UI isn't stuck on it
-      setLoading(false);
-    });
+    eng
+      .generate(seed)
+      .then(() => {
+        // host-only: re-share the freshly generated world so co-op joiners
+        // regenerate to match instead of being stranded in the old world
+        if (coop.isHost) coop.broadcastWorld();
+      })
+      .catch(() => {
+        // generation failed — drop the load screen so the UI isn't stuck on it
+        setLoading(false);
+      });
+  };
+
+  // Change time of day locally; when hosting co-op, re-share the world so
+  // joiners' sky/lighting re-sync to the host's clock. The broadcast is
+  // debounced because the slider fires continuously while dragging — we only
+  // want to push (and make joiners regenerate) once the host settles.
+  const changeTimeOfDay = (tod: number) => {
+    canvasRef.current?.engine?.setTimeOfDay(tod);
+    if (!coop.isHost) return;
+    if (todBroadcastTimer.current) clearTimeout(todBroadcastTimer.current);
+    todBroadcastTimer.current = setTimeout(() => {
+      todBroadcastTimer.current = null;
+      coop.broadcastWorld();
+    }, 400);
   };
 
   const activeQuests = quests.filter((q) => !q.completed).length;
@@ -644,7 +675,7 @@ export default function Game() {
                 {tab === "world" && (
                   <WorldControls
                     onRegenerate={regenerate}
-                    onTod={(tod) => canvasRef.current?.engine?.setTimeOfDay(tod)}
+                    onTod={changeTimeOfDay}
                     onToggleRotate={(v) =>
                       canvasRef.current?.engine?.setAutoRotate(v)
                     }
