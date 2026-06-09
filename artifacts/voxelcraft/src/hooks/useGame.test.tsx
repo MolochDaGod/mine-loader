@@ -105,3 +105,55 @@ describe("useGame scene persistence", () => {
     expect(saved!.scene!.blockEdits).toHaveLength(1);
   });
 });
+
+describe("useGame container loot (atomic take)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("take-all folds items AND learns blueprints in one transaction", () => {
+    const { result } = renderHook(() => useGame(), { wrapper });
+
+    act(() => result.current.login("Tester", false));
+
+    const boltsBefore =
+      result.current.inventory.find((it) => it.id === "bolt")?.count ?? 0;
+
+    // A dungeon-style haul: a material stack + bolts + a blueprint last (the
+    // blueprint write must not clobber the earlier item additions).
+    act(() => {
+      const taken = result.current.takeContainerLoot([
+        { id: "iron", name: "Iron Ingot", emoji: "🔩", count: 3 },
+        { id: "bolt", name: "Crossbow Bolt", emoji: "🏹", count: 8 },
+        { id: "blueprint:sword_diamond", name: "Blueprint: Diamond Sword", emoji: "📜", count: 1 },
+      ]);
+      expect(taken).toBe(8);
+    });
+
+    const saved = loadSave("Tester")!;
+    const iron = saved.inventory.find((it) => it.id === "iron");
+    const boltSlot = saved.inventory.find((it) => it.id === "bolt");
+    expect(iron?.count).toBe(3);
+    expect(boltSlot?.count).toBe(boltsBefore + 8);
+    // The blueprint is learned, not stuffed into the bag.
+    expect(saved.discovered).toContain("sword_diamond");
+    expect(saved.inventory.find((it) => it.id.startsWith("blueprint:"))).toBeUndefined();
+  });
+
+  it("taking a blueprint twice learns it only once", () => {
+    const { result } = renderHook(() => useGame(), { wrapper });
+    act(() => result.current.login("Tester", false));
+
+    act(() => {
+      result.current.takeContainerLoot([
+        { id: "blueprint:crossbow", name: "Blueprint: Crossbow", emoji: "📜", count: 1 },
+      ]);
+      result.current.takeContainerLoot([
+        { id: "blueprint:crossbow", name: "Blueprint: Crossbow", emoji: "📜", count: 1 },
+      ]);
+    });
+
+    const saved = loadSave("Tester")!;
+    expect(saved.discovered.filter((d) => d === "crossbow")).toHaveLength(1);
+  });
+});

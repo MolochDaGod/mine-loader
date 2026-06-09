@@ -12,6 +12,8 @@ import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { SettingsOverlay } from "@/components/SettingsOverlay";
 import { CraftingBench } from "@/components/CraftingBench";
+import { ContainerPanel } from "@/components/ContainerPanel";
+import { blueprintRecipeId } from "@/lib/gridCraft";
 import { CombatHUD } from "@/components/CombatHUD";
 import { CoopPanel } from "@/components/CoopPanel";
 import { useCoop } from "@/hooks/useCoop";
@@ -74,6 +76,7 @@ export default function Game() {
     setInventory,
     crosshair,
     totalDefense,
+    takeContainerLoot,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -98,6 +101,11 @@ export default function Game() {
   // when the bench is opened by pressing E at a forge, open it on the Forged tab
   const [benchFromForge, setBenchFromForge] = useState(false);
   const [coopOpen, setCoopOpen] = useState(false);
+  // Open chest container window: its remaining take-able stacks + dungeon flag.
+  const [container, setContainer] = useState<{
+    stacks: LootStack[];
+    dungeon: boolean;
+  } | null>(null);
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -167,9 +175,10 @@ export default function Game() {
     },
   });
 
-  // Loot rolled from an opened world chest — fold each stack into the inventory.
-  // Bolts also re-sync the engine's live ammo (the Play-mode authority) so the
-  // crossbow can use them immediately without the onCombat mirror fighting back.
+  // Loot from mining a block — fold each stack into the inventory. Bolts also
+  // re-sync the engine's live ammo (the Play-mode authority) so the crossbow can
+  // use them immediately without the onCombat mirror fighting back. (Chest loot
+  // now goes through onOpenContainer → a take-able container window instead.)
   const onLoot = (loot: LootStack[]) => {
     if (!loot.length) return;
     setInventory((inv) => {
@@ -191,6 +200,49 @@ export default function Game() {
     }
     const summary = loot.map((l) => `${l.count} ${l.name}`).join(", ");
     showToast(`📦 Found ${summary}`);
+  };
+
+  // An opened chest's contents — surface them in a take-able container window
+  // (the engine has already paused Play + released pointer lock).
+  const onOpenContainer = (loot: LootStack[], dungeon: boolean) => {
+    setContainer({ stacks: loot, dungeon });
+  };
+
+  // Re-sync the engine's live ammo authority after bolts are folded into the bag
+  // (takeContainerLoot returns how many bolts were taken in the transaction).
+  const syncAmmo = (boltsTaken: number) => {
+    if (boltsTaken <= 0) return;
+    const newTotal = lastAmmoRef.current + boltsTaken;
+    lastAmmoRef.current = newTotal;
+    canvasRef.current?.engine?.setAmmo(newTotal);
+  };
+
+  const takeFromContainer = (index: number) => {
+    if (!container) return;
+    const stack = container.stacks[index];
+    if (!stack) return;
+    const recipeId = blueprintRecipeId(stack.id);
+    syncAmmo(takeContainerLoot([stack]));
+    if (recipeId) showToast(`📜 Learned: ${stack.name.replace(/^Blueprint:\s*/, "")}`);
+    setContainer({
+      ...container,
+      stacks: container.stacks.filter((_, i) => i !== index),
+    });
+  };
+
+  const takeAllFromContainer = () => {
+    if (!container) return;
+    syncAmmo(takeContainerLoot(container.stacks));
+    if (container.stacks.some((s) => blueprintRecipeId(s.id))) {
+      showToast("📜 Blueprint learned!");
+    }
+    setContainer({ ...container, stacks: [] });
+  };
+
+  const closeContainer = () => {
+    setContainer(null);
+    // resume Play-mode sim/input the engine paused when the chest opened
+    canvasRef.current?.engine?.setPlayPaused(false);
   };
 
   const onTrigger = (t: TriggerObject) => {
@@ -330,6 +382,7 @@ export default function Game() {
         onCombat={onCombat}
         onPrompt={setPrompt}
         onLoot={onLoot}
+        onOpenContainer={onOpenContainer}
         onTrapPlaced={onTrapPlaced}
         onOpenForge={() => {
           setBenchFromForge(true);
@@ -657,6 +710,17 @@ export default function Game() {
             // resume Play-mode sim/input if the bench was opened from a forge
             canvasRef.current?.engine?.setPlayPaused(false);
           }}
+        />
+      )}
+
+      {/* Chest container window — take-able loot (blueprints learn recipes) */}
+      {container && (
+        <ContainerPanel
+          stacks={container.stacks}
+          dungeon={container.dungeon}
+          onTake={takeFromContainer}
+          onTakeAll={takeAllFromContainer}
+          onClose={closeContainer}
         />
       )}
 

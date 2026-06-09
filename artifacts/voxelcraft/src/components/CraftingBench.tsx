@@ -1,29 +1,27 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useGame } from "@/hooks/useGame";
-import { countItem } from "@/lib/items";
+import { countItem, MATERIALS, TOOL_ITEMS } from "@/lib/items";
 import {
-  recipesByCategory,
-  canCraft,
-  maxCrafts,
-  type Recipe,
-  type RecipeCategory,
-} from "@/lib/recipes";
+  GRID_SIZE,
+  emptyGrid,
+  gridToRows,
+  normalizeShape,
+  inspectGrid,
+  recipeBook,
+  ingredientCounts,
+  type Grid,
+  type Cell,
+  type GridRecipe,
+} from "@/lib/gridCraft";
 import type { ArmorSlot, InventoryItem } from "@/lib/gameTypes";
 
 type Props = {
   onClose: () => void;
-  /** Tab to open on (forge interaction opens straight to "forged"). */
-  initialCategory?: RecipeCategory;
+  /** Opening from a forge highlights the discovery flavor but the bench is one
+   *  unified grid bench regardless of where it was opened from. */
+  initialCategory?: string;
 };
-
-const CATEGORIES: { id: RecipeCategory; label: string; icon: string }[] = [
-  { id: "weapon", label: "Weapons", icon: "🗡️" },
-  { id: "forged", label: "Forged", icon: "🔥" },
-  { id: "armor", label: "Armor", icon: "🛡️" },
-  { id: "trap", label: "Traps", icon: "🪤" },
-  { id: "tool", label: "Tools", icon: "⛏️" },
-];
 
 const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string }[] = [
   { slot: "helmet", label: "Helmet", icon: "⛑️" },
@@ -32,23 +30,129 @@ const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string }[] = [
   { slot: "boots", label: "Boots", icon: "🥾" },
 ];
 
+/** Resolve a display emoji for a cell/ingredient id from the material + tool
+ *  catalogs (falls back to a generic crate). */
+function emojiFor(id: string): string {
+  if (MATERIALS[id]?.emoji) return MATERIALS[id].emoji;
+  const t = TOOL_ITEMS.find((x) => x.id === id);
+  if (t?.emoji) return t.emoji;
+  return "📦";
+}
+
+function nameFor(id: string): string {
+  if (MATERIALS[id]?.name) return MATERIALS[id].name;
+  const t = TOOL_ITEMS.find((x) => x.id === id);
+  return t?.name ?? id;
+}
+
 /**
- * Recipe-driven Crafting Bench. Groups RECIPES by category, shows ingredient
- * availability against the live inventory, and crafts via the pure applyCraft
- * helper. The Armor tab also exposes an equip/unequip loadout that drives the
- * Play-mode defense (damage reduction). All state flows through useGame so
- * crafted items + equipped armor persist per-user.
+ * The Crafting Bench: a 5x5 SHAPED grid where the arrangement of ingredients
+ * matters (Minecraft-style). Most recipes are figured out by experimenting; the
+ * recipe book hides anything undiscovered behind "???". Premium recipes stay
+ * locked until their blueprint is found as loot. All state flows through useGame
+ * so crafted items + discoveries persist per-user.
  */
-export function CraftingBench({ onClose, initialCategory = "weapon" }: Props) {
-  const { inventory, craftItem, equipment, totalDefense, equipArmor, unequipArmor } =
-    useGame();
-  const [cat, setCat] = useState<RecipeCategory>(initialCategory);
+export function CraftingBench({ onClose }: Props) {
+  const {
+    inventory,
+    discovered,
+    craftGrid,
+    equipment,
+    totalDefense,
+    equipArmor,
+    unequipArmor,
+  } = useGame();
 
-  const recipes = useMemo(() => recipesByCategory(cat), [cat]);
+  const [board, setBoard] = useState<Grid>(() => emptyGrid());
+  const [brush, setBrush] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
 
-  const craft = (recipe: Recipe) => {
-    craftItem(recipe);
+  // Distinct ingredient ids the player holds (the bench palette). Stable order
+  // by inventory position so the tray doesn't jump around.
+  const palette = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { id: string; count: number }[] = [];
+    for (const it of inventory) {
+      if (!it || it.count <= 0 || seen.has(it.id)) continue;
+      // blueprints/quest items aren't bench ingredients; keep it to materials,
+      // logs, sticks, ingots, etc. (anything not a finished tool/weapon/armor).
+      if (it.kind === "tool" || it.kind === "weapon" || it.kind === "armor") continue;
+      seen.add(it.id);
+      out.push({ id: it.id, count: it.count });
+    }
+    return out;
+  }, [inventory]);
+
+  const inspection = useMemo(
+    () => inspectGrid(board, inventory, discovered),
+    [board, inventory, discovered],
+  );
+
+  const book = useMemo(() => recipeBook(discovered), [discovered]);
+
+  const setCell = (idx: number, value: Cell) => {
+    setBoard((b) => {
+      const next = b.slice();
+      next[idx] = value;
+      return next;
+    });
   };
+
+  const onCellClick = (idx: number) => {
+    // place the active brush, or clear if the cell already holds it
+    setCell(idx, board[idx] === brush ? null : brush);
+  };
+
+  const clearBoard = () => setBoard(emptyGrid());
+
+  // Center a recipe's authored pattern on the 5x5 board (used by the book to
+  // auto-arrange a known recipe for one-click crafting).
+  const loadPattern = (recipe: GridRecipe) => {
+    const shape = normalizeShape(recipe.pattern);
+    const h = shape.length;
+    const w = shape[0]?.length ?? 0;
+    const rOff = Math.floor((GRID_SIZE - h) / 2);
+    const cOff = Math.floor((GRID_SIZE - w) / 2);
+    const next = emptyGrid();
+    shape.forEach((row, r) =>
+      row.forEach((cell, c) => {
+        if (cell != null) next[(r + rOff) * GRID_SIZE + (c + cOff)] = cell;
+      }),
+    );
+    setBoard(next);
+  };
+
+  const doCraft = () => {
+    const res = craftGrid(board);
+    if (!res) return;
+    setFlash(
+      res.newlyDiscovered
+        ? `🎉 Discovered: ${res.recipe.output.name}!`
+        : `✅ Crafted ${res.recipe.output.name}`,
+    );
+    setBoard(emptyGrid());
+    window.setTimeout(() => setFlash(null), 2600);
+  };
+
+  // Materials the current board is short on (for the helpful "need more" line).
+  const shortages = useMemo(() => {
+    if (inspection.status !== "short") return [];
+    const need = ingredientCounts(normalizeShape(gridToRows(board)));
+    const out: { id: string; have: number; need: number }[] = [];
+    for (const [id, n] of need) {
+      const have = countItem(inventory, id);
+      if (have < n) out.push({ id, have, need: n });
+    }
+    return out;
+  }, [inspection.status, board, inventory]);
+
+  // Armor pieces sitting in the bag that can be equipped.
+  const bagArmor = useMemo(
+    () => inventory.filter((it) => it.kind === "armor" && it.count > 0),
+    [inventory],
+  );
+
+  const out = inspection.recipe?.output ?? null;
 
   return (
     <div
@@ -56,16 +160,21 @@ export function CraftingBench({ onClose, initialCategory = "weapon" }: Props) {
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-card-border bg-card/95 shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-card-border bg-card/95 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* header */}
-        <div className="flex items-start justify-between gap-4 border-b border-card-border p-5">
-          <div className="flex items-center gap-2">
-            <span className="text-xl">⚒️</span>
-            <h2 className="font-mono text-lg font-black uppercase tracking-tight">
-              Crafting Bench
-            </h2>
+        <div className="flex items-center justify-between gap-4 border-b border-card-border p-4 sm:p-5">
+          <div className="flex items-center gap-2.5">
+            <span className="text-2xl">⚒️</span>
+            <div className="leading-tight">
+              <h2 className="font-mono text-lg font-black uppercase tracking-tight sm:text-xl">
+                Crafting Bench
+              </h2>
+              <p className="font-mono text-[10px] text-muted-foreground">
+                Arrange ingredients — the shape matters. Experiment to discover.
+              </p>
+            </div>
           </div>
           <button
             onClick={onClose}
@@ -76,33 +185,160 @@ export function CraftingBench({ onClose, initialCategory = "weapon" }: Props) {
           </button>
         </div>
 
-        {/* category tabs */}
-        <div className="flex gap-2 border-b border-card-border p-3">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => setCat(c.id)}
-              className={`btn-pop flex-1 px-2 py-2 font-mono text-[11px] font-black uppercase tracking-wide ${
-                cat === c.id
-                  ? "btn-pop-active bg-primary text-primary-foreground"
-                  : "bg-card text-foreground hover:bg-muted"
-              }`}
-            >
-              <span className="mr-1">{c.icon}</span>
-              <span className="hidden sm:inline">{c.label}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {/* armor loadout panel (armor tab only) */}
-          {cat === "armor" && (
-            <div className="mb-4 rounded-lg border border-card-border bg-background/40 p-3">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="font-mono text-xs font-black uppercase tracking-wide">
-                  Loadout
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-hidden lg:grid-cols-[1fr_minmax(0,360px)]">
+          {/* LEFT: board + palette + craft */}
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-5">
+            <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start sm:justify-center">
+              {/* 5x5 board */}
+              <div className="flex flex-col items-center gap-2">
+                <span className="font-mono text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Bench Grid
                 </span>
-                <span className="font-mono text-xs font-bold text-sky-400">
+                <div
+                  className="grid gap-1.5 rounded-xl border border-card-border bg-background/50 p-2"
+                  style={{ gridTemplateColumns: `repeat(${GRID_SIZE}, 3rem)` }}
+                >
+                  {board.map((cell, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => onCellClick(idx)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setCell(idx, null);
+                      }}
+                      title={cell ? nameFor(cell) : "Empty — click to place"}
+                      className={`flex aspect-square items-center justify-center rounded-md border-2 text-2xl transition-all ${
+                        cell
+                          ? "border-accent/60 bg-gradient-to-br from-black/10 to-black/40 hover:border-destructive"
+                          : "border-black/40 bg-black/20 hover:border-accent/60"
+                      }`}
+                    >
+                      {cell ? emojiFor(cell) : ""}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={clearBoard}
+                  className="rounded-md bg-muted px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wide text-muted-foreground hover:bg-destructive hover:text-destructive-foreground"
+                >
+                  Clear grid
+                </button>
+              </div>
+
+              {/* output + craft */}
+              <div className="flex flex-col items-center gap-2 sm:pt-6">
+                <span className="font-mono text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Result
+                </span>
+                <div
+                  className={`flex h-20 w-20 flex-col items-center justify-center rounded-xl border-2 text-center transition ${
+                    inspection.status === "ok"
+                      ? "border-emerald-400/70 bg-emerald-500/10"
+                      : inspection.status === "locked"
+                        ? "border-amber-400/60 bg-amber-500/10"
+                        : "border-black/40 bg-black/20"
+                  }`}
+                  title={out?.name}
+                >
+                  {inspection.status === "locked" ? (
+                    <span className="text-3xl">🔒</span>
+                  ) : out ? (
+                    <>
+                      <span className="text-3xl leading-none">{out.emoji}</span>
+                      {out.count > 1 && (
+                        <span className="font-mono text-[10px] font-black text-muted-foreground">
+                          ×{out.count}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="font-mono text-[9px] text-muted-foreground/60">
+                      arrange
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={doCraft}
+                  disabled={inspection.status !== "ok"}
+                  className={`btn-pop w-28 px-2 py-2 font-mono text-[11px] font-black uppercase tracking-wide ${
+                    inspection.status === "ok"
+                      ? "btn-pop-active bg-primary text-primary-foreground"
+                      : "cursor-not-allowed bg-muted text-muted-foreground/50"
+                  }`}
+                >
+                  Craft
+                </button>
+              </div>
+            </div>
+
+            {/* status line */}
+            <div className="min-h-[1.25rem] text-center font-mono text-[11px]">
+              {flash ? (
+                <span className="font-bold text-emerald-400">{flash}</span>
+              ) : inspection.status === "locked" ? (
+                <span className="text-amber-400">
+                  🔒 You found the right shape, but need this blueprint first.
+                </span>
+              ) : inspection.status === "short" ? (
+                <span className="text-red-400">
+                  Need more:{" "}
+                  {shortages
+                    .map((s) => `${emojiFor(s.id)} ${s.have}/${s.need}`)
+                    .join("  ")}
+                </span>
+              ) : inspection.status === "ok" && out ? (
+                <span className="text-emerald-400">Ready to craft {out.name}.</span>
+              ) : (
+                <span className="text-muted-foreground/60">
+                  Pick an ingredient, then click cells to place it.
+                </span>
+              )}
+            </div>
+
+            {/* palette tray */}
+            <div className="rounded-lg border border-card-border bg-background/40 p-3">
+              <div className="mb-2 font-mono text-[10px] font-black uppercase tracking-wide text-muted-foreground">
+                Your Ingredients{" "}
+                {brush && (
+                  <span className="text-accent">
+                    — placing {emojiFor(brush)} {nameFor(brush)}
+                  </span>
+                )}
+              </div>
+              {palette.length === 0 ? (
+                <p className="font-mono text-[11px] text-muted-foreground/60">
+                  No ingredients yet — gather logs, stone, and loot.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {palette.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => setBrush(brush === p.id ? null : p.id)}
+                      title={nameFor(p.id)}
+                      className={`relative flex h-12 w-12 items-center justify-center rounded-md border-2 text-2xl transition-all ${
+                        brush === p.id
+                          ? "border-accent shadow-[0_0_0_1px_var(--color-accent),0_0_12px_-2px_var(--color-accent)]"
+                          : "border-black/40 bg-gradient-to-br from-black/10 to-black/40 hover:-translate-y-0.5 hover:border-accent/70"
+                      }`}
+                    >
+                      {emojiFor(p.id)}
+                      <span className="absolute bottom-0 right-0 rounded-tl-md rounded-br-[3px] bg-black/70 px-1 font-mono text-[10px] font-black leading-tight text-white">
+                        {p.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* armor loadout */}
+            <div className="rounded-lg border border-card-border bg-background/40 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-mono text-[10px] font-black uppercase tracking-wide text-muted-foreground">
+                  Armor Loadout
+                </span>
+                <span className="font-mono text-[10px] font-bold text-sky-400">
                   🛡️ {totalDefense} defense
                 </span>
               </div>
@@ -122,9 +358,6 @@ export function CraftingBench({ onClose, initialCategory = "weapon" }: Props) {
                           <span className="font-mono text-[10px] font-bold leading-tight">
                             {piece.emoji} {piece.name}
                           </span>
-                          <span className="font-mono text-[9px] text-sky-400">
-                            +{piece.defense}
-                          </span>
                           <button
                             onClick={() => unequipArmor(slot)}
                             className="mt-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase hover:bg-destructive hover:text-destructive-foreground"
@@ -141,125 +374,95 @@ export function CraftingBench({ onClose, initialCategory = "weapon" }: Props) {
                   );
                 })}
               </div>
+              {bagArmor.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {bagArmor.map((a) => (
+                    <button
+                      key={a.id}
+                      onClick={() => equipArmor({ ...a, count: 1 })}
+                      className="btn-pop bg-sky-600 px-2 py-1 font-mono text-[9px] font-black uppercase tracking-wide text-white"
+                    >
+                      Equip {a.emoji} {a.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
-          {/* recipe list */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {recipes.map((r) => (
-              <RecipeCard
-                key={r.id}
-                recipe={r}
-                inventory={inventory}
-                owned={countItem(inventory, r.output.id)}
-                onCraft={() => craft(r)}
-                onEquip={
-                  r.category === "armor"
-                    ? () => equipArmor({ ...r.output })
-                    : undefined
+          {/* RIGHT: recipe book */}
+          <div className="flex min-h-0 flex-col border-t border-card-border lg:border-l lg:border-t-0">
+            <div className="flex items-center gap-2 border-b border-card-border px-4 py-3">
+              <span className="text-lg">📖</span>
+              <span className="font-mono text-xs font-black uppercase tracking-tight">
+                Recipe Book
+              </span>
+              <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                {book.filter((e) => e.known).length}/{book.length} found
+              </span>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+              {book.map((e) => {
+                if (!e.known) {
+                  return (
+                    <div
+                      key={e.id}
+                      className="flex items-center gap-3 rounded-lg border border-dashed border-card-border bg-background/30 p-3"
+                    >
+                      <span className="text-2xl opacity-50">
+                        {e.blueprint ? "🔒" : "❔"}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-mono text-sm font-black tracking-widest text-muted-foreground">
+                          ???
+                        </div>
+                        <div className="font-mono text-[10px] text-muted-foreground/70">
+                          {e.hint}
+                        </div>
+                      </div>
+                    </div>
+                  );
                 }
-                canEquip={
-                  r.category === "armor" &&
-                  countItem(inventory, r.output.id) > 0
-                }
-              />
-            ))}
+                const r = e.recipe!;
+                return (
+                  <button
+                    key={e.id}
+                    onClick={() => loadPattern(r)}
+                    title="Arrange this on the bench"
+                    className="flex w-full items-center gap-3 rounded-lg border border-card-border bg-background/40 p-3 text-left transition hover:-translate-y-0.5 hover:border-accent/70"
+                  >
+                    <span className="text-2xl">{r.output.emoji}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 font-mono text-sm font-black">
+                        <span className="truncate">{r.output.name}</span>
+                        {r.output.count > 1 && (
+                          <span className="text-muted-foreground">
+                            ×{r.output.count}
+                          </span>
+                        )}
+                        {e.blueprint && (
+                          <span className="rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[8px] font-bold uppercase text-amber-400">
+                            blueprint
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-[10px] text-muted-foreground">
+                        {r.hint}
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[9px] font-bold uppercase text-accent">
+                      arrange →
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
         <div className="border-t border-card-border p-3 text-center">
           <Button onClick={onClose}>Done</Button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function RecipeCard({
-  recipe,
-  inventory,
-  owned,
-  onCraft,
-  onEquip,
-  canEquip,
-}: {
-  recipe: Recipe;
-  inventory: InventoryItem[];
-  owned: number;
-  onCraft: () => void;
-  onEquip?: () => void;
-  canEquip?: boolean;
-}) {
-  const craftable = canCraft(recipe, inventory);
-  const max = maxCrafts(recipe, inventory);
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border border-card-border bg-background/40 p-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 font-mono text-sm font-black">
-            <span className="text-base">{recipe.output.emoji}</span>
-            <span className="truncate">{recipe.output.name}</span>
-            {recipe.output.count > 1 && (
-              <span className="text-muted-foreground">×{recipe.output.count}</span>
-            )}
-          </div>
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-            {recipe.blurb}
-          </div>
-        </div>
-        {owned > 0 && (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-muted-foreground">
-            have {owned}
-          </span>
-        )}
-      </div>
-
-      {/* ingredient chips */}
-      <div className="flex flex-wrap gap-1">
-        {recipe.ingredients.map((g) => {
-          const have = countItem(inventory, g.id);
-          const ok = have >= g.count;
-          return (
-            <span
-              key={g.id}
-              className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
-                ok
-                  ? "bg-emerald-500/15 text-emerald-400"
-                  : "bg-red-500/15 text-red-400"
-              }`}
-              title={`${g.name}: have ${have}, need ${g.count}`}
-            >
-              {g.emoji} {have}/{g.count}
-            </span>
-          );
-        })}
-      </div>
-
-      <div className="mt-auto flex items-center gap-2">
-        <button
-          onClick={onCraft}
-          disabled={!craftable}
-          className={`btn-pop flex-1 px-2 py-1.5 font-mono text-[10px] font-black uppercase tracking-wide ${
-            craftable
-              ? "bg-primary text-primary-foreground"
-              : "cursor-not-allowed bg-muted text-muted-foreground/50"
-          }`}
-        >
-          Craft{craftable && max > 1 ? ` (×${max})` : ""}
-        </button>
-        {onEquip && (
-          <button
-            onClick={onEquip}
-            disabled={!canEquip}
-            className={`btn-pop px-2 py-1.5 font-mono text-[10px] font-black uppercase tracking-wide ${
-              canEquip
-                ? "bg-sky-600 text-white"
-                : "cursor-not-allowed bg-muted text-muted-foreground/50"
-            }`}
-          >
-            Equip
-          </button>
-        )}
       </div>
     </div>
   );

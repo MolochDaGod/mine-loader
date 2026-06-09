@@ -30,6 +30,7 @@ interface Props {
   onCombat?: (s: CombatState) => void;
   onPrompt?: (text: string | null) => void;
   onLoot?: (loot: LootStack[]) => void;
+  onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   onTrapPlaced?: (itemId: string) => void;
   onOpenForge?: () => void;
   onBlockEdit?: (e: RemoteBlockEdit) => void;
@@ -54,6 +55,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onCombat,
     onPrompt,
     onLoot,
+    onOpenContainer,
     onTrapPlaced,
     onOpenForge,
     onBlockEdit,
@@ -89,6 +91,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onCombat = onCombat;
     engine.onPrompt = onPrompt;
     engine.onLoot = onLoot;
+    engine.onOpenContainer = onOpenContainer;
     engine.onTrapPlaced = onTrapPlaced;
     engine.onOpenForge = onOpenForge;
     engine.onBlockEdit = onBlockEdit;

@@ -103,6 +103,9 @@ export interface GameSave {
   crosshair?: CrosshairPref;
   /** equipped armor by slot — reduces Play-mode damage; optional for back-compat */
   equipment?: Partial<Record<ArmorSlot, InventoryItem>>;
+  /** grid-crafting recipe ids the player has learned (experimented into or found
+   *  as blueprints); drives the recipe book ??? gating. Optional for back-compat. */
+  discovered?: string[];
   savedAt: number;
 }
 

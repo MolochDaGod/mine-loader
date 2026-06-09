@@ -19,8 +19,21 @@ import type {
   QuestEntry,
   WorldState,
 } from "@/lib/gameTypes";
-import { addItem, removeItem, totalDefense as sumDefense, HOTBAR_SIZE } from "@/lib/items";
+import {
+  addItem,
+  removeItem,
+  totalDefense as sumDefense,
+  HOTBAR_SIZE,
+  BOLT_ITEM_ID,
+  type LootStack,
+} from "@/lib/items";
 import { applyCraft, type Recipe } from "@/lib/recipes";
+import {
+  craftFromGrid,
+  blueprintRecipeId,
+  type Grid,
+  type GridCraftResult,
+} from "@/lib/gridCraft";
 import {
   normalizeCrosshair,
   type CrosshairPref,
@@ -63,6 +76,20 @@ interface GameContextValue {
    *  weapons/tools/traps) drop the result into the selected hotbar slot so it can
    *  be held in Play mode right away. Persists synchronously. */
   craftItem: (recipe: Recipe) => void;
+  /** grid-crafting recipe ids the player has learned (drives the ??? recipe book) */
+  discovered: string[];
+  /** Mark a recipe learned (e.g. a found/looted blueprint). Persists. */
+  discoverRecipe: (recipeId: string) => void;
+  /** Craft from the 5x5 bench board. Consumes the board's ingredients, adds the
+   *  output, auto-learns experiment recipes, and (for hand-usable results) drops
+   *  the item into the held hotbar slot. Returns the result, or null if the board
+   *  can't be crafted. Persists synchronously. */
+  craftGrid: (grid: Grid) => GridCraftResult | null;
+  /** Atomically fold a set of looted stacks into the save: normal items add to
+   *  the bag, `blueprint:*` stacks learn their recipe, and bolt stacks add to the
+   *  bag. Returns the number of bolts added so the caller can re-sync the engine's
+   *  live ammo authority. Persists synchronously in one transaction. */
+  takeContainerLoot: (stacks: LootStack[]) => number;
   login: (username: string, guest: boolean, initialWorld?: WorldFile) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
@@ -200,6 +227,89 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [heldSlot, persist],
   );
 
+  const discoverRecipe = useCallback(
+    (recipeId: string) => {
+      const cur = saveRef.current;
+      const learned = cur.discovered ?? [];
+      if (learned.includes(recipeId)) return;
+      const merged = { ...cur, discovered: [...learned, recipeId] };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [persist],
+  );
+
+  // Craft from the 5x5 bench board. Mirrors craftItem's synchronous persist +
+  // hotbar relocation, and auto-learns experiment recipes on first craft.
+  const craftGrid = useCallback(
+    (grid: Grid): GridCraftResult | null => {
+      const cur = saveRef.current;
+      const learned = cur.discovered ?? [];
+      const res = craftFromGrid(grid, cur.inventory, learned);
+      if (!res) return null;
+      const out = res.result.recipe.output;
+      const handUsable =
+        out.kind === "weapon" ||
+        out.kind === "tool" ||
+        out.kind === "trap" ||
+        !!out.trap ||
+        !!out.model;
+      let inv = res.inv;
+      if (handUsable) {
+        const idx = inv.findIndex((it) => it.id === out.id);
+        if (idx >= HOTBAR_SIZE) {
+          const slot = Math.min(Math.max(0, heldSlot), HOTBAR_SIZE - 1);
+          inv = inv.slice();
+          [inv[slot], inv[idx]] = [inv[idx], inv[slot]];
+        }
+      }
+      const discovered = res.result.newlyDiscovered
+        ? [...learned, res.result.recipe.id]
+        : learned;
+      const merged = { ...cur, inventory: inv, discovered };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+      return res.result;
+    },
+    [heldSlot, persist],
+  );
+
+  // Take looted stacks into the save in ONE atomic transaction. Mixing per-stack
+  // setInventory updaters with discoverRecipe writes in a single event would let
+  // the last write clobber the others — so all inventory + discovery changes are
+  // folded together here. Returns the bolt count for engine ammo re-sync.
+  const takeContainerLoot = useCallback(
+    (stacks: LootStack[]): number => {
+      const cur = saveRef.current;
+      let inv = cur.inventory;
+      const learned = [...(cur.discovered ?? [])];
+      let bolts = 0;
+      for (const stack of stacks) {
+        const recipeId = blueprintRecipeId(stack.id);
+        if (recipeId) {
+          if (!learned.includes(recipeId)) learned.push(recipeId);
+          continue;
+        }
+        inv = addItem(inv, {
+          id: stack.id,
+          name: stack.name,
+          emoji: stack.emoji,
+          count: stack.count,
+          model: stack.model,
+        });
+        if (stack.id === BOLT_ITEM_ID) bolts += stack.count;
+      }
+      const merged = { ...cur, inventory: inv, discovered: learned };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+      return bolts;
+    },
+    [persist],
+  );
+
   const login = useCallback(
     (username: string, guest: boolean, initialWorld?: WorldFile) => {
       const acct: AccountState = { username, guest };
@@ -326,6 +436,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
       equipArmor,
       unequipArmor,
       craftItem,
+      discovered: save.discovered ?? [],
+      discoverRecipe,
+      craftGrid,
+      takeContainerLoot,
       login,
       logout,
       setPlayer,
@@ -338,7 +452,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

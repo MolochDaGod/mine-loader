@@ -76,6 +76,7 @@ export function newGameSave(name: string): GameSave {
     scene: emptyScene(),
     crosshair: { ...DEFAULT_CROSSHAIR },
     equipment: {},
+    discovered: [],
     savedAt: Date.now(),
   };
 }

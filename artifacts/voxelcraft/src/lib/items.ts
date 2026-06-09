@@ -278,6 +278,17 @@ const DUNGEON_LOOT: LootDef[] = [
   { id: "gunpowder", name: "Gunpowder", emoji: "💥", min: 2, max: 6 },
 ];
 
+// Blueprint drops teach a locked grid-crafting recipe instead of stacking in
+// the bag. Kept here (not imported from gridCraft) to avoid a circular import;
+// the recipe ids + "blueprint:" prefix MUST match gridCraft's blueprint recipes.
+const BLUEPRINT_LOOT: { recipeId: string; name: string }[] = [
+  { recipeId: "sword_gold", name: "Golden Sword" },
+  { recipeId: "sword_diamond", name: "Diamond Sword" },
+  { recipeId: "pickaxe_diamond", name: "Diamond Pickaxe" },
+  { recipeId: "crossbow", name: "Crossbow" },
+  { recipeId: "iron_chestplate", name: "Iron Chestplate" },
+];
+
 const rollDef = (d: LootDef): LootStack => ({
   id: d.id,
   name: d.name,
@@ -357,6 +368,16 @@ export function rollChestLoot(dungeon: boolean): LootStack[] {
   // Dungeon chests sometimes also yield a rarer tool.
   if (dungeon && Math.random() < 0.5) {
     loot.push(rollDef(sample(DUNGEON_LOOT, 1)[0]));
+  }
+  // ...and sometimes a blueprint that unlocks a premium grid recipe.
+  if (dungeon && Math.random() < 0.4) {
+    const bp = BLUEPRINT_LOOT[Math.floor(Math.random() * BLUEPRINT_LOOT.length)];
+    loot.push({
+      id: `blueprint:${bp.recipeId}`,
+      name: `Blueprint: ${bp.name}`,
+      emoji: "📜",
+      count: 1,
+    });
   }
   return loot;
 }

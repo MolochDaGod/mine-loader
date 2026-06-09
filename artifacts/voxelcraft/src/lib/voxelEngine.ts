@@ -1070,8 +1070,11 @@ export class VoxelEngine {
   onCombat?: (s: CombatState) => void;
   /** Contextual play-mode hint (e.g. "Press E to board"); null clears it. */
   onPrompt?: (text: string | null) => void;
-  /** Loot rolled from an opened world chest — React folds it into inventory. */
+  /** Loot rolled from mining a block — React folds it into inventory directly. */
   onLoot?: (loot: LootStack[]) => void;
+  /** An opened world chest's contents — React shows a container window to take
+   *  from (instead of silent auto-loot). `dungeon` flags richer chests. */
+  onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   /** A placeable trap was placed in Play mode — React removes one from inventory. */
   onTrapPlaced?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
@@ -5878,7 +5881,11 @@ export class VoxelEngine {
     // visual cue: tilt the chest open and settle it slightly
     c.holder.rotation.x = -0.18;
     const loot = rollChestLoot(c.dungeon);
-    this.onLoot?.(loot);
+    // pause + release pointer lock like the forge so the container window is
+    // clickable; React resumes via setPlayPaused(false) when it closes.
+    this.setPlayPaused(true);
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.onOpenContainer?.(loot, c.dungeon);
     // refresh the prompt immediately so the "open chest" hint clears
     this.updatePrompt();
   }
