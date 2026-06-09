@@ -193,6 +193,35 @@ const CAMERA_FAR = VIEW_DIST + 40;
 const HUMANOID_FACE_YAW = Math.PI;
 // per-role base tints for the (otherwise flat-gray) animated humanoid
 type HumanoidRole = "villager" | "zombie" | "hero" | "boss";
+
+/** Transform + held-item snapshot of a player, shared over the co-op network.
+ *  Defined here (not imported from coop.ts) so the engine module graph never
+ *  pulls in the networking layer (keeps the headless test build clean). */
+export interface RemotePlayerState {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  vx: number;
+  vz: number;
+  held: string | null;
+  inWater: boolean;
+  dead: boolean;
+  /** true only while that peer is in Play mode (has a body in the world). */
+  embodied: boolean;
+}
+
+/** Persistent block edit shared over the co-op network. */
+export interface RemoteBlockEdit {
+  x: number;
+  y: number;
+  z: number;
+  type: string | null;
+}
+
+// Distinct tint for other players' avatars so they read as "not me".
+const REMOTE_TINT = 0x4aa3ff;
 type AttackStyle = "unarmed" | "sword" | "magic";
 const ROLE_TINT: Record<HumanoidRole, number> = {
   villager: 0x6f9e6a,
@@ -885,6 +914,27 @@ export class VoxelEngine {
   private playerAvatar: THREE.Group | null = null;
   private playerAnimator: CharacterAnimator | null = null;
   private playerToken = 0; // guards stale async avatar builds across enter/exit
+
+  // ---- co-op (WebRTC P2P) remote players ----
+  // Latest received transform per peer (always updated synchronously from the
+  // network); avatars are built lazily from these by the render tick so an async
+  // template load never races a state update. Names persist across rebuilds.
+  private remoteStates = new Map<string, RemotePlayerState>();
+  private remoteNames = new Map<string, string>();
+  private remoteTokens = new Map<string, number>();
+  private remoteAvatars = new Map<
+    string,
+    {
+      holder: THREE.Group;
+      animator: CharacterAnimator | null;
+      labelTex: THREE.CanvasTexture;
+      labelMat: THREE.SpriteMaterial;
+      cur: { x: number; y: number; z: number; yaw: number };
+      token: number;
+    }
+  >();
+  // set true while applying a remote block edit so it isn't re-broadcast (loop guard)
+  private applyingRemote = false;
   // lock-on targeting: the foe currently locked, an aim flag (a foe is inside the
   // melee cone), and a ground ring marking the locked target.
   private lockTarget: Foe | null = null;
@@ -1026,6 +1076,9 @@ export class VoxelEngine {
   onTrapPlaced?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
+  /** A persistent block edit was made locally (editor) — co-op relays it to peers.
+   *  Suppressed while applying a remote edit so edits never echo back. */
+  onBlockEdit?: (e: RemoteBlockEdit) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -3369,6 +3422,9 @@ export class VoxelEngine {
       this.worldGroup = new THREE.Group();
       this.scene.add(this.worldGroup);
       this.clearWorldModels();
+      // clearWorldModels() emptied entityGroup (incl. remote avatars). Drop our
+      // avatar entries so the render tick rebuilds them from the kept states.
+      this.clearRemoteAvatarMeshes();
 
       if (!opts.keepCamera) {
         this.orb.target.set(CHUNK / 2, this.cfg.waterLvl + 4, CHUNK / 2);
@@ -3653,6 +3709,9 @@ export class VoxelEngine {
         this.authoredMixers[i].update(dt);
       }
     }
+
+    // co-op: build/advance other players' avatars toward their latest transform
+    this.updateRemoteAvatars(dt);
 
     // advance short-lived impact FX (trap bursts / weapon-hit sparks). Ticked
     // here so they finish smoothly regardless of on-foot vs. boat play.
@@ -4188,6 +4247,9 @@ export class VoxelEngine {
     const i = arr.findIndex((e) => e.x === x && e.y === y && e.z === z);
     if (i >= 0) arr[i] = { x, y, z, type };
     else arr.push({ x, y, z, type });
+    // Relay to co-op peers — but not when we're replaying a peer's edit (loop guard).
+    if (this.onBlockEdit && !this.applyingRemote)
+      this.onBlockEdit({ x, y, z, type });
   }
 
   private editAddBlock(x: number, y: number, z: number, type: string) {
@@ -4781,6 +4843,237 @@ export class VoxelEngine {
       );
     }
     anim.update(dt);
+  }
+
+  /* ---------- co-op (WebRTC P2P) ---------- */
+
+  /** The local player's transform/held-item snapshot, broadcast to co-op peers. */
+  getLocalPlayerState(): RemotePlayerState {
+    return {
+      x: this.playPos.x,
+      y: this.playPos.y,
+      z: this.playPos.z,
+      yaw: this.playYaw,
+      pitch: this.playPitch,
+      vx: this.playVel.x,
+      vz: this.playVel.z,
+      held: this.heldKey,
+      inWater: this.playInWater,
+      dead: this.playDead,
+      embodied: this.mode === "play",
+    };
+  }
+
+  /** Current world parameters (for the host's shared-world snapshot). */
+  getWorldParams(): { seed: number; chunkIdx: number; tod: number } {
+    return { seed: this.lastSeed, chunkIdx: this.cfg.chunkIdx, tod: this.cfg.tod };
+  }
+
+  /** Apply a block edit received from a peer. Routes through the same mutation
+   *  path as a local edit but guarded so it isn't re-broadcast (no echo loop). */
+  applyRemoteBlock(b: RemoteBlockEdit): void {
+    if (!this.scene_ || !this.colMap) return;
+    if (
+      b.x < 0 ||
+      b.x >= this.genCHUNK ||
+      b.z < 0 ||
+      b.z >= this.genCHUNK ||
+      b.y < 0
+    )
+      return;
+    this.applyingRemote = true;
+    try {
+      this.setBlockEdit(b.x, b.y, b.z, b.type);
+      this.mutateCell(b.x, b.y, b.z, b.type);
+      for (const [ox, oz] of this.tileOriginsForCell(b.x, b.z))
+        this.remeshTile(ox, oz);
+      this.commitScene();
+    } finally {
+      this.applyingRemote = false;
+    }
+  }
+
+  /** Update (or register) a peer's transform. Avatars are built lazily by the
+   *  render tick from these states, so this is always synchronous & cheap. */
+  setRemoteState(id: string, s: RemotePlayerState): void {
+    this.remoteStates.set(id, s);
+  }
+
+  /** Set a peer's display name (repaints the floating label if already built). */
+  setRemoteName(id: string, name: string): void {
+    this.remoteNames.set(id, name);
+    const r = this.remoteAvatars.get(id);
+    if (r) this.paintNameLabel(r.labelTex, name);
+  }
+
+  /** A peer left: tear down its avatar and forget its state/name. */
+  removeRemoteAvatar(id: string): void {
+    const r = this.remoteAvatars.get(id);
+    if (r) this.teardownRemoteAvatar(r);
+    this.remoteAvatars.delete(id);
+    this.remoteStates.delete(id);
+    this.remoteNames.delete(id);
+    this.remoteTokens.delete(id);
+  }
+
+  /** Detach + dispose every remote avatar mesh/label. Keeps states/names so the
+   *  render tick rebuilds them (used on generate, which clears entityGroup). */
+  private clearRemoteAvatarMeshes(): void {
+    for (const r of this.remoteAvatars.values()) this.teardownRemoteAvatar(r);
+    this.remoteAvatars.clear();
+  }
+
+  /** Full reset of co-op presence (used on leaving a session / dispose). */
+  resetRemotePlayers(): void {
+    this.clearRemoteAvatarMeshes();
+    this.remoteStates.clear();
+    this.remoteNames.clear();
+    this.remoteTokens.clear();
+  }
+
+  private teardownRemoteAvatar(r: {
+    holder: THREE.Group;
+    animator: CharacterAnimator | null;
+    labelTex: THREE.CanvasTexture;
+    labelMat: THREE.SpriteMaterial;
+  }): void {
+    r.animator?.dispose();
+    // holder is a clone of shared cached templates — detach only, never dispose.
+    this.entityGroup?.remove(r.holder);
+    // the label sprite/material/texture ARE ours — dispose them.
+    r.labelMat.dispose();
+    r.labelTex.dispose();
+  }
+
+  /** Build the tinted box_hero avatar + name label for one peer (async template
+   *  load, cached after generate). Guarded per-peer by remoteTokens. */
+  private async buildRemoteAvatar(id: string): Promise<void> {
+    const token = (this.remoteTokens.get(id) ?? 0) + 1;
+    this.remoteTokens.set(id, token);
+    const def = CHARACTERS.find((d) => d.key === "box_hero");
+    if (!def) return;
+    const t = await getTemplate(def);
+    // bail if disposed, the peer left, or a newer build superseded this one
+    if (
+      !t ||
+      !this.entityGroup ||
+      this.remoteTokens.get(id) !== token ||
+      !this.remoteStates.has(id) ||
+      this.remoteAvatars.has(id)
+    )
+      return;
+    const inst = instantiate(def, t);
+    const model = inst.holder.children[0];
+    if (model) model.rotation.y += HUMANOID_FACE_YAW;
+    this.tintHumanoid(inst.holder, "villager", REMOTE_TINT);
+    const name = this.remoteNames.get(id) ?? "Player";
+    const { sprite, tex, mat } = this.makeNameSprite(name);
+    sprite.position.set(0, 2.6, 0);
+    inst.holder.add(sprite);
+    this.entityGroup.add(inst.holder);
+    const s = this.remoteStates.get(id)!;
+    const animator =
+      inst.mixer && inst.actions
+        ? new CharacterAnimator(inst.mixer, inst.actions)
+        : null;
+    animator?.forceBase("Idle");
+    this.remoteAvatars.set(id, {
+      holder: inst.holder,
+      animator,
+      labelTex: tex,
+      labelMat: mat,
+      cur: { x: s.x, y: s.y, z: s.z, yaw: s.yaw },
+      token,
+    });
+  }
+
+  /** Per-frame: build any missing remote avatars and drive existing ones toward
+   *  their latest received transform (smoothed), picking a locomotion clip. */
+  private updateRemoteAvatars(dt: number): void {
+    if (this.remoteStates.size === 0) return;
+    const k = Math.min(1, dt * 12); // position/turn smoothing factor
+    for (const [id, s] of this.remoteStates) {
+      const r = this.remoteAvatars.get(id);
+      if (!r) {
+        void this.buildRemoteAvatar(id);
+        continue;
+      }
+      // a peer only has a body while it's in Play mode
+      r.holder.visible = s.embodied;
+      if (!s.embodied) {
+        r.animator?.update(dt);
+        continue;
+      }
+      r.cur.x += (s.x - r.cur.x) * k;
+      r.cur.y += (s.y - r.cur.y) * k;
+      r.cur.z += (s.z - r.cur.z) * k;
+      r.holder.position.set(r.cur.x, r.cur.y, r.cur.z);
+      // face look heading (engine convention: rot.y = -ang + PI/2)
+      const hx = -Math.sin(s.yaw);
+      const hz = -Math.cos(s.yaw);
+      const ang = Math.atan2(hz, hx);
+      r.holder.rotation.y = this.lerpAngle(
+        r.holder.rotation.y,
+        -ang + Math.PI / 2,
+        k,
+      );
+      if (r.animator && !r.animator.busy) {
+        if (s.dead) {
+          r.animator.setBase("Idle");
+        } else {
+          const sp2 = s.vx * s.vx + s.vz * s.vz;
+          if (s.inWater) r.animator.setBase(["Swim", "Walk", "Idle"]);
+          else if (sp2 > 45) r.animator.setBase(["Run", "SwordRun", "Walk"]);
+          else if (sp2 > 0.6) r.animator.setBase(["Walk", "Run"]);
+          else r.animator.setBase("Idle");
+        }
+      }
+      r.animator?.update(dt);
+    }
+  }
+
+  /** A small canvas-texture sprite used as a floating name label above avatars. */
+  private makeNameSprite(name: string): {
+    sprite: THREE.Sprite;
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  } {
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 64;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.minFilter = THREE.LinearFilter;
+    this.paintNameLabel(tex, name);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(3, 0.75, 1);
+    sprite.renderOrder = 999;
+    return { sprite, tex, mat };
+  }
+
+  /** (Re)draw a name onto an existing label texture's canvas. */
+  private paintNameLabel(tex: THREE.CanvasTexture, name: string): void {
+    const canvas = tex.image as HTMLCanvasElement;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const label = (name || "Player").slice(0, 16);
+    ctx.font = "bold 30px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const w = ctx.measureText(label).width;
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    const pad = 14;
+    ctx.fillRect(cx - w / 2 - pad, cy - 22, w + pad * 2, 44);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, cx, cy);
+    tex.needsUpdate = true;
   }
 
   /** World-space point under the screen-center crosshair: the camera's own
@@ -7430,6 +7723,7 @@ export class VoxelEngine {
       this.noiseBuf = null;
     }
     this.clearPlayerAvatar();
+    this.resetRemotePlayers();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
     this.cloudTex?.dispose();

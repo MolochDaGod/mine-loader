@@ -5,7 +5,7 @@ import type {
   SceneObject,
   TriggerObject,
 } from "@/lib/editorTypes";
-import type { EngineMode, CombatState } from "@/lib/voxelEngine";
+import type { EngineMode, CombatState, RemoteBlockEdit } from "@/lib/voxelEngine";
 import type { LootStack } from "@/lib/items";
 
 export interface VoxelCanvasHandle {
@@ -32,6 +32,7 @@ interface Props {
   onLoot?: (loot: LootStack[]) => void;
   onTrapPlaced?: (itemId: string) => void;
   onOpenForge?: () => void;
+  onBlockEdit?: (e: RemoteBlockEdit) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -55,6 +56,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onLoot,
     onTrapPlaced,
     onOpenForge,
+    onBlockEdit,
   },
   ref,
 ) {
@@ -89,6 +91,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onLoot = onLoot;
     engine.onTrapPlaced = onTrapPlaced;
     engine.onOpenForge = onOpenForge;
+    engine.onBlockEdit = onBlockEdit;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;

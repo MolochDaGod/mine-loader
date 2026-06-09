@@ -13,6 +13,9 @@ import { HelpOverlay } from "@/components/HelpOverlay";
 import { SettingsOverlay } from "@/components/SettingsOverlay";
 import { CraftingBench } from "@/components/CraftingBench";
 import { CombatHUD } from "@/components/CombatHUD";
+import { CoopPanel } from "@/components/CoopPanel";
+import { useCoop } from "@/hooks/useCoop";
+import type { WorldSnapshot } from "@/lib/coop";
 import {
   HOTBAR_SIZE,
   isRangedItem,
@@ -94,6 +97,7 @@ export default function Game() {
   const [benchOpen, setBenchOpen] = useState(false);
   // when the bench is opened by pressing E at a forge, open it on the Forged tab
   const [benchFromForge, setBenchFromForge] = useState(false);
+  const [coopOpen, setCoopOpen] = useState(false);
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -132,6 +136,36 @@ export default function Game() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3500);
   };
+
+  // Co-op multiplayer (browser-hosted WebRTC P2P, no game server). The host's
+  // browser is the world authority; joiners adopt the host's world on join.
+  const coop = useCoop({
+    getEngine: () => canvasRef.current?.engine ?? null,
+    playerName: account?.guest ? "Guest" : (account?.username ?? "Player"),
+    getWorldSnapshot: (): WorldSnapshot | null => {
+      const eng = canvasRef.current?.engine;
+      if (!eng) return null;
+      const params = eng.getWorldParams();
+      return { ...params, scene: liveScene.current ?? scene };
+    },
+    onAdoptWorld: (snap: WorldSnapshot) => {
+      // adopt the host's shared world: persist params+scene, then regenerate
+      liveScene.current = snap.scene;
+      flushWorld(
+        { seed: snap.seed, chunkIdx: snap.chunkIdx, tod: snap.tod },
+        snap.scene,
+      );
+      const eng = canvasRef.current?.engine;
+      if (!eng) return;
+      setLoading(true);
+      setProgress({ pct: 0, msg: "JOINING HOST'S WORLD..." });
+      eng.cfg.chunkIdx = snap.chunkIdx;
+      eng.setScene(snap.scene);
+      eng.setTimeOfDay(snap.tod);
+      eng.generate(snap.seed).catch(() => setLoading(false));
+      showToast("🌐 Joined the host's world");
+    },
+  });
 
   // Loot rolled from an opened world chest — fold each stack into the inventory.
   // Bolts also re-sync the engine's live ammo (the Play-mode authority) so the
@@ -301,6 +335,7 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
+        onBlockEdit={coop.relayBlock}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
@@ -376,6 +411,31 @@ export default function Game() {
             className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
           >
             📖
+          </button>
+          <button
+            onClick={() => setCoopOpen(true)}
+            aria-label="Co-op multiplayer"
+            title="Co-op multiplayer"
+            className={`btn-pop relative flex h-9 w-9 items-center justify-center text-base hover:bg-muted ${
+              coop.status === "connected"
+                ? "bg-emerald-500/20 text-emerald-300"
+                : coop.status !== "offline"
+                  ? "bg-amber-500/20 text-amber-300"
+                  : "bg-card text-foreground"
+            }`}
+          >
+            🌐
+            {coop.status !== "offline" && (
+              <span
+                className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-0.5 text-[9px] font-black ${
+                  coop.status === "connected"
+                    ? "bg-emerald-400 text-black"
+                    : "bg-amber-400 text-black"
+                }`}
+              >
+                {coop.peers.length + 1}
+              </span>
+            )}
           </button>
           <button
             onClick={() => {
@@ -599,6 +659,9 @@ export default function Game() {
           }}
         />
       )}
+
+      {/* Co-op multiplayer panel (host / join / room code / peers) */}
+      {coopOpen && <CoopPanel coop={coop} onClose={() => setCoopOpen(false)} />}
     </div>
   );
 }
