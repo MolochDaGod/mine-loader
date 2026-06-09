@@ -118,27 +118,31 @@ export const ANIMALS: ModelDef[] = [
   { key: "chick", kind: "animal", format: "glb", dir: "animals", file: "Chick.glb", targetHeight: 0.5 },
 ];
 
-/* Static tool/weapon glTFs (Axe/Pickaxe/Shovel/Sword × Wood/Stone/Gold/
-   Diamond). Self-contained .gltf (embedded buffers + Atlas PNG), single static
-   mesh, no skeleton/animations. Used as inventory item icons, the held
-   first-person view-model, and editor-placeable props. */
+/* Authentic Minecraft-style "extruded pixel" tools (Axe/Pickaxe/Shovel/Sword ×
+   Wood/Stone/Gold/Diamond). Each is a self-contained GLB baked OFFLINE by
+   `.local/build_pixel_tools.mjs` from OUR OWN 16x16 pixel-art textures (no Mojang
+   vanilla art): the 16x16 sprite silhouette is extruded one pixel deep and the
+   single embedded NEAREST-filtered PNG colours every face. Loads through the
+   normal GLTFLoader path. Used as inventory item icons, the held first-person
+   view-model, and editor-placeable props. To tweak the art, edit the grids in
+   the build script and re-run it. */
 export const TOOLS: ModelDef[] = [
-  { key: "axe_wood", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Wood.gltf", targetHeight: 1.4 },
-  { key: "axe_stone", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Stone.gltf", targetHeight: 1.4 },
-  { key: "axe_gold", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Gold.gltf", targetHeight: 1.4 },
-  { key: "axe_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Axe_Diamond.gltf", targetHeight: 1.4 },
-  { key: "pickaxe_wood", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Wood.gltf", targetHeight: 1.4 },
-  { key: "pickaxe_stone", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Stone.gltf", targetHeight: 1.4 },
-  { key: "pickaxe_gold", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Gold.gltf", targetHeight: 1.4 },
-  { key: "pickaxe_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Pickaxe_Diamond.gltf", targetHeight: 1.4 },
-  { key: "shovel_wood", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Wood.gltf", targetHeight: 1.4 },
-  { key: "shovel_stone", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Stone.gltf", targetHeight: 1.4 },
-  { key: "shovel_gold", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Gold.gltf", targetHeight: 1.4 },
-  { key: "shovel_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Shovel_Diamond.gltf", targetHeight: 1.4 },
-  { key: "sword_wood", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Wood.gltf", targetHeight: 1.6 },
-  { key: "sword_stone", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Stone.gltf", targetHeight: 1.6 },
-  { key: "sword_gold", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Gold.gltf", targetHeight: 1.6 },
-  { key: "sword_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Diamond.gltf", targetHeight: 1.6 },
+  { key: "axe_wood", kind: "tool", format: "glb", dir: "tools", file: "axe_wood.glb", targetHeight: 1.4 },
+  { key: "axe_stone", kind: "tool", format: "glb", dir: "tools", file: "axe_stone.glb", targetHeight: 1.4 },
+  { key: "axe_gold", kind: "tool", format: "glb", dir: "tools", file: "axe_gold.glb", targetHeight: 1.4 },
+  { key: "axe_diamond", kind: "tool", format: "glb", dir: "tools", file: "axe_diamond.glb", targetHeight: 1.4 },
+  { key: "pickaxe_wood", kind: "tool", format: "glb", dir: "tools", file: "pickaxe_wood.glb", targetHeight: 1.4 },
+  { key: "pickaxe_stone", kind: "tool", format: "glb", dir: "tools", file: "pickaxe_stone.glb", targetHeight: 1.4 },
+  { key: "pickaxe_gold", kind: "tool", format: "glb", dir: "tools", file: "pickaxe_gold.glb", targetHeight: 1.4 },
+  { key: "pickaxe_diamond", kind: "tool", format: "glb", dir: "tools", file: "pickaxe_diamond.glb", targetHeight: 1.4 },
+  { key: "shovel_wood", kind: "tool", format: "glb", dir: "tools", file: "shovel_wood.glb", targetHeight: 1.4 },
+  { key: "shovel_stone", kind: "tool", format: "glb", dir: "tools", file: "shovel_stone.glb", targetHeight: 1.4 },
+  { key: "shovel_gold", kind: "tool", format: "glb", dir: "tools", file: "shovel_gold.glb", targetHeight: 1.4 },
+  { key: "shovel_diamond", kind: "tool", format: "glb", dir: "tools", file: "shovel_diamond.glb", targetHeight: 1.4 },
+  { key: "sword_wood", kind: "tool", format: "glb", dir: "tools", file: "sword_wood.glb", targetHeight: 1.6 },
+  { key: "sword_stone", kind: "tool", format: "glb", dir: "tools", file: "sword_stone.glb", targetHeight: 1.6 },
+  { key: "sword_gold", kind: "tool", format: "glb", dir: "tools", file: "sword_gold.glb", targetHeight: 1.6 },
+  { key: "sword_diamond", kind: "tool", format: "glb", dir: "tools", file: "sword_diamond.glb", targetHeight: 1.6 },
 ];
 
 /* Premium RPG weapons (MagicaVoxel OBJ) forged at the blacksmith. All share ONE

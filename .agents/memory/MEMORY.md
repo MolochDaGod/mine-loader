@@ -6,3 +6,4 @@
 - [Vitest React.act failure](vitest-node-env.md) — env sets NODE_ENV=production globally → React prod build has no `act`; pin `NODE_ENV=test` in each artifact's test script.
 - [API rate limit behind proxy](api-rate-limit-proxy.md) — api-server must set `trust proxy` or per-IP limiters bucket all Replit users together (mass 429s in prod).
 - [Voxel first-person hand](voxel-first-person-hand.md) — persistent arm + swappable heldToolHolder under one animated heldHolder; setHeldItem must clear the tool holder, never the arm.
+- [Voxel pixel tools](voxel-pixel-tools.md) — held tools are extruded-pixel GLBs baked offline (build_pixel_tools.mjs) from our own 16x16 art; textured GLBs can't be headless-loaded.
