@@ -1,6 +1,36 @@
 import type { EngineConfig } from "./voxelEngine";
 import type { SceneDoc } from "./editorTypes";
 
+/** The four armor slots; equipping a piece in each contributes to defense. */
+export type ArmorSlot = "helmet" | "chest" | "legs" | "boots";
+
+/** Broad category used by the crafting bench + UI grouping. */
+export type ItemKind =
+  | "weapon"
+  | "armor"
+  | "trap"
+  | "tool"
+  | "ammo"
+  | "block"
+  | "food"
+  | "material";
+
+/** Trap behavior baked onto a placeable trap item. Read by the engine when the
+ *  player places the trap in Play mode; pure data so it's unit-testable. */
+export interface TrapSpec {
+  type: "spike" | "fire" | "snare" | "bomb";
+  /** damage dealt per trigger (or per burn tick for fire) */
+  damage: number;
+  /** xz radius of effect (world units) */
+  radius: number;
+  /** seconds a foe is rooted (snare only) */
+  snare?: number;
+  /** seconds the trap burns + deals DoT (fire only) */
+  burn?: number;
+  /** one-shot: the trap detonates and is consumed on trigger (bomb only) */
+  explode?: boolean;
+}
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -12,6 +42,19 @@ export interface InventoryItem {
   /** ranged weapon (bow/crossbow): drives the precise crosshair, fires
    *  projectiles on left-click, and consumes ammo instead of swinging melee */
   ranged?: boolean;
+  /** broad category (for the crafting bench / loadout UI) */
+  kind?: ItemKind;
+  /** material tier (wood/stone/iron/gold/diamond/leather) for display + sort */
+  tier?: string;
+  /** melee/ranged damage for a weapon — the engine reads this for the held item
+   *  instead of string-matching the model key */
+  damage?: number;
+  /** armor: which slot this piece occupies when equipped */
+  armorSlot?: ArmorSlot;
+  /** armor: defense points contributed while equipped (reduces incoming damage) */
+  defense?: number;
+  /** trap: placeable charge behavior (engine reads it on placement) */
+  trap?: TrapSpec;
 }
 
 export interface QuestEntry {
@@ -58,6 +101,8 @@ export interface GameSave {
   scene?: SceneDoc;
   /** chosen Play-mode crosshair (color + base style); optional for back-compat */
   crosshair?: CrosshairPref;
+  /** equipped armor by slot — reduces Play-mode damage; optional for back-compat */
+  equipment?: Partial<Record<ArmorSlot, InventoryItem>>;
   savedAt: number;
 }
 

@@ -78,6 +78,11 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
               PARRY!
             </span>
           )}
+          {combat.defense > 0 && (
+            <span className="rounded bg-sky-700/80 px-1.5 py-0.5 text-white">
+              🛡️ {combat.defense}
+            </span>
+          )}
           {combat.ranged && (
             <span
               className={`rounded px-1.5 py-0.5 ${

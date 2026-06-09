@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { CHARACTERS, PROPS, ANIMALS, TOOLS, getTemplate, instantiate } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
-import { rollChestLoot, type LootStack } from "./items";
+import { rollChestLoot, reduceDamageByDefense, type LootStack } from "./items";
+import type { TrapSpec } from "./gameTypes";
 import {
   cloneScene,
   newId,
@@ -92,6 +93,8 @@ export interface CombatState {
   ammo: number;
   /** ranged weapon can fire right now (off cooldown + has a bolt) */
   rangedReady: boolean;
+  /** equipped armor defense points (mitigates incoming damage on the HUD) */
+  defense: number;
 }
 
 type FoeState =
@@ -824,6 +827,14 @@ export class VoxelEngine {
   private heldKey: string | null = null;
   private heldToken = 0;
   private heldBob = 0;
+  // optional weapon damage for the held item (set from the React inventory via
+  // setHeldItem meta); when present it overrides the string-matched weaponDamage.
+  private heldDamage: number | null = null;
+  // held placeable trap (when the active item is a trap): its spec + the
+  // inventory id + how many the player carries. Left-click places one.
+  private heldTrap: TrapSpec | null = null;
+  private heldTrapItemId: string | null = null;
+  private heldTrapCount = 0;
 
   /* ---------- camera view + player avatar (Play mode) ---------- */
   // "first" = classic FPS eye camera + held view-model; "third" = orbit-behind
@@ -889,8 +900,27 @@ export class VoxelEngine {
   private playDead = false;
   private playRespawnT = 0;
   private combatEmitAcc = 0;
+  // equipped armor defense points; mitigates incoming damage in damagePlayer.
+  // Mirrored from the React equipment loadout via setArmorDefense.
+  private playArmorDef = 0;
   // boss telegraph ring (lazily built; shows the AOE slam radius on the ground)
   private bossRing: THREE.Mesh | null = null;
+
+  /* ---------- placeable traps (Play mode) ---------- */
+  // Traps placed by the player in Play mode. Each owns a visible mesh + the
+  // baked spec; spike/fire/snare re-arm after a cooldown, bombs are one-shot.
+  private traps: {
+    mesh: THREE.Mesh;
+    spec: TrapSpec;
+    x: number;
+    z: number;
+    y: number;
+    cooldown: number; // re-arm timer (spike/fire/snare); 0 = armed
+    burnT: number; // remaining fire-DoT window (fire only)
+  }[] = [];
+  // shared trap geo/materials by trap type (disposed on teardown, not detached).
+  private trapGeo: THREE.BufferGeometry | null = null;
+  private trapMats: Record<string, THREE.Material> = {};
 
   // undo / redo
   private undoStack: SceneDoc[] = [];
@@ -907,6 +937,8 @@ export class VoxelEngine {
   onPrompt?: (text: string | null) => void;
   /** Loot rolled from an opened world chest — React folds it into inventory. */
   onLoot?: (loot: LootStack[]) => void;
+  /** A placeable trap was placed in Play mode — React removes one from inventory. */
+  onTrapPlaced?: (itemId: string) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -2686,9 +2718,11 @@ export class VoxelEngine {
           // while aiming, otherwise a melee swing
           if (e.button === 2) this.adsActive = true;
           else if (e.button === 0) {
+            // a held trap is deployed on the ground in front of the player;
             // a ranged weapon (or any item while aiming) fires a bolt; melee
             // weapons swing instead
-            if (this.heldRanged || this.adsActive) this.fireProjectile();
+            if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
+            else if (this.heldRanged || this.adsActive) this.fireProjectile();
             else this.performAttack();
           }
         }
@@ -3586,11 +3620,30 @@ export class VoxelEngine {
 
   /** Show a tool/weapon (a TOOLS model key) as a first-person held view-model,
    *  or pass null to clear it. Only visible in Play mode. Clones share cached
-   *  templates — detach only, never dispose. */
-  setHeldItem(modelKey: string | null) {
+   *  templates — detach only, never dispose.
+   *
+   *  `meta` carries the held item's gameplay data straight from the React
+   *  inventory: `damage` overrides the string-matched weaponDamage, and `trap`
+   *  (+ trapItemId/trapCount) makes left-click place a trap instead of swinging. */
+  setHeldItem(
+    modelKey: string | null,
+    meta?: {
+      damage?: number;
+      ranged?: boolean;
+      trap?: TrapSpec | null;
+      trapItemId?: string | null;
+      trapCount?: number;
+    },
+  ) {
+    // Always refresh the gameplay metadata (count/damage can change without the
+    // model key changing — e.g. placing one trap from a stack).
+    this.heldDamage = meta?.damage ?? null;
+    this.heldTrap = meta?.trap ?? null;
+    this.heldTrapItemId = meta?.trapItemId ?? null;
+    this.heldTrapCount = meta?.trapCount ?? 0;
     if (modelKey === this.heldKey) return;
     this.heldKey = modelKey;
-    this.heldRanged = modelKey === "crossbow";
+    this.heldRanged = meta?.ranged ?? modelKey === "crossbow";
     const token = ++this.heldToken;
     if (this.heldHolder) this.heldHolder.clear();
     if (!modelKey) return;
@@ -4778,6 +4831,7 @@ export class VoxelEngine {
     this.adsActive = false;
     this.clearProjectiles();
     this.clearBoltDrops();
+    this.clearTraps();
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     if (this.lockMarker) this.lockMarker.visible = false;
@@ -5048,6 +5102,7 @@ export class VoxelEngine {
     }
     this.updateFoes(dt);
     this.updateProjectiles(dt);
+    this.updateTraps(dt);
     this.updateBoltDrops(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
@@ -5249,6 +5304,7 @@ export class VoxelEngine {
     this.updateLockMarker();
     this.updateFoes(dt);
     this.updateProjectiles(dt);
+    this.updateTraps(dt);
     this.updateBoltDrops(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
@@ -5641,8 +5697,11 @@ export class VoxelEngine {
     if (!bossTelegraphing && this.bossRing) this.bossRing.visible = false;
   }
 
-  /** Weapon damage by the held tool/weapon key (sword hits hardest). */
+  /** Weapon damage for the held item. Prefers the explicit damage carried on
+   *  the inventory item (crafted weapons set it); falls back to the legacy
+   *  string-match by model key for items without a damage value. */
   private weaponDamage(): number {
+    if (this.heldDamage != null && this.heldDamage > 0) return this.heldDamage;
     const k = (this.heldKey ?? "").toLowerCase();
     if (k.includes("sword")) return 22;
     if (k.includes("hammer") || k.includes("mace")) return 20;
@@ -5717,7 +5776,8 @@ export class VoxelEngine {
       mesh,
       vel: dir.multiplyScalar(PROJ_SPEED),
       life: 2.5,
-      dmg: RANGED_DMG,
+      // crafted ranged weapons carry their own damage; default to RANGED_DMG
+      dmg: this.heldDamage != null && this.heldDamage > 0 ? this.heldDamage : RANGED_DMG,
     });
     // bow-draw/release pose on the avatar (falls back to a cast/swing if the
     // ranged clips aren't baked in); also kick the first-person view-model.
@@ -5767,6 +5827,150 @@ export class VoxelEngine {
         this.projectiles.splice(i, 1);
       }
     }
+  }
+
+  /** Build (and cache) the shared trap mesh material for a trap type. */
+  private trapMaterial(type: string): THREE.Material {
+    if (this.trapMats[type]) return this.trapMats[type];
+    const color =
+      type === "fire" ? 0xff5522
+        : type === "snare" ? 0x6b4f2a
+          : type === "bomb" ? 0x222222
+            : 0xb0b4ba; // spike
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.7,
+      metalness: type === "spike" ? 0.6 : 0.1,
+      emissive: type === "fire" ? 0x551100 : 0x000000,
+      emissiveIntensity: type === "fire" ? 0.8 : 0,
+    });
+    this.trapMats[type] = mat;
+    return mat;
+  }
+
+  /** Left-click with a trap held: deploy one on the ground a couple of cells in
+   *  front of the player. Decrements the held stack and tells React to remove
+   *  one from the inventory via onTrapPlaced. */
+  private placeHeldTrap() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (!this.heldTrap || this.heldTrapCount < 1) return;
+    const fwd = this.aimForward();
+    // place a short reach ahead, snapped onto the surface
+    const tx = this.playPos.x + fwd.x * 1.6;
+    const tz = this.playPos.z + fwd.z * 1.6;
+    const gy = this.surfaceY(Math.round(tx), Math.round(tz)) + 0.15;
+    if (!this.trapGeo) this.trapGeo = new THREE.CylinderGeometry(0.5, 0.6, 0.2, 8);
+    const mesh = new THREE.Mesh(this.trapGeo, this.trapMaterial(this.heldTrap.type));
+    mesh.position.set(tx, gy, tz);
+    mesh.renderOrder = 996;
+    this.scene.add(mesh);
+    this.traps.push({
+      mesh,
+      spec: this.heldTrap,
+      x: tx,
+      z: tz,
+      y: gy,
+      cooldown: 0,
+      burnT: 0,
+    });
+    this.heldTrapCount -= 1;
+    if (this.heldTrapItemId) this.onTrapPlaced?.(this.heldTrapItemId);
+    // a trap that empties the stack stops placing until React re-syncs the count
+    if (this.heldTrapCount < 1) this.heldTrap = null;
+  }
+
+  /** Advance placed traps: trigger on a nearby foe (spike/snare/bomb) or burn
+   *  foes standing in a fire patch. Re-arming traps go on cooldown; bombs and
+   *  spent fire patches detonate once and are removed. Ticked from BOTH the
+   *  on-foot and boat play paths. */
+  private updateTraps(dt: number) {
+    if (this.traps.length === 0) return;
+    for (let i = this.traps.length - 1; i >= 0; i--) {
+      const t = this.traps[i];
+      const spec = t.spec;
+      // fire patches keep dealing DoT for their burn window once lit
+      if (spec.type === "fire" && t.burnT > 0) {
+        t.burnT -= dt;
+        // tick damage on a ~0.5s cadence using the cooldown slot as the tick gap
+        t.cooldown -= dt;
+        if (t.cooldown <= 0) {
+          t.cooldown = 0.5;
+          for (const f of this.foes) {
+            if (f.state === "dead") continue;
+            if (this.foeNearTrap(f, t, spec.radius)) this.damageFoe(f, spec.damage);
+          }
+        }
+        if (t.burnT <= 0) {
+          this.scene.remove(t.mesh);
+          this.traps.splice(i, 1);
+        }
+        continue;
+      }
+      if (t.cooldown > 0) {
+        t.cooldown = Math.max(0, t.cooldown - dt);
+        continue;
+      }
+      // armed: look for a foe within the trigger radius
+      let triggered = false;
+      for (const f of this.foes) {
+        if (f.state === "dead") continue;
+        if (!this.foeNearTrap(f, t, spec.radius)) continue;
+        triggered = true;
+        if (spec.type === "snare") {
+          // root the foe: damage + a long stagger that pins it in place
+          this.damageFoe(f, spec.damage);
+          f.state = "stagger";
+          f.stateT = Math.max(f.stateT, spec.snare ?? 3);
+          f.animator?.playOnce("Hit");
+        } else if (spec.type === "bomb" || spec.explode) {
+          // one-shot AOE: damage everything in radius, then detonate
+          for (const g of this.foes) {
+            if (g.state === "dead") continue;
+            if (this.foeNearTrap(g, t, spec.radius)) this.damageFoe(g, spec.damage);
+          }
+        } else {
+          this.damageFoe(f, spec.damage);
+        }
+        break;
+      }
+      if (triggered) {
+        if (spec.type === "fire") {
+          // light the patch: it now burns for its window
+          t.burnT = spec.burn ?? 3;
+          t.cooldown = 0;
+        } else if (spec.type === "bomb" || spec.explode) {
+          this.scene.remove(t.mesh);
+          this.traps.splice(i, 1);
+        } else {
+          // spike/snare re-arm after a short cooldown
+          t.cooldown = 2.5;
+        }
+      }
+    }
+  }
+
+  /** True when foe `f` is within `radius` (xz) of trap `t`. */
+  private foeNearTrap(
+    f: Foe,
+    t: { x: number; z: number },
+    radius: number,
+  ): boolean {
+    const dx = f.holder.position.x - t.x;
+    const dz = f.holder.position.z - t.z;
+    return dx * dx + dz * dz <= radius * radius;
+  }
+
+  /** Remove every placed trap (detach meshes; shared geo/mats kept for reuse). */
+  private clearTraps() {
+    for (const t of this.traps) this.scene.remove(t.mesh);
+    this.traps.length = 0;
+  }
+
+  /** Mirror the player's equipped-armor defense from React (reduces incoming
+   *  damage in damagePlayer + drives the HUD). */
+  setArmorDefense(defense: number) {
+    this.playArmorDef = Math.max(0, defense);
+    this.emitCombat(true);
   }
 
   /** Drop a recoverable bolt where a spent shot landed so the player can walk
@@ -5931,7 +6135,9 @@ export class VoxelEngine {
 
   private damagePlayer(amount: number) {
     if (this.playDead || this.isPlayerInvuln()) return;
-    this.playHealth = Math.max(0, this.playHealth - amount);
+    // equipped armor mitigates the blow (shared pure curve with the React HUD)
+    const dealt = reduceDamageByDefense(amount, this.playArmorDef);
+    this.playHealth = Math.max(0, this.playHealth - dealt);
     this.playHurtT = 0.4;
     if (this.playHealth <= 0) {
       this.playDead = true;
@@ -6076,6 +6282,7 @@ export class VoxelEngine {
       ranged: this.heldRanged,
       ammo: Math.floor(this.playAmmo),
       rangedReady: this.rangedCd <= 0 && this.playAmmo >= 1,
+      defense: this.playArmorDef,
     });
   }
 
@@ -6342,6 +6549,11 @@ export class VoxelEngine {
     for (const d of this.crossbowDisposables) d.dispose();
     this.crossbowDisposables = [];
     this.crossbowVM = null;
+    this.clearTraps();
+    this.trapGeo?.dispose();
+    this.trapGeo = null;
+    for (const m of Object.values(this.trapMats)) m.dispose();
+    this.trapMats = {};
     this.clearPlayerAvatar();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);

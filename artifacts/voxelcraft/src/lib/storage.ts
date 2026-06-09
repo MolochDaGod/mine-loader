@@ -75,6 +75,7 @@ export function newGameSave(name: string): GameSave {
     engineConfig: {},
     scene: emptyScene(),
     crosshair: { ...DEFAULT_CROSSHAIR },
+    equipment: {},
     savedAt: Date.now(),
   };
 }

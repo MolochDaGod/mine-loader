@@ -11,12 +11,14 @@ import { WorldControls } from "@/components/WorldControls";
 import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { SettingsOverlay } from "@/components/SettingsOverlay";
+import { CraftingBench } from "@/components/CraftingBench";
 import { CombatHUD } from "@/components/CombatHUD";
 import {
   HOTBAR_SIZE,
   isRangedItem,
   countBolts,
   withBoltCount,
+  removeItem,
   BOLT_ITEM_ID,
   type LootStack,
 } from "@/lib/items";
@@ -68,6 +70,7 @@ export default function Game() {
     setPlayer,
     setInventory,
     crosshair,
+    totalDefense,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -88,6 +91,7 @@ export default function Game() {
     () => localStorage.getItem("vr_seen_help") !== "1",
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [benchOpen, setBenchOpen] = useState(false);
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -196,11 +200,31 @@ export default function Game() {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
     if (mode === "play") {
-      eng.setHeldItem(inventory[heldSlot]?.model ?? null);
+      const item = inventory[heldSlot];
+      eng.setHeldItem(item?.model ?? null, {
+        damage: item?.damage,
+        ranged: item?.ranged,
+        trap: item?.trap ?? null,
+        trapItemId: item?.trap ? item.id : null,
+        trapCount: item?.trap ? item.count : 0,
+      });
     } else {
       eng.setHeldItem(null);
     }
   }, [mode, heldSlot, inventory]);
+
+  // Mirror the equipped-armor defense into the engine so Play-mode incoming
+  // damage is reduced (and the combat HUD shows the shield value).
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    eng.setArmorDefense(totalDefense);
+  }, [mode, totalDefense]);
+
+  // A crafted trap was placed in the world — consume one from the inventory.
+  const onTrapPlaced = (itemId: string) => {
+    setInventory((inv) => removeItem(inv, itemId, 1));
+  };
 
   // Hotbar selection via number keys (1-9) and mouse wheel while playing.
   useEffect(() => {
@@ -270,6 +294,7 @@ export default function Game() {
         onCombat={onCombat}
         onPrompt={setPrompt}
         onLoot={onLoot}
+        onTrapPlaced={onTrapPlaced}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
@@ -314,6 +339,14 @@ export default function Game() {
             <span>{todClock(world.tod)}</span>
             <span className="text-muted-foreground">Day {world.dayCount}</span>
           </div>
+          <button
+            onClick={() => setBenchOpen(true)}
+            aria-label="Crafting bench"
+            title="Crafting bench"
+            className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
+          >
+            ⚒️
+          </button>
           <button
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
@@ -547,6 +580,9 @@ export default function Game() {
 
       {/* Settings / options (crosshair picker), reopenable via the ⚙️ button */}
       {settingsOpen && <SettingsOverlay onClose={() => setSettingsOpen(false)} />}
+
+      {/* Crafting bench (weapons/armor/traps/tools), reopenable via the ⚒️ button */}
+      {benchOpen && <CraftingBench onClose={() => setBenchOpen(false)} />}
     </div>
   );
 }

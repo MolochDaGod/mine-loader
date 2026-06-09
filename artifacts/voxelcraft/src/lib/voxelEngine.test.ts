@@ -24,8 +24,10 @@ vi.mock("three", async (importOriginal) => {
   return { ...actual, WebGLRenderer: FakeRenderer };
 });
 
+import * as THREE from "three";
 import { VoxelEngine, type EngineMode } from "./voxelEngine";
 import { emptyScene, type SceneDoc, type TriggerObject } from "./editorTypes";
+import type { TrapSpec } from "./gameTypes";
 
 /**
  * Trigger checks read the (private) player position and run the (private)
@@ -375,6 +377,7 @@ describe("VoxelEngine ranged fire-gating + ammo", () => {
     const r = ranged(engine);
     r.playStamina = 100;
     r.rangedCd = 0;
+    r.playAmmo = 10;
 
     // No ranged weapon equipped → left-click fires nothing.
     expect(r.heldRanged).toBe(false);
@@ -399,6 +402,7 @@ describe("VoxelEngine ranged fire-gating + ammo", () => {
     engine.setHeldItem("crossbow");
     r.playStamina = 100;
     r.rangedCd = 0;
+    r.playAmmo = 10;
 
     const before = r.playAmmo;
     r.fireProjectile();
@@ -461,5 +465,213 @@ describe("VoxelEngine ranged fire-gating + ammo", () => {
     expect(snapshot!.ammo).toBe(4); // one bolt spent
     // a bolt was fired so we're now on cooldown → not ready to fire again
     expect(snapshot!.rangedReady).toBe(false);
+  });
+});
+
+/**
+ * Crafting-driven combat: held-weapon damage metadata, placed-trap foe damage,
+ * and equipped-armor incoming-damage reduction. These reach the same private
+ * combat internals the render loop drives, after seeding a fake foe so the trap
+ * + melee paths have a target.
+ */
+type CraftTestHooks = {
+  weaponDamage: () => number;
+  traps: unknown[];
+  foes: unknown[];
+  playArmorDef: number;
+  playHealth: number;
+  playDead: boolean;
+  scene: THREE.Scene;
+  updateTraps: (dt: number) => void;
+  damagePlayer: (amount: number) => void;
+};
+function craft(engine: VoxelEngine): CraftTestHooks {
+  return engine as unknown as CraftTestHooks;
+}
+
+function fakeFoe(x: number, z: number, hp = 100) {
+  const holder = new THREE.Object3D();
+  holder.position.set(x, 0, z);
+  return {
+    holder,
+    authored: false,
+    isBoss: false,
+    name: "Test Foe",
+    homeX: x,
+    homeZ: z,
+    baseScale: 1,
+    hp,
+    maxHp: hp,
+    stagger: 0,
+    staggerMax: 1000,
+    state: "idle",
+    stateT: 0,
+    attackCd: 0,
+    dir: 0,
+    hitDone: false,
+    stage: 1,
+    flashT: 0,
+    deadT: 0,
+    aggro: 0,
+    reach: 1,
+    speed: 1,
+    dmg: 5,
+    windup: 0,
+    aoe: false,
+    aoeRadius: 0,
+    lastSeenX: x,
+    lastSeenZ: z,
+    alert: 0,
+    style: "unarmed",
+  };
+}
+
+describe("VoxelEngine held-weapon damage metadata", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("uses the recipe damage value passed via setHeldItem meta", () => {
+    engine.setHeldItem("sword_diamond", { damage: 27 });
+    expect(craft(engine).weaponDamage()).toBe(27);
+  });
+
+  it("falls back to the string-matched damage when no meta is supplied", () => {
+    engine.setHeldItem("sword_diamond");
+    // "sword" → 22 by the keyword table
+    expect(craft(engine).weaponDamage()).toBe(22);
+  });
+});
+
+describe("VoxelEngine placed-trap foe damage", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("a spike trap damages a foe standing within its radius", () => {
+    const c = craft(engine);
+    const foe = fakeFoe(5, 5);
+    c.foes.push(foe);
+    const spec: TrapSpec = { type: "spike", damage: 16, radius: 1.8 };
+    c.traps.push({
+      mesh: new THREE.Object3D(),
+      spec,
+      x: 5,
+      z: 5,
+      y: 0,
+      cooldown: 0,
+      burnT: 0,
+    });
+    c.updateTraps(0.1);
+    expect(foe.hp).toBe(84); // 100 - 16
+  });
+
+  it("leaves a foe outside the radius untouched", () => {
+    const c = craft(engine);
+    const foe = fakeFoe(20, 20);
+    c.foes.push(foe);
+    const spec: TrapSpec = { type: "spike", damage: 16, radius: 1.8 };
+    c.traps.push({
+      mesh: new THREE.Object3D(),
+      spec,
+      x: 5,
+      z: 5,
+      y: 0,
+      cooldown: 0,
+      burnT: 0,
+    });
+    c.updateTraps(0.1);
+    expect(foe.hp).toBe(100);
+  });
+
+  it("a bomb trap is consumed after it detonates", () => {
+    const c = craft(engine);
+    c.foes.push(fakeFoe(5, 5));
+    const spec: TrapSpec = { type: "bomb", damage: 40, radius: 3.5, explode: true };
+    c.traps.push({
+      mesh: new THREE.Object3D(),
+      spec,
+      x: 5,
+      z: 5,
+      y: 0,
+      cooldown: 0,
+      burnT: 0,
+    });
+    c.updateTraps(0.1);
+    expect(c.traps).toHaveLength(0);
+  });
+});
+
+describe("VoxelEngine armor damage reduction", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("equipped defense reduces incoming damage on the player", () => {
+    const c = craft(engine);
+    engine.setArmorDefense(5); // 20% mitigation
+    c.playHealth = 100;
+    c.playDead = false;
+    c.damagePlayer(20);
+    // 20 * (1 - 0.2) = 16 → health 100 - 16 = 84
+    expect(c.playHealth).toBe(84);
+  });
+
+  it("takes full damage with no armor equipped", () => {
+    const c = craft(engine);
+    engine.setArmorDefense(0);
+    c.playHealth = 100;
+    c.playDead = false;
+    c.damagePlayer(20);
+    expect(c.playHealth).toBe(80);
+  });
+
+  it("reports the equipped defense through the combat snapshot", () => {
+    let snapshot: { defense: number } | null = null;
+    engine.onCombat = (s) => {
+      snapshot = s as unknown as { defense: number };
+    };
+    engine.setArmorDefense(7);
+    expect(snapshot).not.toBeNull();
+    expect(snapshot!.defense).toBe(7);
   });
 });

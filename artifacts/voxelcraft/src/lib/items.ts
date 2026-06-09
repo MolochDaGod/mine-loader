@@ -116,6 +116,108 @@ export function withBoltCount(
   return next;
 }
 
+/* =====================================================
+   GENERIC INVENTORY HELPERS (pure)
+   Used by the crafting bench to add/consume arbitrary items, and by the
+   armor/defense system. Kept pure + side-effect-free for unit testing.
+===================================================== */
+
+/** Add a stack to the inventory, folding into an existing slot of the same id
+ *  (preserving that slot's metadata) or appending a copy when none exists.
+ *  Returns a new array; never mutates the input. */
+export function addItem(inv: InventoryItem[], stack: InventoryItem): InventoryItem[] {
+  if (stack.count <= 0) return inv.map((it) => ({ ...it }));
+  const next = inv.map((it) => ({ ...it }));
+  const slot = next.find((it) => it.id === stack.id);
+  if (slot) {
+    const total = slot.count + stack.count;
+    // Refresh gameplay metadata from the incoming stack so a crafted item
+    // (which carries kind/tier/damage/armorSlot/defense/trap/model/ranged)
+    // upgrades a pre-existing metadata-less slot of the same id — otherwise the
+    // crafted stats would be silently dropped on merge.
+    Object.assign(slot, stack);
+    slot.count = total;
+  } else {
+    next.push({ ...stack });
+  }
+  return next;
+}
+
+/** Remove up to `count` of an item id from the inventory. Slots that hit zero
+ *  are dropped. Returns a new array; never mutates the input. */
+export function removeItem(
+  inv: InventoryItem[],
+  id: string,
+  count: number,
+): InventoryItem[] {
+  let remaining = Math.max(0, Math.floor(count));
+  const next: InventoryItem[] = [];
+  for (const it of inv) {
+    if (it.id === id && remaining > 0) {
+      const take = Math.min(remaining, it.count);
+      remaining -= take;
+      const left = it.count - take;
+      if (left > 0) next.push({ ...it, count: left });
+    } else {
+      next.push({ ...it });
+    }
+  }
+  return next;
+}
+
+/** Sum the defense of the equipped armor pieces. */
+export function totalDefense(
+  equipment: Partial<Record<string, InventoryItem>> | undefined | null,
+): number {
+  if (!equipment) return 0;
+  let d = 0;
+  for (const slot of Object.keys(equipment)) {
+    const piece = equipment[slot];
+    if (piece?.defense) d += piece.defense;
+  }
+  return d;
+}
+
+/** Damage mitigation curve: each defense point cuts 4% of incoming damage, up
+ *  to an 80% cap, and a hit always lands for at least 1. Pure so the engine and
+ *  tests agree on the exact numbers. */
+export function reduceDamageByDefense(amount: number, defense: number): number {
+  if (!(amount > 0)) return Math.max(0, Math.round(amount));
+  const def = Math.max(0, defense);
+  if (def <= 0) return Math.round(amount);
+  const mitig = Math.min(0.8, def * 0.04);
+  return Math.max(1, Math.round(amount * (1 - mitig)));
+}
+
+/* =====================================================
+   CRAFTING MATERIALS
+   The raw ingredients the bench consumes. Players start with a stock and
+   replenish them from chests so the bench is usable immediately.
+===================================================== */
+
+/** Material registry: id → display metadata. Crafting recipes reference these
+ *  ids for ingredient display so the bench never needs a separate lookup. */
+export const MATERIALS: Record<string, { name: string; emoji: string }> = {
+  oak_log: { name: "Oak Log", emoji: "🪵" },
+  stone: { name: "Stone", emoji: "🪨" },
+  stick: { name: "Stick", emoji: "🥢" },
+  iron_ingot: { name: "Iron Ingot", emoji: "⚙️" },
+  gold_ingot: { name: "Gold Ingot", emoji: "🥇" },
+  diamond: { name: "Diamond", emoji: "💎" },
+  leather: { name: "Leather", emoji: "🟤" },
+  string: { name: "String", emoji: "🧵" },
+  flint: { name: "Flint", emoji: "🔺" },
+  gunpowder: { name: "Gunpowder", emoji: "💥" },
+  sand: { name: "Sand", emoji: "🟨" },
+  feather: { name: "Feather", emoji: "🪶" },
+};
+
+/** Build a material InventoryItem stack (kind "material"). */
+export function materialItem(id: string, count: number): InventoryItem {
+  const m = MATERIALS[id] ?? { name: id, emoji: "📦" };
+  return { id, name: m.name, emoji: m.emoji, count, kind: "material" };
+}
+
 /** A single stack of loot granted from a chest. Mirrors the inventory item
  *  shape so it can be folded straight into the player's inventory. */
 export interface LootStack {
@@ -151,20 +253,29 @@ function sample<T>(pool: T[], n: number): T[] {
   return out;
 }
 
-// Common loot found in both village and dungeon chests (food + basic blocks).
+// Common loot found in both village and dungeon chests (food + basic blocks +
+// the everyday crafting materials the bench consumes).
 const COMMON_LOOT: LootDef[] = [
   { id: "bread", name: "Bread", emoji: "🍞", min: 1, max: 3 },
   { id: "apple", name: "Apple", emoji: "🍎", min: 1, max: 3 },
   { id: "torch", name: "Torch", emoji: "🔦", min: 2, max: 6 },
   { id: "oak_log", name: "Oak Log", emoji: "🪵", min: 2, max: 6 },
   { id: "stone", name: "Stone", emoji: "🪨", min: 4, max: 10 },
+  { id: "iron_ingot", name: "Iron Ingot", emoji: "⚙️", min: 2, max: 5 },
+  { id: "leather", name: "Leather", emoji: "🟤", min: 1, max: 4 },
+  { id: "flint", name: "Flint", emoji: "🔺", min: 2, max: 5 },
+  { id: "string", name: "String", emoji: "🧵", min: 2, max: 5 },
 ];
 
-// Rarer, higher-value loot reserved for dungeon chests.
+// Rarer, higher-value loot reserved for dungeon chests (premium tools + the
+// scarce materials needed for top-tier weapons, armor, and bombs).
 const DUNGEON_LOOT: LootDef[] = [
   { id: "sword_gold", name: "Golden Sword", emoji: "🗡️", min: 1, max: 1, model: "sword_gold" },
   { id: "pickaxe_gold", name: "Golden Pickaxe", emoji: "⛏️", min: 1, max: 1, model: "pickaxe_gold" },
   { id: "axe_gold", name: "Golden Axe", emoji: "🪓", min: 1, max: 1, model: "axe_gold" },
+  { id: "diamond", name: "Diamond", emoji: "💎", min: 1, max: 3 },
+  { id: "gold_ingot", name: "Gold Ingot", emoji: "🥇", min: 2, max: 5 },
+  { id: "gunpowder", name: "Gunpowder", emoji: "💥", min: 2, max: 6 },
 ];
 
 const rollDef = (d: LootDef): LootStack => ({
@@ -223,6 +334,18 @@ export const STARTING_INVENTORY: InventoryItem[] = [
   tool("shovel_gold"),
   tool("shovel_stone"),
   tool("shovel_wood"),
+  // crafting materials — a starter stock so the bench is usable out of the box;
+  // replenished from chests.
+  materialItem("stick", 16),
+  materialItem("iron_ingot", 12),
+  materialItem("gold_ingot", 6),
+  materialItem("diamond", 4),
+  materialItem("leather", 10),
+  materialItem("string", 10),
+  materialItem("flint", 12),
+  materialItem("gunpowder", 6),
+  materialItem("sand", 12),
+  materialItem("feather", 6),
 ];
 
 export const HOTBAR_SIZE = 9;

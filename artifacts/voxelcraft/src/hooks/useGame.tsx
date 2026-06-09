@@ -12,12 +12,15 @@ import {
 } from "react";
 import type {
   AccountState,
+  ArmorSlot,
   GameSave,
   InventoryItem,
   PlayerState,
   QuestEntry,
   WorldState,
 } from "@/lib/gameTypes";
+import { addItem, removeItem, totalDefense as sumDefense, HOTBAR_SIZE } from "@/lib/items";
+import { applyCraft, type Recipe } from "@/lib/recipes";
 import {
   normalizeCrosshair,
   type CrosshairPref,
@@ -47,6 +50,19 @@ interface GameContextValue {
   /** player's chosen Play-mode crosshair (color + base style), persisted */
   crosshair: CrosshairPref;
   setCrosshair: (next: CrosshairPref) => void;
+  /** equipped armor by slot — reduces Play-mode damage; persisted */
+  equipment: Partial<Record<ArmorSlot, InventoryItem>>;
+  /** sum of equipped armor defense points */
+  totalDefense: number;
+  /** Equip an armor piece into its slot (any piece already there is returned to
+   *  the inventory). Persists synchronously. */
+  equipArmor: (piece: InventoryItem) => void;
+  /** Unequip the piece in `slot` back into the inventory. Persists synchronously. */
+  unequipArmor: (slot: ArmorSlot) => void;
+  /** Craft a recipe: consume ingredients, add the output, and (for hand-usable
+   *  weapons/tools/traps) drop the result into the selected hotbar slot so it can
+   *  be held in Play mode right away. Persists synchronously. */
+  craftItem: (recipe: Recipe) => void;
   login: (username: string, guest: boolean, initialWorld?: WorldFile) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
@@ -105,6 +121,83 @@ export function GameProvider({ children }: { children: ReactNode }) {
       }
     },
     [account],
+  );
+
+  const equipment = useMemo(
+    () => save.equipment ?? {},
+    [save.equipment],
+  );
+  const totalDefenseVal = useMemo(() => sumDefense(equipment), [equipment]);
+
+  // Synchronous-persist (mirrors setCrosshair): equip moves a piece from the
+  // inventory into its slot, returning any displaced piece to the inventory.
+  const equipArmor = useCallback(
+    (piece: InventoryItem) => {
+      if (!piece.armorSlot) return;
+      const slot = piece.armorSlot;
+      const cur = saveRef.current;
+      const eq = { ...(cur.equipment ?? {}) };
+      // remove one of this piece from the inventory
+      let inv = removeItem(cur.inventory, piece.id, 1);
+      // return the currently-equipped piece (if any) to the inventory
+      const prev = eq[slot];
+      if (prev) inv = addItem(inv, { ...prev, count: 1 });
+      eq[slot] = { ...piece, count: 1 };
+      const merged = { ...cur, inventory: inv, equipment: eq };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [persist],
+  );
+
+  const unequipArmor = useCallback(
+    (slot: ArmorSlot) => {
+      const cur = saveRef.current;
+      const eq = { ...(cur.equipment ?? {}) };
+      const piece = eq[slot];
+      if (!piece) return;
+      delete eq[slot];
+      const inv = addItem(cur.inventory, { ...piece, count: 1 });
+      const merged = { ...cur, inventory: inv, equipment: eq };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [persist],
+  );
+
+  // Synchronous-persist craft: consume ingredients + add the output, then make
+  // hand-usable results (weapons/tools/traps) immediately holdable by swapping
+  // the new stack into the selected hotbar slot (the first 9 inventory slots).
+  const craftItem = useCallback(
+    (recipe: Recipe) => {
+      const cur = saveRef.current;
+      const next = applyCraft(recipe, cur.inventory);
+      if (next === cur.inventory) return; // missing ingredients — no-op
+      const out = recipe.output;
+      const handUsable =
+        out.kind === "weapon" ||
+        out.kind === "tool" ||
+        out.kind === "trap" ||
+        !!out.trap ||
+        !!out.model;
+      let inv = next;
+      if (handUsable) {
+        const idx = inv.findIndex((it) => it.id === out.id);
+        // only relocate when the output landed in the backpack (>= hotbar size)
+        if (idx >= HOTBAR_SIZE) {
+          const slot = Math.min(Math.max(0, heldSlot), HOTBAR_SIZE - 1);
+          inv = inv.slice();
+          [inv[slot], inv[idx]] = [inv[idx], inv[slot]];
+        }
+      }
+      const merged = { ...cur, inventory: inv };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [heldSlot, persist],
   );
 
   const login = useCallback(
@@ -228,6 +321,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setHeldSlot,
       crosshair,
       setCrosshair,
+      equipment,
+      totalDefense: totalDefenseVal,
+      equipArmor,
+      unequipArmor,
+      craftItem,
       login,
       logout,
       setPlayer,
@@ -240,7 +338,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
