@@ -133,6 +133,12 @@ interface Foe {
   hitDone: boolean;
   stage: number;
   flashT: number;
+  // hit-reaction: a damage-scaled scale "punch" (hitT counts down, hitMag sizes
+  // it) plus a knockback velocity (kbX/kbZ) applied + decayed each frame.
+  hitT: number;
+  hitMag: number;
+  kbX: number;
+  kbZ: number;
   deadT: number;
   aggro: number;
   reach: number;
@@ -927,6 +933,42 @@ export class VoxelEngine {
   // shared trap geo/materials by trap type (disposed on teardown, not detached).
   private trapGeo: THREE.BufferGeometry | null = null;
   private trapMats: Record<string, THREE.Material> = {};
+
+  /* ---------- impact FX (Play-mode particles + flashes) ---------- */
+  // Short-lived particle bits flung out by trap triggers and weapon hits, plus
+  // expanding fade-out "flash" rings for fire/bomb blasts. Purely visual; ticked
+  // every frame in animate() and cleared on Play exit / teardown. Particle meshes
+  // share one tiny geometry; flash spheres share one sphere geo. Materials are
+  // cached by color (opaque for bits, per-flash transparent clones for flashes).
+  private fxBits: {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    maxLife: number;
+    grav: number;
+  }[] = [];
+  private fxFlashes: {
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    life: number;
+    maxLife: number;
+    from: number;
+    to: number;
+    op: number;
+  }[] = [];
+  private fxBitGeo: THREE.BufferGeometry | null = null;
+  private fxFlashGeo: THREE.BufferGeometry | null = null;
+  private fxBitMats = new Map<number, THREE.MeshBasicMaterial>();
+
+  /* ---------- audio (synthesized SFX, no asset files) ---------- */
+  // A lazily-created WebAudio context drives all play-mode sound effects. Sounds
+  // are synthesized on the fly (oscillators + a shared noise buffer) so there are
+  // no audio files to ship. Created/resumed on entering Play (a user gesture).
+  private audioCtx: AudioContext | null = null;
+  private audioMaster: GainNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
 
   // undo / redo
   private undoStack: SceneDoc[] = [];
@@ -3549,6 +3591,10 @@ export class VoxelEngine {
       }
     }
 
+    // advance short-lived impact FX (trap bursts / weapon-hit sparks). Ticked
+    // here so they finish smoothly regardless of on-foot vs. boat play.
+    if (this.fxBits.length || this.fxFlashes.length) this.updateFx(dt);
+
     if (this.cfg.cloudSpeed > 0 && this.cloudGroup.children.length > 0) {
       const WORLD = CHUNK_SIZES[this.cfg.chunkIdx];
       this.cloudOffset += this.cfg.cloudSpeed * dt * 6;
@@ -4814,6 +4860,9 @@ export class VoxelEngine {
     if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
     void this.buildPlayerAvatar();
     this.buildFoes();
+    // entering Play is a user gesture — create/resume the audio context now so
+    // the first trap/hit SFX can actually sound (autoplay policy).
+    this.ensureAudio();
     this.canvas.requestPointerLock?.();
     if (this.onModeChange) this.onModeChange("play");
     this.emitCombat(true);
@@ -4838,6 +4887,7 @@ export class VoxelEngine {
     this.clearProjectiles();
     this.clearBoltDrops();
     this.clearTraps();
+    this.clearFx();
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     if (this.lockMarker) this.lockMarker.visible = false;
@@ -5425,6 +5475,10 @@ export class VoxelEngine {
       hitDone: false,
       stage: 1,
       flashT: 0,
+      hitT: 0,
+      hitMag: 0,
+      kbX: 0,
+      kbZ: 0,
       deadT: 0,
       aggro: isBoss ? 55 : 18,
       reach: isBoss ? 4.2 : 2.2,
@@ -5548,6 +5602,31 @@ export class VoxelEngine {
         }
         if (f.deadT <= 0) f.holder.visible = false;
         continue;
+      }
+      // hit reaction: a brief scale "punch" + decaying knockback shove. Both
+      // scale with the blow so heavier crafted weapons read harder on impact.
+      if (f.hitT > 0) {
+        f.hitT = Math.max(0, f.hitT - dt);
+        const punch = f.hitMag * (f.hitT > 0 ? f.hitT / (0.16 + f.hitMag * 0.14) : 0);
+        f.holder.scale.setScalar(f.baseScale * (1 + punch * 0.28));
+      } else if (f.holder.scale.x !== f.baseScale) {
+        f.holder.scale.setScalar(f.baseScale);
+      }
+      if (f.kbX !== 0 || f.kbZ !== 0) {
+        const nx = f.holder.position.x + f.kbX * dt;
+        const nz = f.holder.position.z + f.kbZ * dt;
+        // only shove into walkable space (pinned foes ignore the cliff test)
+        if (f.groundY != null || this.canWalkTo(f.holder.position.x, f.holder.position.z, nx, nz)) {
+          f.holder.position.x = nx;
+          f.holder.position.z = nz;
+        }
+        const decay = Math.exp(-9 * dt);
+        f.kbX *= decay;
+        f.kbZ *= decay;
+        if (Math.abs(f.kbX) < 0.05 && Math.abs(f.kbZ) < 0.05) {
+          f.kbX = 0;
+          f.kbZ = 0;
+        }
       }
       const dx = px - f.holder.position.x;
       const dz = pz - f.holder.position.z;
@@ -5809,6 +5888,7 @@ export class VoxelEngine {
   private applyMeleeHit() {
     const fwd = this.aimForward();
     const dmg = this.weaponDamage();
+    let landed = false;
     for (const f of this.foes) {
       if (f.state === "dead") continue;
       const dx = f.holder.position.x - this.playPos.x;
@@ -5820,7 +5900,10 @@ export class VoxelEngine {
         if (dot < ATTACK_ARC) continue;
       }
       this.damageFoe(f, dmg);
+      landed = true;
     }
+    // one impact sound per connecting swing, meatier for heavier weapons
+    if (landed) this.playHitSfx(Math.min(1, dmg / 30));
   }
 
   /** Left-click while aiming (ADS): fire a projectile from the eye toward the
@@ -5881,6 +5964,7 @@ export class VoxelEngine {
         const r = f.isBoss ? 2.4 : 1.1;
         if (dx * dx + dy * dy + dz * dz < r * r) {
           this.damageFoe(f, p.dmg);
+          this.playHitSfx(Math.min(1, p.dmg / 30));
           hit = true;
           break;
         }
@@ -5900,6 +5984,308 @@ export class VoxelEngine {
         this.projectiles.splice(i, 1);
       }
     }
+  }
+
+  /* =====================================================
+     AUDIO (synthesized SFX)
+  ===================================================== */
+
+  /** Lazily create/resume the WebAudio context. Called on entering Play (a user
+   *  gesture) and defensively before each sound so autoplay policies are met. */
+  private ensureAudio() {
+    if (this.audioCtx) {
+      if (this.audioCtx.state === "suspended") void this.audioCtx.resume();
+      return;
+    }
+    try {
+      const Ctor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!Ctor) return;
+      const ctx = new Ctor();
+      const master = ctx.createGain();
+      master.gain.value = 0.45;
+      master.connect(ctx.destination);
+      // one second of white noise, reused by every noisy SFX
+      const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      this.audioCtx = ctx;
+      this.audioMaster = master;
+      this.noiseBuf = buf;
+    } catch {
+      // audio is a nice-to-have — never let a failed context break the game
+      this.audioCtx = null;
+    }
+  }
+
+  /** Play a short pitched tone with an attack/decay envelope. */
+  private tone(
+    freq: number,
+    dur: number,
+    opts: {
+      type?: OscillatorType;
+      gain?: number;
+      glideTo?: number;
+      delay?: number;
+    } = {},
+  ) {
+    const ctx = this.audioCtx;
+    const master = this.audioMaster;
+    if (!ctx || !master) return;
+    const t0 = ctx.currentTime + (opts.delay ?? 0);
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = opts.type ?? "sine";
+    osc.frequency.setValueAtTime(freq, t0);
+    if (opts.glideTo != null)
+      osc.frequency.exponentialRampToValueAtTime(Math.max(1, opts.glideTo), t0 + dur);
+    const peak = opts.gain ?? 0.3;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.01, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+
+  /** Play a filtered noise burst (clinks, whooshes, explosions). */
+  private noise(
+    dur: number,
+    opts: {
+      gain?: number;
+      lpStart?: number;
+      lpEnd?: number;
+      hp?: number;
+      delay?: number;
+    } = {},
+  ) {
+    const ctx = this.audioCtx;
+    const master = this.audioMaster;
+    if (!ctx || !master || !this.noiseBuf) return;
+    const t0 = ctx.currentTime + (opts.delay ?? 0);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(opts.lpStart ?? 4000, t0);
+    if (opts.lpEnd != null)
+      lp.frequency.exponentialRampToValueAtTime(Math.max(80, opts.lpEnd), t0 + dur);
+    const g = ctx.createGain();
+    const peak = opts.gain ?? 0.3;
+    g.gain.setValueAtTime(peak, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    let node: AudioNode = src;
+    if (opts.hp) {
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = opts.hp;
+      node.connect(hp);
+      node = hp;
+    }
+    node.connect(lp);
+    lp.connect(g);
+    g.connect(master);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
+  }
+
+  /** Trap-trigger sound, distinct per trap type. */
+  private playTrapSfx(type: string) {
+    this.ensureAudio();
+    if (type === "spike") {
+      // metallic shink + a couple of bright clinks
+      this.noise(0.12, { gain: 0.35, lpStart: 6000, lpEnd: 1200, hp: 1500 });
+      this.tone(1400, 0.1, { type: "square", gain: 0.12 });
+      this.tone(2100, 0.08, { type: "square", gain: 0.08, delay: 0.04 });
+    } else if (type === "fire") {
+      // whooshing flare + low roar
+      this.noise(0.5, { gain: 0.3, lpStart: 1800, lpEnd: 400 });
+      this.tone(120, 0.45, { type: "sawtooth", gain: 0.16, glideTo: 60 });
+    } else if (type === "snare") {
+      // dull wooden thunk + rope twang
+      this.tone(220, 0.18, { type: "sine", gain: 0.3, glideTo: 70 });
+      this.tone(380, 0.12, { type: "triangle", gain: 0.12, delay: 0.02 });
+    } else {
+      // bomb: deep boom + debris noise
+      this.tone(90, 0.6, { type: "sine", gain: 0.5, glideTo: 35 });
+      this.noise(0.6, { gain: 0.45, lpStart: 3000, lpEnd: 120 });
+      this.tone(160, 0.3, { type: "sawtooth", gain: 0.2, glideTo: 50, delay: 0.02 });
+    }
+  }
+
+  /** Weapon-impact sound; `power` (0..1) makes stronger hits meatier. */
+  private playHitSfx(power: number) {
+    this.ensureAudio();
+    const p = Math.max(0, Math.min(1, power));
+    // a noise "thwack" plus a body thump that drops lower the harder the hit
+    this.noise(0.06 + p * 0.05, {
+      gain: 0.18 + p * 0.22,
+      lpStart: 5000,
+      lpEnd: 800 - p * 400,
+      hp: 600,
+    });
+    this.tone(180 - p * 60, 0.1 + p * 0.08, {
+      type: "sine",
+      gain: 0.12 + p * 0.2,
+      glideTo: 70 - p * 30,
+    });
+  }
+
+  /* =====================================================
+     IMPACT FX (particles + flashes)
+  ===================================================== */
+
+  /** Cache (and lazily build) an opaque particle material for a color. */
+  private fxBitMat(color: number): THREE.MeshBasicMaterial {
+    let m = this.fxBitMats.get(color);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color });
+      this.fxBitMats.set(color, m);
+    }
+    return m;
+  }
+
+  /** Fling `count` small particle bits out from a point — a burst of debris.
+   *  Colors are chosen at random from `colors`; `speed`/`up` shape the spread. */
+  private spawnBurst(
+    x: number,
+    y: number,
+    z: number,
+    colors: number[],
+    count: number,
+    speed: number,
+    up = 1,
+  ) {
+    if (!this.fxBitGeo) this.fxBitGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    for (let i = 0; i < count; i++) {
+      if (this.fxBits.length > 240) break; // hard cap
+      const color = colors[(Math.random() * colors.length) | 0];
+      const mesh = new THREE.Mesh(this.fxBitGeo, this.fxBitMat(color));
+      mesh.position.set(x, y, z);
+      const s = 0.6 + Math.random() * 0.9;
+      mesh.scale.setScalar(s);
+      mesh.renderOrder = 997;
+      this.scene.add(mesh);
+      const ang = Math.random() * Math.PI * 2;
+      const horiz = (0.3 + Math.random()) * speed;
+      const life = 0.45 + Math.random() * 0.5;
+      this.fxBits.push({
+        mesh,
+        vx: Math.cos(ang) * horiz,
+        vy: (0.6 + Math.random() * 1.2) * speed * up,
+        vz: Math.sin(ang) * horiz,
+        life,
+        maxLife: life,
+        grav: 14,
+      });
+    }
+  }
+
+  /** Spawn an expanding, fading flash sphere (fire flare / bomb blast). */
+  private spawnFlash(
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    from: number,
+    to: number,
+    dur: number,
+    op = 0.7,
+  ) {
+    if (!this.fxFlashGeo) this.fxFlashGeo = new THREE.SphereGeometry(1, 12, 12);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: op,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.fxFlashGeo, mat);
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(from);
+    mesh.renderOrder = 999;
+    this.scene.add(mesh);
+    this.fxFlashes.push({ mesh, mat, life: dur, maxLife: dur, from, to, op });
+  }
+
+  /** Composite trap-trigger effect: particles + flash + sound, by trap type. */
+  private spawnTrapFx(type: string, x: number, y: number, z: number) {
+    const cy = y + 0.3;
+    if (type === "spike") {
+      this.spawnBurst(x, cy, z, [0xc8ccd2, 0xe6e9ee, 0x8a8f97], 14, 6, 1.4);
+    } else if (type === "fire") {
+      this.spawnBurst(x, cy, z, [0xff7a1e, 0xffc23c, 0xff3b14], 18, 5, 1.6);
+      this.spawnFlash(x, cy + 0.3, z, 0xff8a2a, 0.4, 2.6, 0.35, 0.6);
+    } else if (type === "snare") {
+      this.spawnBurst(x, cy, z, [0x8a6a3a, 0x6b4f2a, 0xa98a5a], 12, 4, 1.1);
+    } else {
+      // bomb: big bright flash + heavy debris + smoke
+      this.spawnFlash(x, cy + 0.4, z, 0xfff0b0, 0.6, 5.5, 0.45, 0.85);
+      this.spawnBurst(x, cy + 0.2, z, [0xffd24a, 0xff7a1e, 0x4a4a4a, 0xff3b14], 30, 9, 1.5);
+    }
+    this.playTrapSfx(type);
+  }
+
+  /** Small spark burst where a weapon blow lands on a foe; scales with power. */
+  private spawnHitFx(x: number, y: number, z: number, power: number) {
+    const p = Math.max(0.15, Math.min(1, power));
+    const count = 4 + Math.round(p * 12);
+    this.spawnBurst(x, y, z, [0xffe08a, 0xffffff, 0xff5a4a], count, 3 + p * 4, 1.2);
+    if (p > 0.7) this.spawnFlash(x, y, z, 0xfff2c4, 0.3, 1.4 + p, 0.18, 0.5);
+  }
+
+  /** Advance impact FX: move/expire particle bits and grow/fade flashes.
+   *  Ticked from animate() every frame; detaches spent meshes (shared geo/mats
+   *  are kept for reuse). */
+  private updateFx(dt: number) {
+    if (this.fxBits.length) {
+      for (let i = this.fxBits.length - 1; i >= 0; i--) {
+        const b = this.fxBits[i];
+        b.life -= dt;
+        if (b.life <= 0) {
+          this.scene.remove(b.mesh);
+          this.fxBits.splice(i, 1);
+          continue;
+        }
+        b.vy -= b.grav * dt;
+        b.mesh.position.x += b.vx * dt;
+        b.mesh.position.y += b.vy * dt;
+        b.mesh.position.z += b.vz * dt;
+        b.mesh.rotation.x += dt * 6;
+        b.mesh.rotation.y += dt * 8;
+        const k = Math.max(0, b.life / b.maxLife);
+        b.mesh.scale.setScalar(0.2 + k * 1.0);
+      }
+    }
+    if (this.fxFlashes.length) {
+      for (let i = this.fxFlashes.length - 1; i >= 0; i--) {
+        const fl = this.fxFlashes[i];
+        fl.life -= dt;
+        if (fl.life <= 0) {
+          this.scene.remove(fl.mesh);
+          fl.mat.dispose();
+          this.fxFlashes.splice(i, 1);
+          continue;
+        }
+        const k = 1 - fl.life / fl.maxLife; // 0→1 over its life
+        fl.mesh.scale.setScalar(fl.from + (fl.to - fl.from) * k);
+        fl.mat.opacity = fl.op * (1 - k);
+      }
+    }
+  }
+
+  /** Remove all live impact FX (detach bits; dispose per-flash mats). Shared
+   *  geo + cached bit materials are kept for reuse. */
+  private clearFx() {
+    for (const b of this.fxBits) this.scene.remove(b.mesh);
+    this.fxBits.length = 0;
+    for (const fl of this.fxFlashes) {
+      this.scene.remove(fl.mesh);
+      fl.mat.dispose();
+    }
+    this.fxFlashes.length = 0;
   }
 
   /** Build (and cache) the shared trap mesh material for a trap type. */
@@ -6007,6 +6393,8 @@ export class VoxelEngine {
         break;
       }
       if (triggered) {
+        // visible burst + flash + sound at the trap, by type
+        this.spawnTrapFx(spec.type, t.x, t.y, t.z);
         if (spec.type === "fire") {
           // light the patch: it now burns for its window
           t.burnT = spec.burn ?? 3;
@@ -6137,6 +6525,25 @@ export class VoxelEngine {
     f.hp -= dmg;
     f.flashT = 0.18;
     f.stagger += dmg;
+    // hit reaction scales with the blow: bigger hits punch harder + knock back
+    // further, so stronger crafted weapons read clearly on impact. Bosses are
+    // heavy, so they shrug off most of the knockback.
+    const mag = Math.max(0.18, Math.min(1, dmg / 30));
+    f.hitT = 0.16 + mag * 0.14;
+    f.hitMag = mag;
+    const fdx = f.holder.position.x - this.playPos.x;
+    const fdz = f.holder.position.z - this.playPos.z;
+    const fd = Math.hypot(fdx, fdz) || 1;
+    const kb = (f.isBoss ? 1.5 : 6) * mag;
+    f.kbX = (fdx / fd) * kb;
+    f.kbZ = (fdz / fd) * kb;
+    // spark burst at roughly torso height, sized to the blow
+    this.spawnHitFx(
+      f.holder.position.x,
+      f.holder.position.y + 1.0,
+      f.holder.position.z,
+      mag,
+    );
     // boss enrages at half health: faster, AOE slams, brief flinch
     if (f.isBoss && f.stage < 2 && f.hp <= f.maxHp * 0.5) {
       f.stage = 2;
@@ -6627,6 +7034,22 @@ export class VoxelEngine {
     this.trapGeo = null;
     for (const m of Object.values(this.trapMats)) m.dispose();
     this.trapMats = {};
+    // impact FX: detach live bits/flashes, then dispose the shared geo + the
+    // cached per-color bit materials
+    this.clearFx();
+    this.fxBitGeo?.dispose();
+    this.fxBitGeo = null;
+    this.fxFlashGeo?.dispose();
+    this.fxFlashGeo = null;
+    for (const m of this.fxBitMats.values()) m.dispose();
+    this.fxBitMats.clear();
+    // audio: close the synthesized-SFX context
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+      this.audioMaster = null;
+      this.noiseBuf = null;
+    }
     this.clearPlayerAvatar();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
     this.disposeGroup(this.cloudGroup);
