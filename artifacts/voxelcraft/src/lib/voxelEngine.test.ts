@@ -333,3 +333,133 @@ describe("VoxelEngine Play-mode triggers", () => {
     expect(fired).toHaveLength(2);
   });
 });
+
+/**
+ * Ranged-weapon fire gating + ammo. `fireProjectile` is private and normally
+ * RAF-driven, so we reach the same internals the render loop uses: equip the
+ * crossbow via the public `setHeldItem`, then read/poke the private ammo/stamina
+ * pool and the projectile list while calling the (private) fire predicate
+ * directly — exactly what one left-click in Play mode does.
+ */
+type RangedTestHooks = {
+  heldRanged: boolean;
+  playAmmo: number;
+  playStamina: number;
+  rangedCd: number;
+  projectiles: unknown[];
+  fireProjectile: () => void;
+};
+function ranged(engine: VoxelEngine): RangedTestHooks {
+  return engine as unknown as RangedTestHooks;
+}
+
+describe("VoxelEngine ranged fire-gating + ammo", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("only a ranged weapon (crossbow) can fire a projectile", () => {
+    const r = ranged(engine);
+    r.playStamina = 100;
+    r.rangedCd = 0;
+
+    // No ranged weapon equipped → left-click fires nothing.
+    expect(r.heldRanged).toBe(false);
+    r.fireProjectile();
+    expect(r.projectiles).toHaveLength(0);
+
+    // Equip a melee tool → still no ranged fire.
+    engine.setHeldItem("sword_diamond");
+    expect(r.heldRanged).toBe(false);
+    r.fireProjectile();
+    expect(r.projectiles).toHaveLength(0);
+
+    // Equip the crossbow → fires a bolt.
+    engine.setHeldItem("crossbow");
+    expect(r.heldRanged).toBe(true);
+    r.fireProjectile();
+    expect(r.projectiles).toHaveLength(1);
+  });
+
+  it("depletes one bolt of ammo per shot", () => {
+    const r = ranged(engine);
+    engine.setHeldItem("crossbow");
+    r.playStamina = 100;
+    r.rangedCd = 0;
+
+    const before = r.playAmmo;
+    r.fireProjectile();
+    expect(r.playAmmo).toBe(before - 1);
+  });
+
+  it("blocks firing when the quiver is empty (out of ammo)", () => {
+    const r = ranged(engine);
+    engine.setHeldItem("crossbow");
+    r.playStamina = 100;
+    r.rangedCd = 0;
+    r.playAmmo = 0;
+
+    r.fireProjectile();
+    expect(r.projectiles).toHaveLength(0);
+    // ammo never goes negative
+    expect(r.playAmmo).toBe(0);
+  });
+
+  it("blocks firing while the shot cooldown is still ticking", () => {
+    const r = ranged(engine);
+    engine.setHeldItem("crossbow");
+    r.playStamina = 100;
+    r.playAmmo = 10;
+    r.rangedCd = 0.3; // mid-cooldown
+
+    r.fireProjectile();
+    expect(r.projectiles).toHaveLength(0);
+    expect(r.playAmmo).toBe(10); // no bolt spent while gated
+  });
+
+  it("blocks firing without enough stamina", () => {
+    const r = ranged(engine);
+    engine.setHeldItem("crossbow");
+    r.playAmmo = 10;
+    r.rangedCd = 0;
+    r.playStamina = 1; // below RANGED_COST
+
+    r.fireProjectile();
+    expect(r.projectiles).toHaveLength(0);
+    expect(r.playAmmo).toBe(10);
+  });
+
+  it("reports ammo + readiness through the combat snapshot", () => {
+    const r = ranged(engine);
+    engine.setHeldItem("crossbow");
+    r.playStamina = 100;
+    r.rangedCd = 0;
+    r.playAmmo = 5;
+
+    let snapshot: { ranged: boolean; ammo: number; rangedReady: boolean } | null =
+      null;
+    engine.onCombat = (c) => {
+      snapshot = c as typeof snapshot;
+    };
+    r.fireProjectile();
+
+    expect(snapshot).not.toBeNull();
+    expect(snapshot!.ranged).toBe(true);
+    expect(snapshot!.ammo).toBe(4); // one bolt spent
+    // a bolt was fired so we're now on cooldown → not ready to fire again
+    expect(snapshot!.rangedReady).toBe(false);
+  });
+});
