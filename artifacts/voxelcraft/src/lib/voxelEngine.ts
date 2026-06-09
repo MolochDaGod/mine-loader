@@ -4974,6 +4974,29 @@ export class VoxelEngine {
     }
   }
 
+  /** Joiner-side: apply a host-authoritative live authored-scene update
+   *  (props/npcs/colliders/triggers/paths/spawn) on top of the existing world
+   *  WITHOUT regenerating terrain. Terrain block edits are owned by the live
+   *  `applyRemoteBlock` path, so the incoming scene's blockEdits are ignored and
+   *  the local terrain (and its blockEdits) is preserved. Rebuilds gizmos +
+   *  authored entities so the change is visible immediately. */
+  applyRemoteScene(scene: SceneDoc): void {
+    if (!this.scene_) return;
+    // keep our own (live-relayed) terrain edits; adopt the host's authored content.
+    const keepBlockEdits = this.scene_.blockEdits;
+    this.scene_ = { ...scene, blockEdits: keepBlockEdits };
+    this.undoStack = [];
+    this.redoStack = [];
+    // a remote-driven scene can drop the object we had selected locally.
+    if (this.selectedId && !this.findObject(this.selectedId)) {
+      this.selectedId = null;
+      if (this.onSelect) this.onSelect(null);
+    }
+    this.rebuildGizmos();
+    void this.respawnAuthored();
+    this.commitScene();
+  }
+
   /** Update (or register) a peer's transform. Avatars are built lazily by the
    *  render tick from these states, so this is always synchronous & cheap. */
   setRemoteState(id: string, s: RemotePlayerState): void {

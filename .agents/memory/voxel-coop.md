@@ -35,6 +35,13 @@ self-host from each player's browser, no ngrok).
   graph. Keep these shapes in lockstep.
 - Local block edits relay through the engine's `onBlockEdit` choke-point, guarded
   by `applyingRemote` so a remotely-applied block never re-broadcasts (echo loop).
+- There are THREE host→peer world channels, keep them distinct: `world` (full
+  snapshot: params + scene, on join + regenerate/TOD), `block` (single live
+  terrain edit), and `scene` (live authored content — props/npcs/colliders/
+  triggers/paths/spawn, host-only, **blockEdits stripped** since terrain owns its
+  own `block` channel). `scene` mirrors `world`'s authority lock (only the locked
+  host accepted; joiners never send). Joiner applies via `applyRemoteScene`, which
+  adopts authored content but **preserves the joiner's local blockEdits**.
 - Remote avatars are tinted `box_hero` clones — **detach, never dispose** (shared
   templates). Only the per-avatar name-label sprite/texture/material are owned and
   disposed on teardown. `generate()` wipes `entityGroup`, so avatar meshes are

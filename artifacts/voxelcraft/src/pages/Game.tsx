@@ -113,6 +113,11 @@ export default function Game() {
   };
   // The latest scene from the engine — persisted to the game save on exit.
   const liveScene = useRef(scene);
+  // Signature of the last authored content we relayed to co-op peers, so we only
+  // re-broadcast the scene when props/npcs/colliders/triggers/paths/spawn change
+  // (block edits relay live via onBlockEdit and would otherwise force a needless
+  // full authored rebuild on joiners every time a single block is placed).
+  const lastSceneSig = useRef<string>("");
   // Debounce timer for re-broadcasting the world after time-of-day changes —
   // the slider fires continuously while dragging, so we coalesce to one push.
   const todBroadcastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -181,6 +186,13 @@ export default function Game() {
       showToast(
         isUpdate ? "🔄 Host changed the world" : "🌐 Joined the host's world",
       );
+    },
+    onAdoptScene: (s) => {
+      // host edited authored content (props/npcs/colliders/triggers/paths/
+      // spawn) — apply it live on top of our terrain without a full reload.
+      const eng = canvasRef.current?.engine;
+      if (!eng) return;
+      eng.applyRemoteScene(s);
     },
   });
 
@@ -401,6 +413,23 @@ export default function Game() {
         onSceneChange={(s) => {
           liveScene.current = s;
           setSceneRev((r) => r + 1);
+          // host-only: relay live authored edits so co-op joiners stay in sync
+          // (no-op when not hosting; block edits relay via onBlockEdit instead).
+          // Only re-broadcast when the authored content actually changed so a
+          // stream of block edits doesn't keep rebuilding authored entities on
+          // joiners.
+          const sig = JSON.stringify({
+            props: s.props,
+            npcs: s.npcs,
+            colliders: s.colliders,
+            triggers: s.triggers,
+            paths: s.paths,
+            spawn: s.spawn ?? null,
+          });
+          if (sig !== lastSceneSig.current) {
+            lastSceneSig.current = sig;
+            coop.relayScene(s);
+          }
         }}
         onSelect={(o) => setSelected(o)}
         onTrigger={onTrigger}

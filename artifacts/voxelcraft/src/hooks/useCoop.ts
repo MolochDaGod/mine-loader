@@ -13,7 +13,7 @@ import type {
   CoopAction,
   CoopHit,
 } from "@/lib/voxelEngine";
-import { emptyScene } from "@/lib/editorTypes";
+import { emptyScene, type SceneDoc } from "@/lib/editorTypes";
 
 const STATE_HZ = 15; // transform + foe-snapshot broadcast rate
 
@@ -33,6 +33,10 @@ export interface UseCoopOptions {
    *  `isUpdate` is false for the initial adopt-on-join and true for a later
    *  re-broadcast (the host changed the world after we joined). */
   onAdoptWorld: (snap: WorldSnapshot, isUpdate: boolean) => void;
+  /** Joiner: apply a host-authoritative live authored-scene update on top of
+   *  the existing world (no terrain reload). Fired when the host edits props,
+   *  NPCs, colliders, triggers, paths, or the spawn point in the editor. */
+  onAdoptScene: (scene: SceneDoc) => void;
 }
 
 export interface UseCoopApi {
@@ -55,6 +59,9 @@ export interface UseCoopApi {
   relayAction: (a: CoopAction) => void;
   /** Relay a foe hit to the host (wired to engine.onCoopHit). */
   relayHit: (h: CoopHit) => void;
+  /** Host-only: relay a live authored-scene edit to all peers (wired to the
+   *  editor's onSceneChange). No-op when not hosting. */
+  relayScene: (scene: SceneDoc) => void;
 }
 
 export function useCoop(opts: UseCoopOptions): UseCoopApi {
@@ -160,6 +167,9 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
             onTransient: (b) => {
               optsRef.current.getEngine()?.applyRemoteTransient(b);
             },
+            onScene: (scene) => {
+              optsRef.current.onAdoptScene(scene);
+            },
           },
         });
       } catch {
@@ -220,6 +230,10 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     sessionRef.current?.sendHit(h);
   }, []);
 
+  const relayScene = useCallback((scene: SceneDoc) => {
+    sessionRef.current?.broadcastScene(scene);
+  }, []);
+
   // push name changes to the live session
   useEffect(() => {
     sessionRef.current?.setName(opts.playerName);
@@ -248,5 +262,6 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     relayTransient,
     relayAction,
     relayHit,
+    relayScene,
   };
 }

@@ -76,6 +76,11 @@ export interface CoopHandlers {
   /** A shared world snapshot from the host. `isUpdate` is false for the initial
    *  adopt-on-join and true for a later re-broadcast (host changed the world). */
   onWorld?(snap: WorldSnapshot, isUpdate: boolean): void;
+  /** Host-authoritative live authored-scene update (props/npcs/colliders/
+   *  triggers/paths/spawn). Carries no terrain block edits — those relay live
+   *  via `onBlock` — so joiners apply it on top of their existing terrain
+   *  without a full world reload. Only accepted from the locked host. */
+  onScene?(scene: SceneDoc): void;
   onStatus?(status: CoopStatus): void;
   /** Host→peers foe snapshots (only delivered to non-host peers, from the host). */
   onFoes?(snaps: FoeSnapMsg[]): void;
@@ -136,6 +141,7 @@ export class CoopSession {
   private sendNameFn: Sender<string>;
   private sendBlockFn: Sender<BlockMsg>;
   private sendWorldFn: Sender<WorldSnapshot>;
+  private sendSceneFn: Sender<SceneDoc>;
   private sendReqFn: Sender<number>;
   private sendFoesFn: Sender<FoeSnapMsg[]>;
   private sendActFn: Sender<ActionMsg>;
@@ -171,6 +177,7 @@ export class CoopSession {
     const nameAct = room.makeAction<string>("name");
     const blockAct = room.makeAction<BlockMsg>("block");
     const worldAct = room.makeAction<WorldSnapshot>("world");
+    const sceneAct = room.makeAction<SceneDoc>("scene");
     const reqAct = room.makeAction<number>("req");
     const foesAct = room.makeAction<FoeSnapMsg[]>("foes");
     const actAct = room.makeAction<ActionMsg>("act");
@@ -181,6 +188,7 @@ export class CoopSession {
     this.sendNameFn = nameAct.send;
     this.sendBlockFn = blockAct.send;
     this.sendWorldFn = worldAct.send;
+    this.sendSceneFn = sceneAct.send;
     this.sendReqFn = reqAct.send;
     this.sendFoesFn = foesAct.send;
     this.sendActFn = actAct.send;
@@ -209,6 +217,14 @@ export class CoopSession {
       const isUpdate = this.hostId !== null;
       this.hostId = ctx.peerId;
       this.handlers.onWorld?.(data, isUpdate);
+    };
+    sceneAct.onMessage = (data, ctx) => {
+      if (this.left || this.isHost) return;
+      // Authority mirror of `world`: only the locked host may push live scene
+      // updates. (Accept before the world adopt too, since hostId is set the
+      // moment we adopt the host's world on join.)
+      if (this.hostId && this.hostId !== ctx.peerId) return;
+      this.handlers.onScene?.(data);
     };
     reqAct.onMessage = (_data, ctx) => {
       if (this.left) return;
@@ -287,6 +303,16 @@ export class CoopSession {
   /** Broadcast a transient (non-persisted) terrain change (mining) to all peers. */
   sendTransient(b: BlockMsg): void {
     if (!this.left) void this.sendTblockFn(b).catch(() => {});
+  }
+
+  /** Host-only: push a live authored-scene update to ALL connected peers (e.g.
+   *  after placing/moving/deleting a prop, NPC, collider, trigger, path, or
+   *  spawn in the World Editor) so joiners see the change without a full world
+   *  reload. Terrain block edits are stripped — they relay live via `sendBlock`
+   *  — keeping this payload bounded to authored content. */
+  broadcastScene(scene: SceneDoc): void {
+    if (this.left || !this.isHost) return;
+    void this.sendSceneFn({ ...scene, blockEdits: [] }).catch(() => {});
   }
 
   setName(name: string): void {
