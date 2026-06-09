@@ -7,6 +7,12 @@
  */
 
 export * from './apiErrorResponse';
+export * from './definitionCategoriesResponse';
+export * from './definitionCategoryMeta';
+export * from './definitionCategoryResponse';
+export * from './definitionEntry';
+export * from './definitionProperty';
+export * from './definitionsResponse';
 export * from './healthStatus';
 export * from './npcChatInput';
 export * from './npcChatMessage';

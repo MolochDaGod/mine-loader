@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { GameProvider } from "@/hooks/useGame";
 import Login from "@/pages/Login";
 import Game from "@/pages/Game";
+import Defs from "@/pages/Defs";
 import NotFound from "@/pages/not-found";
 
 const queryClient = new QueryClient();
@@ -14,6 +15,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Login} />
       <Route path="/play" component={Game} />
+      <Route path="/defs" component={Defs} />
       <Route component={NotFound} />
     </Switch>
   );

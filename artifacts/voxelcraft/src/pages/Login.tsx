@@ -101,6 +101,12 @@ export default function Login() {
           <Button variant="secondary" className="w-full" onClick={() => enter(true)}>
             Play as Guest
           </Button>
+          <button
+            onClick={() => navigate("/defs")}
+            className="w-full rounded-md py-1.5 font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground transition hover:text-accent"
+          >
+            📖 Browse the Codex
+          </button>
         </div>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">

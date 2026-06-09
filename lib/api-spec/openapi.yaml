@@ -12,6 +12,10 @@ tags:
     description: Health operations
   - name: npc
     description: NPC AI chat operations
+  - name: worlds
+    description: Shared world storage
+  - name: definitions
+    description: Game definitions / codex reference
 paths:
   /healthz:
     get:
@@ -101,6 +105,57 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /definitions:
+    get:
+      operationId: getDefinitions
+      tags: [definitions]
+      summary: All game definitions
+      description: Returns the full game definitions catalog plus category metadata
+      responses:
+        "200":
+          description: The definitions catalog
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefinitionsResponse"
+  /definitions/categories:
+    get:
+      operationId: getDefinitionCategories
+      tags: [definitions]
+      summary: Definition categories
+      description: Returns just the list of definition categories with entry counts
+      responses:
+        "200":
+          description: Category metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefinitionCategoriesResponse"
+  /definitions/{category}:
+    get:
+      operationId: getDefinitionsByCategory
+      tags: [definitions]
+      summary: Definitions in a category
+      description: Returns every definition entry within a single category
+      parameters:
+        - name: category
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The category's entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefinitionCategoryResponse"
+        "404":
+          description: Unknown category
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -168,6 +223,82 @@ components:
         data:
           type: object
           additionalProperties: true
+    DefinitionProperty:
+      type: object
+      required: [label, value]
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+    DefinitionEntry:
+      type: object
+      required: [id, name, category, icon, summary, details, properties, tags]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        icon:
+          type: string
+        summary:
+          type: string
+        details:
+          type: string
+        properties:
+          type: array
+          items:
+            $ref: "#/components/schemas/DefinitionProperty"
+        tags:
+          type: array
+          items:
+            type: string
+    DefinitionCategoryMeta:
+      type: object
+      required: [id, name, icon, description, count]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        icon:
+          type: string
+        description:
+          type: string
+        count:
+          type: integer
+    DefinitionsResponse:
+      type: object
+      required: [categories, entries]
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/DefinitionCategoryMeta"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/DefinitionEntry"
+    DefinitionCategoriesResponse:
+      type: object
+      required: [categories]
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/DefinitionCategoryMeta"
+    DefinitionCategoryResponse:
+      type: object
+      required: [category, entries]
+      properties:
+        category:
+          $ref: "#/components/schemas/DefinitionCategoryMeta"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/DefinitionEntry"
     ApiErrorResponse:
       type: object
       required: [error]

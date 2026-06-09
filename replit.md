@@ -37,6 +37,9 @@ A Minecraft-style voxel world explorer ("Puter Edition"): a procedural THREE.js 
 - `artifacts/voxelcraft/src/components/` — `VoxelCanvas` (engine mount + editor/play callbacks), `EditorUI` (toolbar/palette/inspector/export-import), `HUD`, `InventoryPanel`, `NpcChat`, `QuestLog`, `WorldControls`.
 - `artifacts/voxelcraft/src/pages/` — `Login` (guest/named) and `Game`.
 - `artifacts/api-server/src/routes/npc.ts` — NPC defs, system prompts, and `POST /api/npc/chat`.
+- `artifacts/api-server/src/data/gameDefs.ts` — the **game-definitions catalog** (source of truth for the Codex): 11 categories (map-generation, blocks, items, physics, movement, game-modes, game-rules, textures, animation, effects, entities) × ~66 entries, each `{id,name,category,icon,summary,details,properties[],tags[]}`, authored to match real engine constants/ids. Exports `definitionCategories`, `allDefinitions`, `getDefinitionsByCategory()`.
+- `artifacts/api-server/src/routes/definitions.ts` — the three definitions GETs (`/api/definitions`, `/api/definitions/categories`, `/api/definitions/:category`), output-validated with the generated Zod schemas; registered in `routes/index.ts`.
+- `artifacts/voxelcraft/src/pages/Defs.tsx` — the in-game **Codex** page at route `/defs`. Reads the catalog via the generated `useGetDefinitions` hook; category rail + live search + entry cards (summary/details/properties/tags). Reachable from a "📖 Browse the Codex" link on Login and a 📖 button in the Game top bar.
 
 ## Architecture decisions
 

@@ -21,6 +21,9 @@ import type {
 
 import type {
   ApiErrorResponse,
+  DefinitionCategoriesResponse,
+  DefinitionCategoryResponse,
+  DefinitionsResponse,
   HealthStatus,
   NpcChatInput,
   NpcChatReply,
@@ -329,6 +332,240 @@ export function useGetSharedWorld<TData = Awaited<ReturnType<typeof getSharedWor
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetSharedWorldQueryOptions(code,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetDefinitionsUrl = () => {
+
+
+
+
+  return `/api/definitions`
+}
+
+/**
+ * Returns the full game definitions catalog plus category metadata
+ * @summary All game definitions
+ */
+export const getDefinitions = async ( options?: RequestInit): Promise<DefinitionsResponse> => {
+
+  return customFetch<DefinitionsResponse>(getGetDefinitionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDefinitionsQueryKey = () => {
+    return [
+    `/api/definitions`
+    ] as const;
+    }
+
+
+export const getGetDefinitionsQueryOptions = <TData = Awaited<ReturnType<typeof getDefinitions>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getDefinitions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDefinitionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDefinitions>>> = ({ signal }) => getDefinitions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDefinitions>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetDefinitionsQueryResult = NonNullable<Awaited<ReturnType<typeof getDefinitions>>>
+export type GetDefinitionsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary All game definitions
+ */
+
+export function useGetDefinitions<TData = Awaited<ReturnType<typeof getDefinitions>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getDefinitions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetDefinitionsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetDefinitionCategoriesUrl = () => {
+
+
+
+
+  return `/api/definitions/categories`
+}
+
+/**
+ * Returns just the list of definition categories with entry counts
+ * @summary Definition categories
+ */
+export const getDefinitionCategories = async ( options?: RequestInit): Promise<DefinitionCategoriesResponse> => {
+
+  return customFetch<DefinitionCategoriesResponse>(getGetDefinitionCategoriesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDefinitionCategoriesQueryKey = () => {
+    return [
+    `/api/definitions/categories`
+    ] as const;
+    }
+
+
+export const getGetDefinitionCategoriesQueryOptions = <TData = Awaited<ReturnType<typeof getDefinitionCategories>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getDefinitionCategories>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDefinitionCategoriesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDefinitionCategories>>> = ({ signal }) => getDefinitionCategories({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDefinitionCategories>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetDefinitionCategoriesQueryResult = NonNullable<Awaited<ReturnType<typeof getDefinitionCategories>>>
+export type GetDefinitionCategoriesQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Definition categories
+ */
+
+export function useGetDefinitionCategories<TData = Awaited<ReturnType<typeof getDefinitionCategories>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getDefinitionCategories>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetDefinitionCategoriesQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetDefinitionsByCategoryUrl = (category: string,) => {
+
+
+
+
+  return `/api/definitions/${category}`
+}
+
+/**
+ * Returns every definition entry within a single category
+ * @summary Definitions in a category
+ */
+export const getDefinitionsByCategory = async (category: string, options?: RequestInit): Promise<DefinitionCategoryResponse> => {
+
+  return customFetch<DefinitionCategoryResponse>(getGetDefinitionsByCategoryUrl(category),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDefinitionsByCategoryQueryKey = (category: string,) => {
+    return [
+    `/api/definitions/${category}`
+    ] as const;
+    }
+
+
+export const getGetDefinitionsByCategoryQueryOptions = <TData = Awaited<ReturnType<typeof getDefinitionsByCategory>>, TError = ErrorType<ApiErrorResponse>>(category: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getDefinitionsByCategory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDefinitionsByCategoryQueryKey(category);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDefinitionsByCategory>>> = ({ signal }) => getDefinitionsByCategory(category, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(category), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDefinitionsByCategory>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetDefinitionsByCategoryQueryResult = NonNullable<Awaited<ReturnType<typeof getDefinitionsByCategory>>>
+export type GetDefinitionsByCategoryQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary Definitions in a category
+ */
+
+export function useGetDefinitionsByCategory<TData = Awaited<ReturnType<typeof getDefinitionsByCategory>>, TError = ErrorType<ApiErrorResponse>>(
+ category: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getDefinitionsByCategory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetDefinitionsByCategoryQueryOptions(category,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

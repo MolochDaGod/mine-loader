@@ -61,6 +61,44 @@ export interface SharedWorldReply {
   data: SharedWorldReplyData;
 }
 
+export interface DefinitionProperty {
+  label: string;
+  value: string;
+}
+
+export interface DefinitionEntry {
+  id: string;
+  name: string;
+  category: string;
+  icon: string;
+  summary: string;
+  details: string;
+  properties: DefinitionProperty[];
+  tags: string[];
+}
+
+export interface DefinitionCategoryMeta {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  count: number;
+}
+
+export interface DefinitionsResponse {
+  categories: DefinitionCategoryMeta[];
+  entries: DefinitionEntry[];
+}
+
+export interface DefinitionCategoriesResponse {
+  categories: DefinitionCategoryMeta[];
+}
+
+export interface DefinitionCategoryResponse {
+  category: DefinitionCategoryMeta;
+  entries: DefinitionEntry[];
+}
+
 export interface ApiErrorResponse {
   error: string;
 }

@@ -72,3 +72,78 @@ export const GetSharedWorldResponse = zod.object({
 })
 
 
+/**
+ * Returns the full game definitions catalog plus category metadata
+ * @summary All game definitions
+ */
+export const GetDefinitionsResponse = zod.object({
+  "categories": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "icon": zod.string(),
+  "description": zod.string(),
+  "count": zod.number()
+})),
+  "entries": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "category": zod.string(),
+  "icon": zod.string(),
+  "summary": zod.string(),
+  "details": zod.string(),
+  "properties": zod.array(zod.object({
+  "label": zod.string(),
+  "value": zod.string()
+})),
+  "tags": zod.array(zod.string())
+}))
+})
+
+
+/**
+ * Returns just the list of definition categories with entry counts
+ * @summary Definition categories
+ */
+export const GetDefinitionCategoriesResponse = zod.object({
+  "categories": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "icon": zod.string(),
+  "description": zod.string(),
+  "count": zod.number()
+}))
+})
+
+
+/**
+ * Returns every definition entry within a single category
+ * @summary Definitions in a category
+ */
+export const GetDefinitionsByCategoryParams = zod.object({
+  "category": zod.coerce.string()
+})
+
+export const GetDefinitionsByCategoryResponse = zod.object({
+  "category": zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "icon": zod.string(),
+  "description": zod.string(),
+  "count": zod.number()
+}),
+  "entries": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "category": zod.string(),
+  "icon": zod.string(),
+  "summary": zod.string(),
+  "details": zod.string(),
+  "properties": zod.array(zod.object({
+  "label": zod.string(),
+  "value": zod.string()
+})),
+  "tags": zod.array(zod.string())
+}))
+})
+
+

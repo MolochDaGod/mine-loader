@@ -331,6 +331,14 @@ export default function Game() {
             ?
           </button>
           <button
+            onClick={() => navigate("/defs")}
+            aria-label="Codex"
+            title="Codex / Definitions"
+            className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
+          >
+            📖
+          </button>
+          <button
             onClick={() => {
               if (liveScene.current) flushScene(liveScene.current);
               else saveGame();
