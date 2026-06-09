@@ -36,6 +36,12 @@ const ATTACK_DUR = 0.42; // swing length (seconds)
 const ATTACK_HIT_AT = 0.18; // when in the swing the blow lands
 const ATTACK_CD = 0.12; // small gap after a swing before the next
 const ATTACK_REACH = 3.0; // melee range (world units)
+// Vertical engagement band: foe distance is measured horizontally (X/Z), so a
+// foe can only see/chase/hit the player when their Y levels are within this many
+// blocks. Without it, Y-pinned underground foes (which use distance-only
+// awareness) would aggro and strike the player UP THROUGH the floor from deep
+// below, draining health for no visible reason.
+const FOE_VERT_RANGE = 5;
 const MINE_REACH = 5.0; // how far a mining-tool swing can break a block
 const ATTACK_ARC = 0.45; // dot() threshold — how wide the swing cone is
 /* ---- third-person camera + ranged aiming (Play mode) ---- */
@@ -5631,6 +5637,11 @@ export class VoxelEngine {
       const dx = px - f.holder.position.x;
       const dz = pz - f.holder.position.z;
       const dist = Math.hypot(dx, dz);
+      // vertical gap between the player and this foe — distance is horizontal, so
+      // this gate stops foes (esp. Y-pinned underground ones) engaging/striking
+      // the player through the floor/ceiling from far above or below.
+      const dy = Math.abs(this.playPos.y - f.holder.position.y);
+      const inVertRange = dy < FOE_VERT_RANGE;
       const angle = Math.atan2(dz, dx);
       // awareness: only "see" the player within sight range and with a clear
       // line over the terrain. Seeing refreshes the last-known position + a
@@ -5638,6 +5649,7 @@ export class VoxelEngine {
       // underground foes use distance-only awareness — the terrain-crest LOS
       // test samples the far-above surface and would always block their sight.
       const los =
+        inVertRange &&
         dist < f.aggro * 1.6 &&
         (f.groundY != null ||
           this.hasLineOfSight(
@@ -5745,9 +5757,13 @@ export class VoxelEngine {
           f.hitDone = true;
           if (f.aoe) {
             // unblockable slam — only a dodge i-frame avoids it
-            if (dist <= f.aoeRadius && !this.isPlayerInvuln())
+            if (dist <= f.aoeRadius && inVertRange && !this.isPlayerInvuln())
               this.damagePlayer(f.dmg + 2);
-          } else if (dist <= f.reach * 1.25 && !this.isPlayerInvuln()) {
+          } else if (
+            dist <= f.reach * 1.25 &&
+            inVertRange &&
+            !this.isPlayerInvuln()
+          ) {
             if (this.playParryT > 0) {
               // perfect parry: stagger the attacker, take no damage
               f.state = "stagger";

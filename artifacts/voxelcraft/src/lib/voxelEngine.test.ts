@@ -477,12 +477,14 @@ describe("VoxelEngine ranged fire-gating + ammo", () => {
 type CraftTestHooks = {
   weaponDamage: () => number;
   traps: unknown[];
-  foes: unknown[];
+  foes: ReturnType<typeof fakeFoe>[];
   playArmorDef: number;
   playHealth: number;
   playDead: boolean;
+  playPos: THREE.Vector3;
   scene: THREE.Scene;
   updateTraps: (dt: number) => void;
+  updateFoes: (dt: number) => void;
   damagePlayer: (amount: number) => void;
 };
 function craft(engine: VoxelEngine): CraftTestHooks {
@@ -523,8 +525,65 @@ function fakeFoe(x: number, z: number, hp = 100) {
     lastSeenZ: z,
     alert: 0,
     style: "unarmed",
+    // per-frame fields the combat AI (updateFoes) reads/writes
+    kbX: 0,
+    kbZ: 0,
+    hitT: 0,
+    hitMag: 0,
+    groundY: undefined as number | undefined,
   };
 }
+
+describe("VoxelEngine foe vertical engagement gate", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  /** Drive a foe straight into its strike frame so updateFoes() applies (or
+   *  withholds) the blow in a single tick, then read the player's health. */
+  function strikeOnce(foeY: number, playerY: number): number {
+    const c = craft(engine);
+    c.playHealth = 100;
+    c.playDead = false;
+    c.playPos.set(5, playerY, 5);
+    const foe = fakeFoe(5, 5);
+    foe.holder.position.y = foeY;
+    foe.state = "strike";
+    foe.stateT = 0.18;
+    foe.hitDone = false;
+    c.foes.push(foe);
+    c.updateFoes(0.01);
+    return c.playHealth;
+  }
+
+  it("a foe at the player's level lands its strike", () => {
+    // same Y → within the vertical band → 5 dmg applied
+    expect(strikeOnce(0, 0)).toBe(95);
+  });
+
+  it("an underground foe cannot strike the player through the floor", () => {
+    // foe pinned far below the surface player: horizontal dist is 0 but the
+    // ~40-block vertical gap is outside FOE_VERT_RANGE → no damage
+    expect(strikeOnce(0, 40)).toBe(100);
+  });
+
+  it("a foe far above cannot strike the player below it either", () => {
+    expect(strikeOnce(40, 0)).toBe(100);
+  });
+});
 
 describe("VoxelEngine held-weapon damage metadata", () => {
   let canvas: HTMLCanvasElement;

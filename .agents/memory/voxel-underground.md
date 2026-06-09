@@ -32,6 +32,16 @@ underground realm. Key invariants future work must preserve:
   yank cave foes up to the surface or jam them. Keep these guards behind the pinned check so
   surface foes are never affected.
 
+- **Foe engagement is horizontal-distance only — gate it vertically.** `updateFoes`
+  measures `dist = hypot(dx,dz)` (no Y). Aggro/LOS/strike must ALSO require the player and
+  foe to be within a small vertical band (`inVertRange = |playerY - foeY| < ~5`).
+  **Why:** Y-pinned underground foes use distance-only awareness (no terrain LOS), so a foe
+  far below the player's X/Z column would otherwise aggro, "reach", and strike UP THROUGH the
+  floor on cooldown — invisible, constant, source-less health drain (reads as "blocks hurt me").
+  **How to apply:** keep the vertical gate on the `los` condition AND both strike-damage
+  branches (melee + boss AOE). Surface foes terrain-follow so their dy is naturally small —
+  the gate never affects them.
+
 - **Camera collision must sample full 3D solids, not the heightmap.** `cameraCollide`
   marches the boom back testing `solidAtCell(floor x,y,z)` so the third-person camera
   doesn't clip through cave ceilings/walls underground. It returns a hard minimum (≈1.4) so

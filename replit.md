@@ -93,6 +93,7 @@ _Populate as you build — explicit user instructions worth remembering across s
 - The play-mode fluid block handles BOTH sea water (column below `waterLevel`) and underground **lava** (sampled via `getBlockFn` at the feet/knee cells, floating the player to the lava-column top). Space swims up, `C` swims down — `C` is NOT swallowed in `onKeyDown` (only e/v/f/q/r are), it falls through to `playKeys`. Lava applies DoT (`damagePlayer(6)` every 0.5s via `lavaDmgAcc`). Don't lift the kill plane back above `WORLD_FLOOR` or players fall through the underground realm.
 - **Lava** is non-solid for collision (`solidAtCell` returns false, like water) but is rendered as an opaque emissive terrain block — that asymmetry is intentional (you can swim/fall into it, you take damage, but it still reads as molten rock visually).
 - `cameraCollide` samples `solidAtCell` in full 3D along the camera boom (not just the heightmap `surfaceY`) so the third-person camera doesn't clip through cave ceilings/walls underground. It has a hard minimum return (`>=1.4`) so the boom can't collapse to zero.
+- Foe engagement distance (`dist` in `updateFoes`) is **horizontal only** (`hypot(dx,dz)`), so aggro/LOS/strike are also gated by a vertical band (`FOE_VERT_RANGE`, `inVertRange = |playerY - foeY| < 5`). Without it, Y-pinned underground foes (which use distance-only awareness) aggro and strike the player UP THROUGH the floor from deep below — invisible constant health drain. Keep the vertical gate on the `los` and both strike-damage branches.
 
 ## Pointers
 
