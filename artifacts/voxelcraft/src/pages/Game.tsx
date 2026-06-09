@@ -420,6 +420,9 @@ export default function Game() {
           setBenchOpen(true);
         }}
         onBlockEdit={coop.relayBlock}
+        onCoopTransient={coop.relayTransient}
+        onCoopAction={coop.relayAction}
+        onCoopHit={coop.relayHit}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty

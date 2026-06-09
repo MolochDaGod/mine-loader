@@ -42,6 +42,27 @@ self-host from each player's browser, no ngrok).
 - The React `relayBlock` callback is set **once** on `engine.onBlockEdit`, so it
   must be stable (`useCallback([])`) and read the live session via a ref.
 
-## v1 scope (intentionally excluded)
-Foes/combat sync, transient play-mode mining sync, and PvP are OUT. Only persistent
-editor block-edits + presence transforms + shared-world-on-join are in v1.
+## Combat sync (host-authority foes)
+- **Foe array indices are the cross-peer identity.** Host and peer both build `foes[]`
+  in the same deterministic `buildFoes` order (procedural patrols, then authored), so
+  a snapshot/hit referenced by index `i` lines up on both sides. No per-foe UUIDs.
+- Host is the foe authority: it runs `updateFoes` AI, then broadcasts
+  `getFoeSnapshots()` (live/visible foes only) at the same 15Hz transform interval.
+  Peers' `updateFoes` short-circuits to `applyRemoteFoeStates` (lerp pos/yaw, adopt
+  hp/state) — peers NEVER run foe AI.
+- Damage flows one way: a **peer** that lands a melee/projectile hit does NOT damage
+  its local foe — it fires `onCoopHit{i,dmg}` (relayed to host, targeted at `hostId`),
+  plays only local hit FX, and lets the host's next snapshot reflect the new hp/death.
+  The **host** applies relayed hits via `applyRemoteHit` (real `damageFoe`).
+- Player attacks/shots broadcast as `onCoopAction` (melee/shoot) → peers render a
+  cosmetic-only `coopProjectiles[]` + remote-avatar attack anim (no damage on the
+  peer side). Transient (non-persistent) mining broadcasts via `onCoopTransient`
+  (distinct from the persistent-edit `onBlockEdit` choke-point).
+- Engine still doesn't import `coop.ts`: it declares its own `FoeSnapshot`/`CoopAction`/
+  `CoopHit`; coop.ts mirrors them as `FoeSnapMsg`/`ActionMsg`/`HitMsg`. Keep in lockstep.
+- `setCoopRole(active, isHost)` toggles the peer/host gates; reset to `(false,false)`
+  on leave and cleared in enterPlay/exitPlay/dispose.
+
+## Still excluded (next follow-up)
+Foe→peer-player damage and foes aggroing peer players are OUT — foes only target the
+host's local player. PvP also still OUT.

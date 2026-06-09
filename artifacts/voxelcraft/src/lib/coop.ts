@@ -32,6 +32,39 @@ export interface BlockMsg {
   type: string | null;
 }
 
+/** Host→peers foe snapshot (mirrors the engine's FoeSnapshot shape; kept local
+ *  so the networking module stays independent of the engine module). */
+export interface FoeSnapMsg {
+  i: number;
+  x: number;
+  y: number;
+  z: number;
+  ry: number;
+  hp: number;
+  st: number;
+  stg: number;
+  bz: boolean;
+}
+
+/** A relayed Play-mode combat action (mirrors the engine's CoopAction). */
+export type ActionMsg =
+  | { kind: "melee" }
+  | {
+      kind: "shoot";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+    };
+
+/** Peer→host hit report (mirrors the engine's CoopHit). */
+export interface HitMsg {
+  i: number;
+  dmg: number;
+}
+
 export type CoopStatus = "connecting" | "connected" | "error";
 
 export interface CoopHandlers {
@@ -44,6 +77,14 @@ export interface CoopHandlers {
    *  adopt-on-join and true for a later re-broadcast (host changed the world). */
   onWorld?(snap: WorldSnapshot, isUpdate: boolean): void;
   onStatus?(status: CoopStatus): void;
+  /** Host→peers foe snapshots (only delivered to non-host peers, from the host). */
+  onFoes?(snaps: FoeSnapMsg[]): void;
+  /** A relayed combat action from peer `id` (swing / shot) — render it. */
+  onAct?(id: string, a: ActionMsg): void;
+  /** Peer→host hit report (only delivered to the host). */
+  onHit?(h: HitMsg): void;
+  /** A relayed transient (non-persisted) terrain change (mining). */
+  onTransient?(b: BlockMsg): void;
 }
 
 export interface CoopOptions {
@@ -96,6 +137,10 @@ export class CoopSession {
   private sendBlockFn: Sender<BlockMsg>;
   private sendWorldFn: Sender<WorldSnapshot>;
   private sendReqFn: Sender<number>;
+  private sendFoesFn: Sender<FoeSnapMsg[]>;
+  private sendActFn: Sender<ActionMsg>;
+  private sendHitFn: Sender<HitMsg>;
+  private sendTblockFn: Sender<BlockMsg>;
 
   private handlers: CoopHandlers;
   private playerName: string;
@@ -127,12 +172,20 @@ export class CoopSession {
     const blockAct = room.makeAction<BlockMsg>("block");
     const worldAct = room.makeAction<WorldSnapshot>("world");
     const reqAct = room.makeAction<number>("req");
+    const foesAct = room.makeAction<FoeSnapMsg[]>("foes");
+    const actAct = room.makeAction<ActionMsg>("act");
+    const hitAct = room.makeAction<HitMsg>("hit");
+    const tblockAct = room.makeAction<BlockMsg>("tblock");
 
     this.sendStateFn = stateAct.send;
     this.sendNameFn = nameAct.send;
     this.sendBlockFn = blockAct.send;
     this.sendWorldFn = worldAct.send;
     this.sendReqFn = reqAct.send;
+    this.sendFoesFn = foesAct.send;
+    this.sendActFn = actAct.send;
+    this.sendHitFn = hitAct.send;
+    this.sendTblockFn = tblockAct.send;
 
     stateAct.onMessage = (data, ctx) => {
       if (this.left) return;
@@ -165,6 +218,26 @@ export class CoopSession {
         );
       }
     };
+    foesAct.onMessage = (data, ctx) => {
+      // foes are host-authoritative: only non-host peers apply them, and only
+      // from the established host (the peer we adopted the world from).
+      if (this.left || this.isHost) return;
+      if (!this.hostId || this.hostId !== ctx.peerId) return;
+      this.handlers.onFoes?.(data);
+    };
+    actAct.onMessage = (data, ctx) => {
+      if (this.left) return;
+      this.handlers.onAct?.(ctx.peerId, data);
+    };
+    hitAct.onMessage = (data) => {
+      // hit reports are applied only by the host (the foe authority).
+      if (this.left || !this.isHost) return;
+      this.handlers.onHit?.(data);
+    };
+    tblockAct.onMessage = (data) => {
+      if (this.left) return;
+      this.handlers.onTransient?.(data);
+    };
 
     room.onPeerJoin = (id) => {
       void this.sendNameFn(this.playerName, { target: id }).catch(() => {});
@@ -192,6 +265,28 @@ export class CoopSession {
   broadcastWorld(): void {
     if (this.left || !this.isHost) return;
     void this.sendWorldFn(this.getWorld()).catch(() => {});
+  }
+
+  /** Host only: broadcast the current foe snapshots to all peers (~15Hz). */
+  sendFoes(snaps: FoeSnapMsg[]): void {
+    if (!this.left && this.isHost) void this.sendFoesFn(snaps).catch(() => {});
+  }
+
+  /** Broadcast a local combat action (swing / shot) to all peers. */
+  sendAction(a: ActionMsg): void {
+    if (!this.left) void this.sendActFn(a).catch(() => {});
+  }
+
+  /** Peer→host: report a hit on a foe to the host (the foe authority). No-op for
+   *  the host itself (it applies its own hits directly) or before a host is set. */
+  sendHit(h: HitMsg): void {
+    if (this.left || this.isHost || !this.hostId) return;
+    void this.sendHitFn(h, { target: this.hostId }).catch(() => {});
+  }
+
+  /** Broadcast a transient (non-persisted) terrain change (mining) to all peers. */
+  sendTransient(b: BlockMsg): void {
+    if (!this.left) void this.sendTblockFn(b).catch(() => {});
   }
 
   setName(name: string): void {

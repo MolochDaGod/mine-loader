@@ -126,6 +126,17 @@ type FoeState =
   | "stagger"
   | "dead";
 
+/** Index↔name map for compact co-op foe snapshots (FoeSnapshot.st). */
+const FOE_STATES: FoeState[] = [
+  "idle",
+  "chase",
+  "windup",
+  "strike",
+  "recover",
+  "stagger",
+  "dead",
+];
+
 /** Runtime combat agent built on enterPlay from procedural patrols + authored
  *  enemy/boss NPCs. References an existing holder/node (never owns geometry). */
 interface Foe {
@@ -218,6 +229,46 @@ export interface RemoteBlockEdit {
   y: number;
   z: number;
   type: string | null;
+}
+
+/** Host-authority snapshot of one foe, broadcast to peers each tick. Indexed by
+ *  `i` — the foe's position in the (deterministic, shared-world) foes array, so
+ *  the same index resolves to the same entity on every client. Defined here (not
+ *  imported from coop.ts) so the engine module graph stays networking-free. */
+export interface FoeSnapshot {
+  i: number;
+  x: number;
+  y: number;
+  z: number;
+  ry: number;
+  hp: number;
+  /** FoeState code — see FOE_STATES. */
+  st: number;
+  /** boss stage. */
+  stg: number;
+  /** isBoss. */
+  bz: boolean;
+}
+
+/** A transient play-mode action broadcast for visuals (and host-side damage via
+ *  the separate hit report). melee → swing clip; shoot → bow clip + visual bolt. */
+export type CoopAction =
+  | { kind: "melee" }
+  | {
+      kind: "shoot";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+    };
+
+/** Peer→host report: the peer landed `dmg` on foe index `i`. The host (foe
+ *  authority) applies the damage and re-broadcasts the resulting foe state. */
+export interface CoopHit {
+  i: number;
+  dmg: number;
 }
 
 // Distinct tint for other players' avatars so they read as "not me".
@@ -963,6 +1014,22 @@ export class VoxelEngine {
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
+  // ---- co-op combat sync ----
+  // When this client is a non-host peer in a session, the host owns foe AI /
+  // positions / hp / death; the local foe sim is replaced by host snapshots and
+  // local hits are reported to the host instead of applied directly.
+  private coopActive = false;
+  private coopHost = false;
+  // latest host-broadcast foe snapshots, keyed by foe index (see applyRemoteFoes).
+  private remoteFoeStates = new Map<number, FoeSnapshot>();
+  // visual-only bolts spawned from other players' shoot actions — no damage
+  // (the shooter's own client + the host own the real hit/damage). Share the
+  // projGeo/projMat (detach only, never dispose per-shot).
+  private coopProjectiles: {
+    mesh: THREE.Mesh;
+    vel: THREE.Vector3;
+    life: number;
+  }[] = [];
   // recoverable bolts dropped where spent shots land; walking over one restocks
   // a bolt. Meshes share one geo/material (detach only, never dispose per-drop).
   private boltDrops: { mesh: THREE.Mesh; life: number }[] = [];
@@ -1082,6 +1149,15 @@ export class VoxelEngine {
   /** A persistent block edit was made locally (editor) — co-op relays it to peers.
    *  Suppressed while applying a remote edit so edits never echo back. */
   onBlockEdit?: (e: RemoteBlockEdit) => void;
+  /** A transient (non-persisted) Play-mode block change (mining) — co-op relays
+   *  it so terrain edits show for everyone without being saved to the scene. */
+  onCoopTransient?: (e: RemoteBlockEdit) => void;
+  /** A local Play-mode combat action (swing / shot) — co-op relays it so other
+   *  players see the attack animation + a visual projectile. */
+  onCoopAction?: (a: CoopAction) => void;
+  /** A hit this (peer) client landed on a foe — relayed to the host, the foe
+   *  authority, which applies the damage and re-broadcasts the foe state. */
+  onCoopHit?: (h: CoopHit) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -3715,6 +3791,8 @@ export class VoxelEngine {
 
     // co-op: build/advance other players' avatars toward their latest transform
     this.updateRemoteAvatars(dt);
+    // co-op: advance visual-only bolts from other players' shots
+    this.updateCoopProjectiles(dt);
 
     // advance short-lived impact FX (trap bursts / weapon-hit sparks). Ticked
     // here so they finish smoothly regardless of on-foot vs. boat play.
@@ -5406,6 +5484,8 @@ export class VoxelEngine {
     this.aimingFoe = false;
     this.adsActive = false;
     this.clearProjectiles();
+    this.clearCoopProjectiles();
+    this.remoteFoeStates.clear();
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     this.camDistCur = this.camDist;
@@ -5441,6 +5521,8 @@ export class VoxelEngine {
     this.aimingFoe = false;
     this.adsActive = false;
     this.clearProjectiles();
+    this.clearCoopProjectiles();
+    this.remoteFoeStates.clear();
     this.clearBoltDrops();
     this.clearTraps();
     this.clearFx();
@@ -6172,6 +6254,210 @@ export class VoxelEngine {
     if (this.bossRing) this.bossRing.visible = false;
   }
 
+  /* =====================================================
+     CO-OP COMBAT SYNC (host-authority foes + relayed actions)
+  ===================================================== */
+
+  /** True when this client is a co-op session member that is NOT the host — i.e.
+   *  it must render the host's foe state rather than run its own foe AI. */
+  private get coopIsPeer(): boolean {
+    return this.coopActive && !this.coopHost;
+  }
+
+  /** Set this client's co-op role. `active` toggles co-op sync on/off; `isHost`
+   *  marks this client as the foe authority. Called by the co-op hook on session
+   *  start/leave. Clearing it also drops any buffered host foe snapshots. */
+  setCoopRole(active: boolean, isHost: boolean): void {
+    this.coopActive = active;
+    this.coopHost = isHost;
+    if (!active || isHost) this.remoteFoeStates.clear();
+  }
+
+  /** Host → peers: a compact snapshot of every live foe (pos / facing / hp /
+   *  state / boss stage). Indexed by the foe's array position so it resolves to
+   *  the same deterministic entity on every client. Empty unless in Play mode. */
+  getFoeSnapshots(): FoeSnapshot[] {
+    if (this.mode !== "play") return [];
+    const out: FoeSnapshot[] = [];
+    for (let i = 0; i < this.foes.length; i++) {
+      const f = this.foes[i];
+      if (!f.holder.visible) continue;
+      out.push({
+        i,
+        x: f.holder.position.x,
+        y: f.holder.position.y,
+        z: f.holder.position.z,
+        ry: f.holder.rotation.y,
+        hp: f.hp,
+        st: Math.max(0, FOE_STATES.indexOf(f.state)),
+        stg: f.stage,
+        bz: f.isBoss,
+      });
+    }
+    return out;
+  }
+
+  /** Peer: receive the host's latest foe snapshots. Replaces the buffer wholesale
+   *  so foes the host no longer reports (e.g. fully sunk corpses) stop updating. */
+  applyRemoteFoes(snaps: FoeSnapshot[]): void {
+    if (this.disposed || !this.coopIsPeer) return;
+    this.remoteFoeStates.clear();
+    for (const s of snaps) this.remoteFoeStates.set(s.i, s);
+  }
+
+  /** Peer per-frame: drive local foe holders toward the host's snapshots
+   *  (smoothed pos/facing) and fire the matching clips on state transitions.
+   *  Does NOT tick the animator — humanoids are ticked centrally in animate(). */
+  private applyRemoteFoeStates(dt: number): void {
+    const k = Math.min(1, dt * 12);
+    for (let i = 0; i < this.foes.length; i++) {
+      const f = this.foes[i];
+      // dead foes sink + hide locally (mirrors the host) regardless of whether
+      // the host still reports them — its corpse stops broadcasting once hidden
+      if (f.state === "dead") {
+        f.deadT -= dt;
+        if (f.deadT < 0.6) f.holder.position.y -= dt * 0.5;
+        if (f.deadT <= 0) f.holder.visible = false;
+        continue;
+      }
+      const s = this.remoteFoeStates.get(i);
+      if (!s) continue;
+      f.holder.visible = true;
+      f.holder.position.x += (s.x - f.holder.position.x) * k;
+      f.holder.position.y += (s.y - f.holder.position.y) * k;
+      f.holder.position.z += (s.z - f.holder.position.z) * k;
+      f.holder.rotation.y = this.lerpAngle(f.holder.rotation.y, s.ry, k);
+      f.hp = s.hp;
+      f.stage = s.stg;
+      const ns = FOE_STATES[s.st] ?? "idle";
+      if (ns !== f.state) {
+        this.driveRemoteFoeAnim(f, ns);
+        if (ns === "dead") f.deadT = f.animator ? 2.2 : 1.4;
+        f.state = ns;
+      }
+    }
+  }
+
+  /** Pick the clip for a peer-rendered foe's new state (transition-driven). */
+  private driveRemoteFoeAnim(f: Foe, ns: FoeState): void {
+    if (!f.animator) return;
+    switch (ns) {
+      case "dead":
+        f.animator.playOnce("Death", { hold: true, fade: 0.15 });
+        break;
+      case "stagger":
+        f.animator.playOnce(["Hit", "Stagger"], { fade: 0.08 });
+        break;
+      case "windup":
+        this.playFoeAttack(f);
+        break;
+      case "chase":
+        f.animator.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+        break;
+      case "strike":
+        // covered by the windup attack clip — keep it playing
+        break;
+      default:
+        f.animator.setBase("Idle");
+        break;
+    }
+  }
+
+  /** Host: a peer reported landing `dmg` on foe `h.i`. The host is the foe
+   *  authority, so it applies the damage (and re-broadcasts the result). */
+  applyRemoteHit(h: CoopHit): void {
+    if (this.disposed || this.coopIsPeer) return;
+    const f = this.foes[h.i];
+    if (!f || f.state === "dead") return;
+    this.damageFoe(f, h.dmg);
+  }
+
+  /** Any client: render another player's relayed combat action — a swing clip on
+   *  their avatar, or a bow pose + a visual (non-damaging) bolt for a shot. */
+  applyRemoteAction(id: string, a: CoopAction): void {
+    if (this.disposed) return;
+    const r = this.remoteAvatars.get(id);
+    if (a.kind === "melee") {
+      r?.animator?.playOnce(["SwordAttack", "GreatSword", "Punch"], {
+        fit: ATTACK_DUR,
+        fade: 0.08,
+      });
+      return;
+    }
+    // shoot: bow pose on the avatar + a purely visual bolt that everyone sees
+    r?.animator?.playOnce(["BowDraw", "MagicCast", "SwordAttack", "Punch"], {
+      fit: 0.5,
+      fade: 0.08,
+    });
+    this.spawnVisualProjectile(a.ox, a.oy, a.oz, a.dx, a.dy, a.dz);
+  }
+
+  /** Spawn a non-damaging tracer bolt (shares the projectile geo/material) so a
+   *  remote player's shot is visible. Advanced + culled in updateCoopProjectiles. */
+  private spawnVisualProjectile(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+  ): void {
+    if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
+    if (!this.projMat)
+      this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
+    const dir = new THREE.Vector3(dx, dy, dz);
+    if (dir.lengthSq() < 1e-6) return;
+    dir.normalize();
+    const mesh = new THREE.Mesh(this.projGeo, this.projMat);
+    mesh.position.set(ox, oy, oz);
+    mesh.renderOrder = 998;
+    this.scene.add(mesh);
+    this.coopProjectiles.push({
+      mesh,
+      vel: dir.multiplyScalar(PROJ_SPEED),
+      life: 2.5,
+    });
+  }
+
+  /** Advance the visual-only co-op bolts; expire by terrain hit / lifetime.
+   *  Meshes share cached geo/material — detach only, never dispose per-shot. */
+  private updateCoopProjectiles(dt: number): void {
+    if (this.coopProjectiles.length === 0) return;
+    for (let i = this.coopProjectiles.length - 1; i >= 0; i--) {
+      const p = this.coopProjectiles[i];
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.life -= dt;
+      let hit = p.life <= 0;
+      if (!hit) {
+        const px = Math.round(p.mesh.position.x);
+        const pz = Math.round(p.mesh.position.z);
+        if (p.mesh.position.y <= this.surfaceY(px, pz) + 0.1) hit = true;
+        else if (this.solidAtCell(px, Math.round(p.mesh.position.y), pz))
+          hit = true;
+      }
+      if (hit) {
+        this.scene.remove(p.mesh);
+        this.coopProjectiles.splice(i, 1);
+      }
+    }
+  }
+
+  /** Detach all visual co-op bolts (shared geo/material survive). */
+  private clearCoopProjectiles(): void {
+    for (const p of this.coopProjectiles) this.scene.remove(p.mesh);
+    this.coopProjectiles = [];
+  }
+
+  /** Apply a peer's transient (non-persisted) Play-mode terrain change — mining.
+   *  Mutates + remeshes the cell but never writes it to the saved scene. */
+  applyRemoteTransient(e: RemoteBlockEdit): void {
+    if (this.disposed) return;
+    if (e.y < WORLD_FLOOR || e.y > 255) return;
+    this.mutateCell(e.x, e.y, e.z, e.type);
+    for (const [tox, toz] of this.tileOriginsForCell(e.x, e.z))
+      this.remeshTile(tox, toz);
+  }
+
   /** True if nothing in the terrain blocks a straight sight-line from (ax,az) to
    *  (bx,bz). Samples surface heights along the ray against a linearly-interpolated
    *  eye-height line, so a foe behind a hill or wall can't "see" the player. */
@@ -6246,6 +6532,12 @@ export class VoxelEngine {
 
   private updateFoes(dt: number) {
     if (this.foes.length === 0) return;
+    // co-op peers don't run foe AI — the host is the foe authority. Render its
+    // last-broadcast snapshots (lerp pos/face, drive clips) and bail.
+    if (this.coopIsPeer) {
+      this.applyRemoteFoeStates(dt);
+      return;
+    }
     const px = this.playPos.x;
     const pz = this.playPos.z;
     let bossTelegraphing = false;
@@ -6487,6 +6779,8 @@ export class VoxelEngine {
     // a mining tool (pickaxe/shovel/axe) gathers the block under the crosshair
     // on the same swing — combat weapons leave the world intact.
     if (this.isMiningTool()) this.tryMineBlock();
+    // co-op: let other players see the swing animation
+    if (this.coopActive) this.onCoopAction?.({ kind: "melee" });
     // the swing is loud — nearby foes notice and start investigating
     this.wakeFoes(this.playPos.x, this.playPos.z, 14);
     this.emitCombat(true);
@@ -6551,6 +6845,8 @@ export class VoxelEngine {
     this.mutateCell(x, y, z, null);
     for (const [tox, toz] of this.tileOriginsForCell(x, z))
       this.remeshTile(tox, toz);
+    // co-op: mirror the (non-persisted) terrain change for everyone
+    if (this.coopActive) this.onCoopTransient?.({ x, y, z, type: null });
     const drops = rollBlockDrops(type);
     if (drops.length) this.onLoot?.(drops);
     return true;
@@ -6560,8 +6856,10 @@ export class VoxelEngine {
   private applyMeleeHit() {
     const fwd = this.aimForward();
     const dmg = this.weaponDamage();
+    const peer = this.coopIsPeer;
     let landed = false;
-    for (const f of this.foes) {
+    for (let i = 0; i < this.foes.length; i++) {
+      const f = this.foes[i];
       if (f.state === "dead") continue;
       const dx = f.holder.position.x - this.playPos.x;
       const dz = f.holder.position.z - this.playPos.z;
@@ -6571,7 +6869,19 @@ export class VoxelEngine {
         const dot = (dx / dist) * fwd.x + (dz / dist) * fwd.z;
         if (dot < ATTACK_ARC) continue;
       }
-      this.damageFoe(f, dmg);
+      if (peer) {
+        // peers aren't the foe authority: report the hit to the host (which
+        // applies damage + re-broadcasts) and just play a local impact spark.
+        this.onCoopHit?.({ i, dmg });
+        this.spawnHitFx(
+          f.holder.position.x,
+          f.holder.position.y + 1.0,
+          f.holder.position.z,
+          Math.max(0.18, Math.min(1, dmg / 30)),
+        );
+      } else {
+        this.damageFoe(f, dmg);
+      }
       landed = true;
     }
     // one impact sound per connecting swing, meatier for heavier weapons
@@ -6614,6 +6924,17 @@ export class VoxelEngine {
       fade: 0.08,
     });
     this.heldRecoilT = RECOIL_DUR;
+    // co-op: let other players see the shot (bow pose + a visual bolt)
+    if (this.coopActive)
+      this.onCoopAction?.({
+        kind: "shoot",
+        ox: mesh.position.x,
+        oy: mesh.position.y,
+        oz: mesh.position.z,
+        dx: dir.x,
+        dy: dir.y,
+        dz: dir.z,
+      });
     this.wakeFoes(this.playPos.x, this.playPos.z, 16);
     this.emitCombat(true);
   }
@@ -6628,14 +6949,27 @@ export class VoxelEngine {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = false;
-      for (const f of this.foes) {
+      for (let fi = 0; fi < this.foes.length; fi++) {
+        const f = this.foes[fi];
         if (f.state === "dead") continue;
         const dx = f.holder.position.x - p.mesh.position.x;
         const dy = f.holder.position.y + 1.0 - p.mesh.position.y;
         const dz = f.holder.position.z - p.mesh.position.z;
         const r = f.isBoss ? 2.4 : 1.1;
         if (dx * dx + dy * dy + dz * dz < r * r) {
-          this.damageFoe(f, p.dmg);
+          if (this.coopIsPeer) {
+            // peers report the hit to the host (foe authority) instead of
+            // applying damage; spark + sound stay local for instant feedback.
+            this.onCoopHit?.({ i: fi, dmg: p.dmg });
+            this.spawnHitFx(
+              f.holder.position.x,
+              f.holder.position.y + 1.0,
+              f.holder.position.z,
+              Math.max(0.18, Math.min(1, p.dmg / 30)),
+            );
+          } else {
+            this.damageFoe(f, p.dmg);
+          }
           this.playHitSfx(Math.min(1, p.dmg / 30));
           hit = true;
           break;
@@ -7692,6 +8026,7 @@ export class VoxelEngine {
       this.lockMarker = null;
     }
     this.clearProjectiles();
+    this.clearCoopProjectiles();
     this.projGeo?.dispose();
     this.projMat?.dispose();
     this.projGeo = null;

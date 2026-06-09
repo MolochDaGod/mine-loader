@@ -734,3 +734,93 @@ describe("VoxelEngine armor damage reduction", () => {
     expect(snapshot!.defense).toBe(7);
   });
 });
+
+type CoopTestHooks = {
+  foes: ReturnType<typeof fakeFoe>[];
+  playPos: THREE.Vector3;
+  playDead: boolean;
+  applyMeleeHit: () => void;
+  updateFoes: (dt: number) => void;
+};
+function coopHooks(engine: VoxelEngine): CoopTestHooks {
+  return engine as unknown as CoopTestHooks;
+}
+
+describe("VoxelEngine co-op combat sync", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("a peer renders the host's foe snapshot instead of running its own AI", () => {
+    engine.setCoopRole(true, false); // co-op peer
+    const c = coopHooks(engine);
+    const foe = fakeFoe(5, 5);
+    foe.state = "idle";
+    c.foes.push(foe);
+    // host says this foe is now chasing, several blocks away
+    engine.applyRemoteFoes([
+      { i: 0, x: 10, y: 0, z: 5, ry: 0, hp: 80, st: 1, stg: 1, bz: false },
+    ]);
+    // one frame: updateFoes routes to the remote-render path for peers
+    c.updateFoes(0.05);
+    // position lerps toward the host's snapshot (not driven by local AI)
+    expect(foe.holder.position.x).toBeGreaterThan(5);
+    expect(foe.holder.position.x).toBeLessThan(10);
+    // state + hp adopt the host's authority
+    expect(foe.state).toBe("chase");
+    expect(foe.hp).toBe(80);
+  });
+
+  it("a peer reports melee hits to the host instead of applying damage", () => {
+    engine.setCoopRole(true, false); // co-op peer
+    const hits: { i: number; dmg: number }[] = [];
+    engine.onCoopHit = (h) => hits.push(h);
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playPos.set(5, 0, 5);
+    const foe = fakeFoe(5, 5); // co-located → inside the melee cone
+    c.foes.push(foe);
+    c.applyMeleeHit();
+    // the hit is reported to the host (the foe authority)…
+    expect(hits.length).toBe(1);
+    expect(hits[0].i).toBe(0);
+    expect(hits[0].dmg).toBeGreaterThan(0);
+    // …and NOT applied locally — the peer never damages its own foes
+    expect(foe.hp).toBe(foe.maxHp);
+  });
+
+  it("the host applies a peer's relayed hit to the foe", () => {
+    engine.setCoopRole(true, true); // co-op host (foe authority)
+    const c = coopHooks(engine);
+    const foe = fakeFoe(5, 5, 100);
+    c.foes.push(foe);
+    engine.applyRemoteHit({ i: 0, dmg: 30 });
+    expect(foe.hp).toBe(70);
+  });
+
+  it("the host snapshots only live foes for broadcast", () => {
+    engine.setCoopRole(true, true);
+    const c = coopHooks(engine);
+    const alive = fakeFoe(2, 2, 50);
+    const dead = fakeFoe(8, 8, 0);
+    dead.holder.visible = false; // a sunk corpse is no longer broadcast
+    c.foes.push(alive, dead);
+    const snaps = engine.getFoeSnapshots();
+    expect(snaps.length).toBe(1);
+    expect(snaps[0].i).toBe(0);
+    expect(snaps[0].hp).toBe(50);
+  });
+});

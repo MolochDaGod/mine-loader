@@ -7,10 +7,15 @@ import {
   type CoopStatus,
   type WorldSnapshot,
 } from "@/lib/coop";
-import type { VoxelEngine, RemoteBlockEdit } from "@/lib/voxelEngine";
+import type {
+  VoxelEngine,
+  RemoteBlockEdit,
+  CoopAction,
+  CoopHit,
+} from "@/lib/voxelEngine";
 import { emptyScene } from "@/lib/editorTypes";
 
-const STATE_HZ = 15; // transform broadcast rate
+const STATE_HZ = 15; // transform + foe-snapshot broadcast rate
 
 export interface CoopPeer {
   id: string;
@@ -44,6 +49,12 @@ export interface UseCoopApi {
   /** Host-only: re-broadcast the current world to all peers (after regenerate /
    *  time-of-day change) so joiners re-sync. No-op when not hosting. */
   broadcastWorld: () => void;
+  /** Relay a transient mining edit to peers (wired to engine.onCoopTransient). */
+  relayTransient: (e: RemoteBlockEdit) => void;
+  /** Relay a local combat action to peers (wired to engine.onCoopAction). */
+  relayAction: (a: CoopAction) => void;
+  /** Relay a foe hit to the host (wired to engine.onCoopHit). */
+  relayHit: (h: CoopHit) => void;
 }
 
 export function useCoop(opts: UseCoopOptions): UseCoopApi {
@@ -72,7 +83,9 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     stopInterval();
     sessionRef.current?.leave();
     sessionRef.current = null;
-    optsRef.current.getEngine()?.resetRemotePlayers();
+    const eng = optsRef.current.getEngine();
+    eng?.resetRemotePlayers();
+    eng?.setCoopRole(false, false);
     setStatus("offline");
     setIsHost(false);
     setCode(null);
@@ -135,6 +148,18 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
             onWorld: (snap, isUpdate) => {
               optsRef.current.onAdoptWorld(snap, isUpdate);
             },
+            onFoes: (snaps) => {
+              optsRef.current.getEngine()?.applyRemoteFoes(snaps);
+            },
+            onAct: (id, a) => {
+              optsRef.current.getEngine()?.applyRemoteAction(id, a);
+            },
+            onHit: (h) => {
+              optsRef.current.getEngine()?.applyRemoteHit(h);
+            },
+            onTransient: (b) => {
+              optsRef.current.getEngine()?.applyRemoteTransient(b);
+            },
           },
         });
       } catch {
@@ -147,12 +172,16 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
       setIsHost(asHost);
       setCode(normalized);
       setStatus("connecting");
+      // mark our co-op role so the engine knows whether to run foe AI (host) or
+      // render the host's foe snapshots (peer).
+      optsRef.current.getEngine()?.setCoopRole(true, asHost);
 
-      // broadcast our transform at a fixed rate
+      // broadcast our transform — and, as host, the foe snapshots — at a fixed rate
       intervalRef.current = setInterval(() => {
         const eng = optsRef.current.getEngine();
         if (!eng) return;
         session.sendState(eng.getLocalPlayerState());
+        if (asHost) session.sendFoes(eng.getFoeSnapshots());
       }, 1000 / STATE_HZ);
 
       return true;
@@ -177,6 +206,18 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
 
   const broadcastWorld = useCallback(() => {
     sessionRef.current?.broadcastWorld();
+  }, []);
+
+  const relayTransient = useCallback((e: RemoteBlockEdit) => {
+    sessionRef.current?.sendTransient(e);
+  }, []);
+
+  const relayAction = useCallback((a: CoopAction) => {
+    sessionRef.current?.sendAction(a);
+  }, []);
+
+  const relayHit = useCallback((h: CoopHit) => {
+    sessionRef.current?.sendHit(h);
   }, []);
 
   // push name changes to the live session
@@ -204,5 +245,8 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     leave,
     relayBlock,
     broadcastWorld,
+    relayTransient,
+    relayAction,
+    relayHit,
   };
 }
