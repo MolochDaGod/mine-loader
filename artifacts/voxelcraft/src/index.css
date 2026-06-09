@@ -440,6 +440,14 @@
     50% { transform: translateY(-2px); }
   }
 
+  /* Crafting success: the "+N" yield label floats up and fades. */
+  @keyframes craftpop {
+    0% { transform: translateY(4px) scale(0.9); opacity: 0; }
+    20% { transform: translateY(0) scale(1.1); opacity: 1; }
+    70% { transform: translateY(-6px) scale(1); opacity: 1; }
+    100% { transform: translateY(-16px) scale(1); opacity: 0; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .btn-pop,
     .btn-pop:hover,

@@ -30,3 +30,12 @@ it adds a bolt back.
 - `countBolts` / `withBoltCount` (in `items.ts`) are the only safe way to read/set
   the bolt count — `withBoltCount` collapses duplicate bolt slots and keeps an
   empty quiver slot at zero.
+
+**Crafting restock (the only way to *grow* the stock):**
+- Bolts can be crafted from materials (`craftBolts`/`canCraftBolts`/`BOLT_RECIPE`
+  in `items.ts`) via a button in `InventoryPanel`. Crafting mutates the React
+  inventory only — no engine call is needed because the InventoryPanel renders
+  *only outside Play mode*, so the new count is picked up by the existing
+  `setAmmo(countBolts(inventory))` seeding on the next enterPlay. Don't try to
+  craft during Play (panel isn't shown there); if that ever changes, the engine's
+  `playAmmo` is the live authority and would clobber a React-side craft.

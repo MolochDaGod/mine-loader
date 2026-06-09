@@ -50,6 +50,48 @@ export function countBolts(inv: InventoryItem[]): number {
   return inv.reduce((n, it) => (it.id === BOLT_ITEM_ID ? n + it.count : n), 0);
 }
 
+/** Total count of a given item id across all inventory slots. */
+export function countItem(inv: InventoryItem[], id: string): number {
+  return inv.reduce((n, it) => (it.id === id ? n + it.count : n), 0);
+}
+
+/** Bolt crafting recipe: a wooden shaft (oak log) + a hard tip (stone) yield a
+ *  stack of bolts. Inputs are validated against the inventory before crafting. */
+export const BOLT_RECIPE: { id: string; name: string; emoji: string; count: number }[] = [
+  { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 1 },
+  { id: "stone", name: "Stone", emoji: "🪨", count: 1 },
+];
+
+/** Number of bolts produced by one craft of BOLT_RECIPE. */
+export const BOLT_CRAFT_YIELD = 6;
+
+/** True when the inventory holds every input the bolt recipe requires. */
+export function canCraftBolts(inv: InventoryItem[]): boolean {
+  return BOLT_RECIPE.every((r) => countItem(inv, r.id) >= r.count);
+}
+
+/** Consume the bolt recipe inputs and add BOLT_CRAFT_YIELD bolts. Returns the
+ *  inventory unchanged when the inputs are missing. Input stacks that hit zero
+ *  are dropped; the crafted bolts fold into the existing quiver slot via
+ *  withBoltCount (which also collapses duplicate bolt slots). */
+export function craftBolts(inv: InventoryItem[]): InventoryItem[] {
+  if (!canCraftBolts(inv)) return inv;
+  const need = new Map(BOLT_RECIPE.map((r) => [r.id, r.count] as const));
+  const next: InventoryItem[] = [];
+  for (const it of inv) {
+    const remaining = need.get(it.id) ?? 0;
+    if (remaining > 0) {
+      const take = Math.min(remaining, it.count);
+      need.set(it.id, remaining - take);
+      const left = it.count - take;
+      if (left > 0) next.push({ ...it, count: left });
+    } else {
+      next.push(it);
+    }
+  }
+  return withBoltCount(next, countBolts(next) + BOLT_CRAFT_YIELD);
+}
+
 /** Return a new inventory with the player's bolt count set to `count`. Updates
  *  the existing bolt slot (folding any extras into it) or appends one if none
  *  exists. The quiver slot is kept even at zero so the HUD/inventory still
