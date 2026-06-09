@@ -2,4 +2,5 @@
 - [Voxel crossbow ammo](voxel-ammo.md) — bolts are real inventory; engine is play-time authority, seeded via setAmmo before setMode, mirrored back via onCombat; no passive regen.
 - [Voxel audio + impact FX](voxel-audio-fx.md) — synth WebAudio (resume in enterPlay) + particle/flash FX; damageFoe is the single hit-reaction hook for all damage sources.
 - [Voxel forge + playPaused](voxel-forge-pause.md) — pausing Play needs guards in ALL input/sim paths (kbd+mouse+pointerup+updatePlay) + reset in enterPlay/exitPlay; VITE_ASSET_BASE_URL routes all asset fetches.
+- [Vitest React.act failure](vitest-node-env.md) — env sets NODE_ENV=production globally → React prod build has no `act`; pin `NODE_ENV=test` in each artifact's test script.
 - [API rate limit behind proxy](api-rate-limit-proxy.md) — api-server must set `trust proxy` or per-IP limiters bucket all Replit users together (mass 429s in prod).
