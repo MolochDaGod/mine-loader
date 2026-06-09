@@ -4,7 +4,7 @@ import { getSharedWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import { parseWorldFile, type WorldFile } from "@/lib/worldShare";
 import { Button } from "@/components/ui/button";
-import grudgeLogo from "@assets/f394bd62-f39d-4f18-a640-f83e6dc8415f_1780968124150.png";
+import grudgeLogo from "@/assets/grudge-logo.png";
 
 export default function Login() {
   const { login } = useGame();

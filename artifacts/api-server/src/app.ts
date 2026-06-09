@@ -6,6 +6,11 @@ import { logger } from "./lib/logger";
 
 const app: Express = express();
 
+// Behind Replit's reverse proxy: trust the forwarded headers so `req.ip` reflects
+// the real client IP. Without this, every request appears to come from the proxy
+// and the per-IP rate limiters (npc/worlds) would throttle ALL users together.
+app.set("trust proxy", true);
+
 app.use(
   pinoHttp({
     logger,
