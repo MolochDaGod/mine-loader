@@ -286,6 +286,64 @@ const rollDef = (d: LootDef): LootStack => ({
   ...(d.model ? { model: d.model } : {}),
 });
 
+/* =====================================================
+   BLOCK GATHERING (mining → materials)
+   Breaking a block in Play mode yields crafting materials, closing the
+   crafting economy (otherwise materials only come from chests/start kit).
+   The drop table is plain data + a pure roller so it's unit-testable.
+===================================================== */
+
+/** A single possible material yield from breaking a block. */
+export interface BlockDrop {
+  /** material id granted (a key in MATERIALS) */
+  id: string;
+  /** probability 0..1 that this drop rolls at all */
+  chance: number;
+  /** inclusive count range granted when it rolls */
+  min: number;
+  max: number;
+}
+
+/** Data-driven block → material drop table. Breaking one of these block types
+ *  (the raw engine block ids returned by the terrain lookup) rolls each listed
+ *  drop. Block types absent here yield nothing — dirt/grass/snow are just
+ *  terrain. "deep" is the underground bedrock-band stone where the scarce ores
+ *  (iron/gold/diamond) are found, so the underground realm is the place to mine
+ *  rarer materials. Tree trunks ("log"/"pinelog") give wood (oak_log). */
+export const BLOCK_DROPS: Record<string, BlockDrop[]> = {
+  stone: [{ id: "stone", chance: 1, min: 1, max: 1 }],
+  deep: [
+    { id: "stone", chance: 1, min: 1, max: 1 },
+    { id: "iron_ingot", chance: 0.22, min: 1, max: 2 },
+    { id: "gold_ingot", chance: 0.08, min: 1, max: 1 },
+    { id: "diamond", chance: 0.03, min: 1, max: 1 },
+  ],
+  log: [{ id: "oak_log", chance: 1, min: 1, max: 2 }],
+  pinelog: [{ id: "oak_log", chance: 1, min: 1, max: 2 }],
+  sand: [{ id: "sand", chance: 1, min: 1, max: 1 }],
+};
+
+/** Roll the materials dropped by breaking `blockType`. Pure: accepts an optional
+ *  rng (defaults to Math.random) so tests can pin the outcome. Returns the
+ *  LootStacks to fold into the inventory — empty when the block drops nothing. */
+export function rollBlockDrops(
+  blockType: string,
+  rng: () => number = Math.random,
+): LootStack[] {
+  const table = BLOCK_DROPS[blockType];
+  if (!table) return [];
+  const out: LootStack[] = [];
+  for (const d of table) {
+    if (rng() >= d.chance) continue;
+    const span = Math.max(0, d.max - d.min);
+    const count = d.min + Math.floor(rng() * (span + 1));
+    if (count <= 0) continue;
+    const m = MATERIALS[d.id] ?? { name: d.id, emoji: "📦" };
+    out.push({ id: d.id, name: m.name, emoji: m.emoji, count });
+  }
+  return out;
+}
+
 /** Roll the contents of a chest. Dungeon chests yield more bolts, more stacks,
  *  and a chance at a rarer tool than ordinary village chests. Always returns at
  *  least one stack so opening a chest is never empty. */

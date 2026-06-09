@@ -1,7 +1,12 @@
 import * as THREE from "three";
 import { CHARACTERS, PROPS, ANIMALS, TOOLS, getTemplate, instantiate } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
-import { rollChestLoot, reduceDamageByDefense, type LootStack } from "./items";
+import {
+  rollChestLoot,
+  rollBlockDrops,
+  reduceDamageByDefense,
+  type LootStack,
+} from "./items";
 import type { TrapSpec } from "./gameTypes";
 import {
   cloneScene,
@@ -31,6 +36,7 @@ const ATTACK_DUR = 0.42; // swing length (seconds)
 const ATTACK_HIT_AT = 0.18; // when in the swing the blow lands
 const ATTACK_CD = 0.12; // small gap after a swing before the next
 const ATTACK_REACH = 3.0; // melee range (world units)
+const MINE_REACH = 5.0; // how far a mining-tool swing can break a block
 const ATTACK_ARC = 0.45; // dot() threshold — how wide the swing cone is
 /* ---- third-person camera + ranged aiming (Play mode) ---- */
 const CAM_SHOULDER = 0.7; // lateral over-the-shoulder camera offset (third-person)
@@ -5727,9 +5733,76 @@ export class VoxelEngine {
       fit: ATTACK_DUR,
       fade: 0.08,
     });
+    // a mining tool (pickaxe/shovel/axe) gathers the block under the crosshair
+    // on the same swing — combat weapons leave the world intact.
+    if (this.isMiningTool()) this.tryMineBlock();
     // the swing is loud — nearby foes notice and start investigating
     this.wakeFoes(this.playPos.x, this.playPos.z, 14);
     this.emitCombat(true);
+  }
+
+  /** True when the held item is a gathering tool (pickaxe/shovel/axe). These
+   *  break terrain blocks on a swing; combat weapons (sword/mace/…) do not. */
+  private isMiningTool(): boolean {
+    const k = (this.heldKey ?? "").toLowerCase();
+    return (
+      k.includes("pickaxe") ||
+      k.includes("pick") ||
+      k.includes("shovel") ||
+      k.includes("axe")
+    );
+  }
+
+  /** Cast a short ray from the eye along the crosshair and return the first
+   *  solid terrain cell within `reach`, or null. Honest to the camera aim in
+   *  both first- and third-person (originates from the player eye, not the
+   *  orbiting camera, so reach is measured from the player). */
+  private raycastVoxel(
+    reach: number,
+  ): { x: number; y: number; z: number } | null {
+    if (!this.getBlockFn) return null;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    if (dir.lengthSq() < 1e-6) return null;
+    dir.normalize();
+    const ox = this.playPos.x,
+      oy = this.playPos.y + PLAYER_EYE,
+      oz = this.playPos.z;
+    const step = 0.1;
+    let px = NaN,
+      py = NaN,
+      pz = NaN;
+    for (let t = 0; t <= reach; t += step) {
+      const x = Math.floor(ox + dir.x * t);
+      const y = Math.floor(oy + dir.y * t);
+      const z = Math.floor(oz + dir.z * t);
+      if (x === px && y === py && z === pz) continue;
+      px = x;
+      py = y;
+      pz = z;
+      if (this.solidAtCell(x, y, z)) return { x, y, z };
+    }
+    return null;
+  }
+
+  /** Play-mode mining: break the first solid block under the crosshair within
+   *  reach, remesh the affected tiles, and emit its material drops to React via
+   *  onLoot. Returns true when a block was broken. */
+  private tryMineBlock(): boolean {
+    if (this.mode !== "play" || this.playDead || !this.getBlockFn) return false;
+    const hit = this.raycastVoxel(MINE_REACH);
+    if (!hit) return false;
+    const { x, y, z } = hit;
+    if (x < 0 || x >= this.genCHUNK || z < 0 || z >= this.genCHUNK) return false;
+    if (y < WORLD_FLOOR + 1) return false; // never carve the bedrock floor away
+    const type = this.getBlockFn(x, y, z);
+    if (!type) return false;
+    this.mutateCell(x, y, z, null);
+    for (const [tox, toz] of this.tileOriginsForCell(x, z))
+      this.remeshTile(tox, toz);
+    const drops = rollBlockDrops(type);
+    if (drops.length) this.onLoot?.(drops);
+    return true;
   }
 
   /** Apply the swing's hit to every foe inside the reach + arc cone (cleave). */

@@ -8,6 +8,9 @@ import {
   totalDefense,
   reduceDamageByDefense,
   materialItem,
+  rollBlockDrops,
+  BLOCK_DROPS,
+  MATERIALS,
 } from "./items";
 import type { ArmorSlot, InventoryItem } from "./gameTypes";
 
@@ -129,5 +132,58 @@ describe("reduceDamageByDefense", () => {
 
   it("always lands at least 1 against a positive hit", () => {
     expect(reduceDamageByDefense(2, 100)).toBe(1);
+  });
+});
+
+describe("rollBlockDrops", () => {
+  it("yields nothing for terrain with no drop table (dirt/grass)", () => {
+    expect(rollBlockDrops("dirt")).toEqual([]);
+    expect(rollBlockDrops("grass")).toEqual([]);
+    expect(rollBlockDrops("leaves:oak")).toEqual([]);
+    expect(rollBlockDrops("water")).toEqual([]);
+  });
+
+  it("always drops stone from a stone block", () => {
+    // rng() is only consulted for chance<1 drops and count spans; stone is a
+    // guaranteed single, so any rng gives exactly one stone.
+    const drops = rollBlockDrops("stone", () => 0);
+    expect(drops).toEqual([
+      { id: "stone", name: MATERIALS.stone.name, emoji: MATERIALS.stone.emoji, count: 1 },
+    ]);
+  });
+
+  it("drops oak_log (1-2) from a tree trunk", () => {
+    const log = rollBlockDrops("log", () => 0); // floor of span → min
+    expect(log).toHaveLength(1);
+    expect(log[0].id).toBe("oak_log");
+    expect(log[0].count).toBe(1);
+    const pine = rollBlockDrops("pinelog", () => 0.999); // top of span → max
+    expect(pine[0].id).toBe("oak_log");
+    expect(pine[0].count).toBe(2);
+  });
+
+  it("deep stone always gives stone and, on a lucky roll, ore too", () => {
+    // rng()=0 passes every chance gate (0 < chance) and floors every count.
+    const lucky = rollBlockDrops("deep", () => 0).map((d) => d.id);
+    expect(lucky).toEqual(["stone", "iron_ingot", "gold_ingot", "diamond"]);
+  });
+
+  it("deep stone gives only stone on an unlucky roll", () => {
+    // rng()=0.99 fails the ore chance gates (0.99 >= 0.22/0.08/0.03) but stone
+    // is guaranteed (chance 1, and 0.99 < 1).
+    const ids = rollBlockDrops("deep", () => 0.99).map((d) => d.id);
+    expect(ids).toEqual(["stone"]);
+  });
+
+  it("every drop id maps to a known crafting material", () => {
+    for (const [block, table] of Object.entries(BLOCK_DROPS)) {
+      for (const d of table) {
+        expect(MATERIALS[d.id], `${block} drops unknown material ${d.id}`).toBeDefined();
+        expect(d.chance).toBeGreaterThan(0);
+        expect(d.chance).toBeLessThanOrEqual(1);
+        expect(d.min).toBeGreaterThanOrEqual(1);
+        expect(d.max).toBeGreaterThanOrEqual(d.min);
+      }
+    }
   });
 });
