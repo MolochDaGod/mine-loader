@@ -136,7 +136,7 @@ describe("useGame container loot (atomic take)", () => {
     expect(iron?.count).toBe(3);
     expect(boltSlot?.count).toBe(boltsBefore + 8);
     // The blueprint is learned, not stuffed into the bag.
-    expect(saved.discovered).toContain("sword_diamond");
+    expect(saved.discovered ?? []).toContain("sword_diamond");
     expect(saved.inventory.find((it) => it.id.startsWith("blueprint:"))).toBeUndefined();
   });
 
@@ -154,6 +154,6 @@ describe("useGame container loot (atomic take)", () => {
     });
 
     const saved = loadSave("Tester")!;
-    expect(saved.discovered.filter((d) => d === "crossbow")).toHaveLength(1);
+    expect((saved.discovered ?? []).filter((d) => d === "crossbow")).toHaveLength(1);
   });
 });
