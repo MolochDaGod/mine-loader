@@ -20,3 +20,19 @@ for free.
 sub-holder. The procedural arm pose is reasoned, NOT WebGL-verified (headless
 tests have no GL context — same caveat as `HUMANOID_FACE_YAW`); re-check facing/fit
 in a real browser (enter Play, press V) and nudge the pose constants if it reads off.
+
+**Grip alignment (two gotchas that made tools float/clip):**
+1. Tool models are normalized vertical with the grip at their base (origin), but
+   the `heldToolHolder` defaults to (0,0,0) while the fist (arm's hand block) is at
+   ~(0.19,-0.18,-0.12) in heldHolder space — so a tool left at origin floats
+   up-LEFT of the fist. Anchor each tool's grip into the hand via per-tool
+   `pos` (see `heldGripFor()`).
+2. The rest-pose anim block already rotates the whole `heldHolder` (arm + tool) by
+   the big lower-right angle. `setHeldItem` must apply only a SMALL per-family grip
+   tilt to the tool, NOT re-apply that same pose rotation — doing so double-rotates
+   only the tool (the arm gets it once) and they diverge.
+**Why:** `heldGripFor(key)` returns `{pos,rot(deg),scale}` per family
+(sword/dagger/axe/pickaxe/shovel/heavy/bow/staff + generic). The crossbow is the
+exception: its procedural VM is tuned to the holder origin, so it bypasses
+`heldGripFor` and stays at (0,0,0). Exact degrees are still reasoned, not
+browser-verified — confirm in Play+V.

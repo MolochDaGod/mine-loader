@@ -3783,23 +3783,75 @@ export class VoxelEngine {
       // a newer setHeldItem ran while this template was loading — bail
       if (token !== this.heldToken) return;
       const inst = instantiate(def, tmpl);
-      // small view-model scale; angled so the tool reads in the lower-right,
-      // sitting in the hand (its origin coincides with heldHolder's origin)
-      inst.holder.scale.multiplyScalar(0.42);
+      // Each tool model is normalized to a vertical pose (handle/grip at its base,
+      // y=0, x/z centred), so its holder origin sits at the grip. We anchor that
+      // grip INTO the fist (the arm's hand block lives at ~(0.19,-0.18,-0.12) in
+      // heldHolder space) and apply only a small per-family grip tilt + scale —
+      // the big lower-right angling already comes from the rest pose on
+      // heldHolder, so we must NOT re-apply it here or the tool double-rotates.
+      const grip = this.heldGripFor(modelKey);
+      inst.holder.scale.multiplyScalar(grip.scale);
       inst.holder.rotation.set(
-        THREE.MathUtils.degToRad(8),
-        THREE.MathUtils.degToRad(-28),
-        THREE.MathUtils.degToRad(28),
+        THREE.MathUtils.degToRad(grip.rot[0]),
+        THREE.MathUtils.degToRad(grip.rot[1]),
+        THREE.MathUtils.degToRad(grip.rot[2]),
       );
+      inst.holder.position.set(grip.pos[0], grip.pos[1], grip.pos[2]);
       this.heldToolHolder.clear();
       this.heldToolHolder.add(inst.holder);
     });
   }
 
+  /** Per-family grip transform for a held tool's view-model: where in the fist
+   *  its grip sits (`pos`, in heldHolder space), a small grip tilt (`rot`, deg),
+   *  and a view-model `scale`. All tool models are normalized vertical with the
+   *  grip at their base (origin), so `pos` anchors that base into the hand block
+   *  (~0.19,-0.18,-0.12) and the tool extends up out of the fist. The rest pose
+   *  on heldHolder already angles the whole assembly into the lower-right, so the
+   *  tilts here are only fine adjustments (head lean/profile), never the big pose. */
+  private heldGripFor(key: string): {
+    pos: [number, number, number];
+    rot: [number, number, number];
+    scale: number;
+  } {
+    // grip anchored slightly into the fist (a touch forward into the fingers)
+    const pos: [number, number, number] = [0.18, -0.17, -0.16];
+    // sword family — blade up; lean the tip a little forward, off the face
+    if (
+      key.startsWith("sword_") ||
+      key === "knight_sword" ||
+      key === "saber" ||
+      key === "scimitar" ||
+      key === "falchion"
+    )
+      return { pos, rot: [-12, 0, 6], scale: 0.4 };
+    // short blade — bring it up bigger so it reads in the fist
+    if (key === "rondel_dagger")
+      return { pos: [0.18, -0.18, -0.16], rot: [-12, 0, 6], scale: 0.52 };
+    // axes — turn the head a touch so its profile shows
+    if (key.startsWith("axe_") || key === "battle_axe")
+      return { pos, rot: [-10, 10, 6], scale: 0.42 };
+    if (key.startsWith("pickaxe_"))
+      return { pos, rot: [-10, 8, 6], scale: 0.42 };
+    if (key.startsWith("shovel_"))
+      return { pos, rot: [-10, 6, 6], scale: 0.44 };
+    // heavy two-handers — keep them a bit smaller so they don't fill the screen
+    if (key === "war_maul" || key === "flail")
+      return { pos: [0.18, -0.16, -0.16], rot: [-8, 6, 6], scale: 0.36 };
+    // long shafts (bow/staff) — held more upright, smaller so the tip stays in view
+    if (key === "longbow")
+      return { pos: [0.16, -0.15, -0.18], rot: [2, 14, 4], scale: 0.34 };
+    if (key === "runed_staff")
+      return { pos: [0.16, -0.15, -0.18], rot: [-4, 0, 4], scale: 0.34 };
+    // generic fallback for any other tool
+    return { pos, rot: [-10, 4, 8], scale: 0.42 };
+  }
+
   /** Build the persistent first-person right arm/hand — a chunky voxel forearm
-   *  (sleeve) + hand block in our own palette, tucked into the lower-right so the
-   *  hand sits at heldHolder's origin (where the tool is parented). Returns a
-   *  group; geometry/materials are tracked in armDisposables for teardown. */
+   *  (sleeve) + hand block in our own palette, tucked into the lower-right. The
+   *  hand block lands at ~(0.19,-0.18,-0.12) in heldHolder space; held tools
+   *  anchor their grip to that point via `heldGripFor()`. Returns a group;
+   *  geometry/materials are tracked in armDisposables for teardown. */
   private buildFirstPersonArm(): THREE.Group {
     const g = new THREE.Group();
     const skin = new THREE.MeshStandardMaterial({
