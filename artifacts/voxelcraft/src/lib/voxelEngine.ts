@@ -45,6 +45,7 @@ const RANGED_CD = 0.45; // gap between ranged shots (seconds)
 const RANGED_AMMO_MAX = 12; // bolts a ranged weapon holds before running dry
 const RANGED_AMMO_REGEN = 0.9; // bolts regenerated per second (quiver refill)
 const PROJ_SPEED = 48; // projectile travel speed (units/sec)
+const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
 const DODGE_DUR = 0.4; // Q: roll length
@@ -843,6 +844,9 @@ export class VoxelEngine {
   // true while the held item is a ranged weapon (crossbow): left-click fires a
   // projectile (instead of melee) and the HUD shows the ammo/cooldown.
   private heldRanged = false;
+  // countdown that drives a small first-person draw/recoil kick on the crossbow
+  // view-model after each shot (seconds).
+  private heldRecoilT = 0;
   private projectiles: {
     mesh: THREE.Mesh;
     vel: THREE.Vector3;
@@ -4442,6 +4446,20 @@ export class VoxelEngine {
       if (this.playInWater) {
         anim.setBase(["Swim", "Walk", "Idle"]);
         nominal = 4;
+      } else if (this.heldRanged) {
+        // crossbow stance: overdraw aim pose while aiming/locked-on, a rifle run
+        // while moving, otherwise a relaxed weapon-ready idle. Falls back to the
+        // generic locomotion clips if the ranged clips aren't baked in.
+        if (this.adsActive || this.lockTarget) {
+          anim.setBase(["BowAim", "RifleIdle", "Idle"]);
+          nominal = 5;
+        } else if (sp2 > 0.6) {
+          anim.setBase(["RifleRun", "Run", "Walk"]);
+          nominal = sp2 > 45 ? 9 : 5;
+        } else {
+          anim.setBase(["RifleIdle", "BowAim", "Idle"]);
+          nominal = 5;
+        }
       } else if (sp2 > 45) {
         anim.setBase(["Run", "SwordRun", "Walk"]);
         nominal = 9;
@@ -4981,15 +4999,23 @@ export class VoxelEngine {
         this.heldBob += dt * (moving ? 9 : 0);
         const bobY = moving ? Math.sin(this.heldBob) * 0.015 : 0;
         const bobX = moving ? Math.cos(this.heldBob * 0.5) * 0.01 : 0;
+        // crossbow draw/recoil: a quick down-back kick that tilts the muzzle up
+        // and snaps the weapon toward the camera, easing back over RECOIL_DUR.
+        if (this.heldRecoilT > 0)
+          this.heldRecoilT = Math.max(0, this.heldRecoilT - dt);
+        const kick =
+          this.heldRecoilT > 0
+            ? Math.sin((this.heldRecoilT / RECOIL_DUR) * Math.PI)
+            : 0;
         this.heldHolder.rotation.set(
-          THREE.MathUtils.degToRad(8) - guard * 0.5,
+          THREE.MathUtils.degToRad(8) - guard * 0.5 - kick * 0.35,
           THREE.MathUtils.degToRad(-28) + guard * 0.4,
           THREE.MathUtils.degToRad(28),
         );
         this.heldHolder.position.set(
           0.32 + bobX - guard * 0.12,
-          -0.28 + bobY + guard * 0.12,
-          -0.6,
+          -0.28 + bobY + guard * 0.12 - kick * 0.04,
+          -0.6 + kick * 0.1,
         );
       }
     }
@@ -5591,11 +5617,13 @@ export class VoxelEngine {
       life: 2.5,
       dmg: RANGED_DMG,
     });
-    // cast pose on the avatar; the shot is loud — nearby foes investigate
-    this.playerAnimator?.playOnce(["MagicCast", "SwordAttack", "Punch"], {
+    // bow-draw/release pose on the avatar (falls back to a cast/swing if the
+    // ranged clips aren't baked in); also kick the first-person view-model.
+    this.playerAnimator?.playOnce(["BowDraw", "MagicCast", "SwordAttack", "Punch"], {
       fit: 0.5,
       fade: 0.08,
     });
+    this.heldRecoilT = RECOIL_DUR;
     this.wakeFoes(this.playPos.x, this.playPos.z, 16);
     this.emitCombat(true);
   }
