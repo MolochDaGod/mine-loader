@@ -58,6 +58,7 @@ const RANGED_COST = 14; // stamina per ranged shot
 const RANGED_CD = 0.45; // gap between ranged shots (seconds)
 const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
+const EQUIP_DUR = 0.26; // first-person equip dip length when the held item changes (s)
 const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
 const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishing
 const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
@@ -920,6 +921,16 @@ export class VoxelEngine {
   // procedural crossbow view-model (built once, reused) + its disposables.
   private crossbowVM: THREE.Group | null = null;
   private crossbowDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  // first-person right arm/hand (our own procedural voxel look) that holds the
+  // tool. A persistent child of heldHolder so it bobs/swings with the tool; the
+  // tool lives in a separate heldToolHolder that setHeldItem swaps without ever
+  // clearing the arm. Geometry/materials tracked for disposal.
+  private heldArm: THREE.Group | null = null;
+  private heldToolHolder: THREE.Group | null = null;
+  private armDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  // brief equip dip (seconds) played whenever the held item changes — the hand
+  // drops out of view and rises back with the new item.
+  private heldEquipT = 0;
 
   /* ---------- souls-style combat (Play mode) ---------- */
   private foes: Foe[] = [];
@@ -1042,6 +1053,12 @@ export class VoxelEngine {
     // render. Hidden until Play mode.
     this.heldHolder = new THREE.Group();
     this.heldHolder.visible = false;
+    // tool sits in its own sub-holder so swapping items never clears the arm
+    this.heldToolHolder = new THREE.Group();
+    this.heldHolder.add(this.heldToolHolder);
+    // persistent first-person arm/hand (our own voxel look)
+    this.heldArm = this.buildFirstPersonArm();
+    this.heldHolder.add(this.heldArm);
     this.camera.add(this.heldHolder);
 
     this.ambLight = new THREE.AmbientLight(0xffffff, 0.4);
@@ -3742,31 +3759,91 @@ export class VoxelEngine {
     if (modelKey === this.heldKey) return;
     this.heldKey = modelKey;
     this.heldRanged = meta?.ranged ?? modelKey === "crossbow";
+    // play a quick equip dip whenever the item actually changes
+    this.heldEquipT = EQUIP_DUR;
     const token = ++this.heldToken;
-    if (this.heldHolder) this.heldHolder.clear();
+    if (this.heldToolHolder) this.heldToolHolder.clear();
     if (!modelKey) return;
     // Ranged weapon has no asset file — build its view-model procedurally.
     if (modelKey === "crossbow") {
-      if (this.heldHolder) this.heldHolder.add(this.buildCrossbowViewModel());
+      if (this.heldToolHolder)
+        this.heldToolHolder.add(this.buildCrossbowViewModel());
       return;
     }
     const def = findModelDef(modelKey);
     if (!def) return;
     void getTemplate(def).then((tmpl) => {
-      if (this.disposed || !tmpl || !this.heldHolder || this.heldKey !== modelKey) return;
+      if (
+        this.disposed ||
+        !tmpl ||
+        !this.heldToolHolder ||
+        this.heldKey !== modelKey
+      )
+        return;
       // a newer setHeldItem ran while this template was loading — bail
       if (token !== this.heldToken) return;
       const inst = instantiate(def, tmpl);
-      // small view-model scale; angled so the tool reads in the lower-right
+      // small view-model scale; angled so the tool reads in the lower-right,
+      // sitting in the hand (its origin coincides with heldHolder's origin)
       inst.holder.scale.multiplyScalar(0.42);
       inst.holder.rotation.set(
         THREE.MathUtils.degToRad(8),
         THREE.MathUtils.degToRad(-28),
         THREE.MathUtils.degToRad(28),
       );
-      this.heldHolder.clear();
-      this.heldHolder.add(inst.holder);
+      this.heldToolHolder.clear();
+      this.heldToolHolder.add(inst.holder);
     });
+  }
+
+  /** Build the persistent first-person right arm/hand — a chunky voxel forearm
+   *  (sleeve) + hand block in our own palette, tucked into the lower-right so the
+   *  hand sits at heldHolder's origin (where the tool is parented). Returns a
+   *  group; geometry/materials are tracked in armDisposables for teardown. */
+  private buildFirstPersonArm(): THREE.Group {
+    const g = new THREE.Group();
+    const skin = new THREE.MeshStandardMaterial({
+      color: 0xd9a06b,
+      roughness: 0.85,
+    });
+    const sleeve = new THREE.MeshStandardMaterial({
+      color: 0x6f7bb0,
+      roughness: 0.8,
+    });
+    const cuff = new THREE.MeshStandardMaterial({
+      color: 0x4b5488,
+      roughness: 0.8,
+    });
+    this.armDisposables = [skin, sleeve, cuff];
+    const add = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      this.armDisposables.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // forearm sleeve receding toward the camera (+z) and trailing down-right
+    add(new THREE.BoxGeometry(0.2, 0.2, 0.66), sleeve, 0.04, -0.12, 0.34);
+    // a cuff band at the wrist
+    add(new THREE.BoxGeometry(0.22, 0.22, 0.1), cuff, 0.02, -0.05, 0.04);
+    // the hand block, near heldHolder's origin so the tool sits in the grip
+    add(new THREE.BoxGeometry(0.21, 0.2, 0.22), skin, 0.01, -0.02, -0.08);
+    // thumb nub on the inner (toward-screen-center) side
+    add(new THREE.BoxGeometry(0.07, 0.12, 0.1), skin, -0.11, 0.03, -0.08);
+    // tuck the arm into the lower-right and tilt it toward screen center
+    g.position.set(0.18, -0.16, -0.04);
+    g.rotation.set(
+      THREE.MathUtils.degToRad(-6),
+      THREE.MathUtils.degToRad(16),
+      THREE.MathUtils.degToRad(-12),
+    );
+    return g;
   }
 
   /** Build (once, then cache) the procedural crossbow first-person view-model.
@@ -4953,6 +5030,7 @@ export class VoxelEngine {
     this.playOnGround = false;
     this.lastPlayTime = performance.now();
     this.heldBob = 0;
+    this.heldEquipT = 0;
     if (this.heldHolder) this.heldHolder.visible = true;
     // reset & build combat: entering Play heals to full and arms all foes
     this.playHealth = this.playMaxHealth;
@@ -5279,29 +5357,50 @@ export class VoxelEngine {
     // crosshair feedback + lock-on marker
     this.aimingFoe = this.computeAiming();
     this.updateLockMarker();
-    // position the held view-model in the lower-right of view, with a subtle
-    // walking bob when moving on the ground
+    // animate the first-person hand + tool view-model (lower-right of view):
+    // equip dip on item change, walk bob, idle breathing sway, attack swing,
+    // parry guard, and crossbow recoil all compose on the same heldHolder.
     if (this.heldHolder && this.camView === "first") {
+      // equip dip: the hand drops out of view and rises with the new item
+      if (this.heldEquipT > 0)
+        this.heldEquipT = Math.max(0, this.heldEquipT - dt);
+      const equip =
+        this.heldEquipT > 0 ? this.heldEquipT / EQUIP_DUR : 0; // 1->0
+      // rest pose
+      const baseRX = THREE.MathUtils.degToRad(8);
+      const baseRY = THREE.MathUtils.degToRad(-28);
+      const baseRZ = THREE.MathUtils.degToRad(28);
+      const baseX = 0.32;
+      const baseY = -0.28;
+      const baseZ = -0.6;
       if (this.playAttackT > 0) {
         // overhead chop: 0->1 progress drives a quick down-and-up arc
         const prog = 1 - this.playAttackT / ATTACK_DUR;
         const swing = Math.sin(Math.min(1, prog) * Math.PI); // 0..1..0
         this.heldHolder.rotation.set(
-          THREE.MathUtils.degToRad(8) + swing * 1.5,
-          THREE.MathUtils.degToRad(-28) - swing * 0.5,
-          THREE.MathUtils.degToRad(28),
+          baseRX + swing * 1.5,
+          baseRY - swing * 0.5,
+          baseRZ,
         );
-        this.heldHolder.position.set(0.32 - swing * 0.18, -0.28 + swing * 0.1, -0.6);
+        this.heldHolder.position.set(
+          baseX - swing * 0.18,
+          baseY + swing * 0.1 - equip * 0.45,
+          baseZ,
+        );
       } else {
-        // parry raises the guard; otherwise idle/walk bob
+        // parry raises the guard; otherwise idle/walk bob + breathing sway
         const guard = this.playParryT > 0 ? 1 : 0;
-        const moving =
-          guard === 0 &&
-          this.playOnGround &&
-          this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z > 0.5;
-        this.heldBob += dt * (moving ? 9 : 0);
+        const sp2 =
+          this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
+        const moving = guard === 0 && this.playOnGround && sp2 > 0.5;
+        // walk bob accelerates with speed; idle uses a slow breathing clock
+        this.heldBob += dt * (moving ? 9 : 2.2);
         const bobY = moving ? Math.sin(this.heldBob) * 0.015 : 0;
         const bobX = moving ? Math.cos(this.heldBob * 0.5) * 0.01 : 0;
+        // gentle idle breathing when standing still and not guarding
+        const idle = !moving && guard === 0 ? 1 : 0;
+        const breatheY = idle ? Math.sin(this.heldBob) * 0.006 : 0;
+        const breatheR = idle ? Math.sin(this.heldBob * 0.5) * 0.03 : 0;
         // crossbow draw/recoil: a quick down-back kick that tilts the muzzle up
         // and snaps the weapon toward the camera, easing back over RECOIL_DUR.
         if (this.heldRecoilT > 0)
@@ -5311,14 +5410,14 @@ export class VoxelEngine {
             ? Math.sin((this.heldRecoilT / RECOIL_DUR) * Math.PI)
             : 0;
         this.heldHolder.rotation.set(
-          THREE.MathUtils.degToRad(8) - guard * 0.5 - kick * 0.35,
-          THREE.MathUtils.degToRad(-28) + guard * 0.4,
-          THREE.MathUtils.degToRad(28),
+          baseRX - guard * 0.5 - kick * 0.35 + breatheR,
+          baseRY + guard * 0.4,
+          baseRZ,
         );
         this.heldHolder.position.set(
-          0.32 + bobX - guard * 0.12,
-          -0.28 + bobY + guard * 0.12 - kick * 0.04,
-          -0.6 + kick * 0.1,
+          baseX + bobX - guard * 0.12,
+          baseY + bobY + breatheY + guard * 0.12 - kick * 0.04 - equip * 0.45,
+          baseZ + kick * 0.1,
         );
       }
     }
@@ -7253,6 +7352,10 @@ export class VoxelEngine {
     for (const d of this.crossbowDisposables) d.dispose();
     this.crossbowDisposables = [];
     this.crossbowVM = null;
+    for (const d of this.armDisposables) d.dispose();
+    this.armDisposables = [];
+    this.heldArm = null;
+    this.heldToolHolder = null;
     this.clearTraps();
     this.trapGeo?.dispose();
     this.trapGeo = null;
