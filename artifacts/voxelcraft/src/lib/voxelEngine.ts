@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHARACTERS, PROPS, ANIMALS, TOOLS, findModelDef, getTemplate, instantiate } from "./modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
 import {
   rollChestLoot,
@@ -1134,7 +1134,7 @@ export class VoxelEngine {
         resolve();
       };
       img.onerror = () => resolve();
-      img.src = `${import.meta.env.BASE_URL}assets/blocks/atlas.png`;
+      img.src = `${ASSET_BASE}blocks/atlas.png`;
     });
     return this.blockAtlasPromise;
   }
@@ -4931,6 +4931,9 @@ export class VoxelEngine {
     // start grounded with no canopy; a leftover open parachute must not carry over
     this.closeParachute();
     this.airborneT = 0;
+    // clear transient damage/recoil accumulators so they can't leak across sessions
+    this.lavaDmgAcc = 0;
+    this.heldRecoilT = 0;
     this.setupMovers();
     // Path movers and patrolling NPCs reposition authored nodes during play, so
     // the authored objects must be rebuilt on exit to return to their pose.

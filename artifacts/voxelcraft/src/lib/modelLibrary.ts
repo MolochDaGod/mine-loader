@@ -25,7 +25,7 @@ function resolveAssetBase(): string {
   return `${import.meta.env.BASE_URL}assets/`;
 }
 
-const ASSET_BASE = resolveAssetBase();
+export const ASSET_BASE = resolveAssetBase();
 
 export type ModelKind = "character" | "prop" | "animal" | "tool";
 

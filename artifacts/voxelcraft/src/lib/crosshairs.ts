@@ -6,7 +6,11 @@
    to resolve an image URL + a CSS fallback so the Play-mode HUD never goes blank.
 ===================================================== */
 
-const ASSET_BASE = `${import.meta.env.BASE_URL}assets/crosshairs/`;
+import { ASSET_BASE } from "./modelLibrary";
+
+// route through the shared asset base so crosshairs follow VITE_ASSET_BASE_URL
+// (CDN/R2) too, instead of always loading from the local bundle
+const CROSSHAIR_BASE = `${ASSET_BASE}crosshairs/`;
 
 export const CROSSHAIR_COLORS = [
   "white",
@@ -80,7 +84,7 @@ export function normalizeCrosshair(raw: unknown): CrosshairPref {
 }
 
 export function crosshairUrl(style: string, color: CrosshairColor): string {
-  return `${ASSET_BASE}${style}_${color}.png`;
+  return `${CROSSHAIR_BASE}${style}_${color}.png`;
 }
 
 /** Style used when the held item isn't a weapon/tool (placing blocks, food…). */
