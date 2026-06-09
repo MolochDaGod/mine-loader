@@ -63,6 +63,12 @@ const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishin
 const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
 const CHEST_OPEN_RANGE = 2.6; // walk within this of a chest to open it (Play mode)
 const FORGE_USE_RANGE = 3.2; // walk within this of a forge/anvil to use it (Play mode)
+// Parachute (Play mode): deploy with P while falling, glide down slowly.
+const PARACHUTE_FALL = -2.6; // terminal descent rate while the canopy is open (u/s)
+const PARACHUTE_DRIFT = 2.4; // gentle forward glide along the look heading (u/s)
+const PARACHUTE_GLIDE_MAX = 7.5; // cap on horizontal glide speed while steering (u/s)
+const PARACHUTE_OFFSET = 2.6; // canopy height above the player's feet
+const PARACHUTE_MIN_AIRTIME = 0.3; // must be airborne this long before it can open (s)
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
 const DODGE_DUR = 0.4; // Q: roll length
@@ -826,6 +832,13 @@ export class VoxelEngine {
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
+  // Parachute (Play mode): deploy with P while falling to glide down slowly with
+  // WASD steering. The canopy is a cloned shared template (detach, never dispose);
+  // `parachuteToken` guards stale async loads, `airborneT` gates deploy.
+  private parachuteOpen = false;
+  private parachuteMesh: THREE.Group | null = null;
+  private parachuteToken = 0;
+  private airborneT = 0;
   // last contextual hint pushed to React (deduped so we only emit on change)
   private lastPrompt: string | null = null;
   private pointerLocked = false;
@@ -2931,6 +2944,12 @@ export class VoxelEngine {
     this.chests = [];
     this.forges = [];
     this.mountedBoat = null;
+    // entityGroup.clear() below detaches the canopy too — drop our reference and
+    // bump the token so any in-flight async load can't re-attach a stale mesh.
+    this.parachuteOpen = false;
+    this.parachuteMesh = null;
+    this.parachuteToken++;
+    this.airborneT = 0;
     // NOTE: instances share cached template geometry/materials — only detach,
     // never dispose, or the shared templates would be corrupted.
     this.entityGroup?.clear();
@@ -4667,6 +4686,75 @@ export class VoxelEngine {
     this.emitCombat(true);
   }
 
+  /* ---------- parachute (Play mode) ---------- */
+  /** True only while falling clear of the ground/water — the canopy can't be
+   *  popped at the apex of a normal jump or while standing. */
+  private canDeployParachute(): boolean {
+    return (
+      this.mode === "play" &&
+      !this.playDead &&
+      !this.mountedBoat &&
+      !this.playInWater &&
+      !this.playOnGround &&
+      this.airborneT > PARACHUTE_MIN_AIRTIME &&
+      this.playVel.y < -0.5
+    );
+  }
+
+  /** P key: open the parachute while falling, or cut it away if already open. */
+  private toggleParachute() {
+    if (this.parachuteOpen) {
+      this.closeParachute();
+      return;
+    }
+    if (!this.canDeployParachute()) return;
+    this.openParachute();
+  }
+
+  private openParachute() {
+    this.parachuteOpen = true;
+    // soften an existing fast free-fall so the canopy "catches" instead of snapping
+    if (this.playVel.y < -6) this.playVel.y = -6;
+    const token = ++this.parachuteToken;
+    const def = PROPS.find((d) => d.key === "parachute");
+    if (!def) return;
+    void getTemplate(def).then((t) => {
+      // bail if disposed, cut away, or a newer deploy superseded this load
+      if (this.disposed || !this.parachuteOpen || token !== this.parachuteToken)
+        return;
+      // template failed to load — stow so the player can't glide with an
+      // invisible canopy (falls back to normal gravity next frame)
+      if (!t) {
+        this.closeParachute();
+        return;
+      }
+      const inst = instantiate(def, t);
+      this.parachuteMesh = inst.holder;
+      this.entityGroup?.add(inst.holder);
+    });
+  }
+
+  private closeParachute() {
+    this.parachuteOpen = false;
+    this.parachuteToken++;
+    if (this.parachuteMesh) {
+      // shared cached template — detach only, never dispose
+      this.entityGroup?.remove(this.parachuteMesh);
+      this.parachuteMesh = null;
+    }
+  }
+
+  /** Float the open canopy above the player and turn it to the look heading. */
+  private updateParachute(_dt: number) {
+    if (!this.parachuteMesh) return;
+    this.parachuteMesh.position.set(
+      this.playPos.x,
+      this.playPos.y + PARACHUTE_OFFSET,
+      this.playPos.z,
+    );
+    this.parachuteMesh.rotation.y = this.playYaw;
+  }
+
   /** Sample the terrain back along the camera boom and clamp the follow distance
    *  so the third-person camera doesn't clip through hills/ground. */
   private cameraCollide(
@@ -4840,6 +4928,9 @@ export class VoxelEngine {
     // never start a Play session paused — a stale forge-bench pause from a prior
     // session must not lock the player out of input/sim.
     this.playPaused = false;
+    // start grounded with no canopy; a leftover open parachute must not carry over
+    this.closeParachute();
+    this.airborneT = 0;
     this.setupMovers();
     // Path movers and patrolling NPCs reposition authored nodes during play, so
     // the authored objects must be rebuilt on exit to return to their pose.
@@ -4910,6 +5001,8 @@ export class VoxelEngine {
     this.insideTriggers.clear();
     // clear any forge-bench pause so it can't latch across Play sessions
     this.playPaused = false;
+    this.closeParachute();
+    this.airborneT = 0;
     this.mountedBoat = null;
     this.boatSpeed = 0;
     this.playInWater = false;
@@ -4971,6 +5064,11 @@ export class VoxelEngine {
       this.toggleCamView();
       return;
     }
+    if (k === "p") {
+      // deploy / cut away the parachute (only opens while falling)
+      this.toggleParachute();
+      return;
+    }
     if (!this.playDead && !this.mountedBoat) {
       if (k === "f") {
         this.tryParry();
@@ -5026,6 +5124,17 @@ export class VoxelEngine {
     } else if (this.playDead) {
       this.playVel.x = 0;
       this.playVel.z = 0;
+    } else if (this.parachuteOpen) {
+      // gliding: drift forward along the look heading + steer with WASD, capped
+      let gx = -Math.sin(this.playYaw) * PARACHUTE_DRIFT + move.x * 0.85;
+      let gz = -Math.cos(this.playYaw) * PARACHUTE_DRIFT + move.z * 0.85;
+      const gl = Math.hypot(gx, gz);
+      if (gl > PARACHUTE_GLIDE_MAX) {
+        gx = (gx / gl) * PARACHUTE_GLIDE_MAX;
+        gz = (gz / gl) * PARACHUTE_GLIDE_MAX;
+      }
+      this.playVel.x = gx;
+      this.playVel.z = gz;
     } else {
       this.playVel.x = move.x;
       this.playVel.z = move.z;
@@ -5079,10 +5188,17 @@ export class VoxelEngine {
       }
     } else {
       this.lavaDmgAcc = 0;
-      this.playVel.y -= 25 * dt;
-      if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
-        this.playVel.y = 8.5;
-        this.playOnGround = false;
+      if (this.parachuteOpen) {
+        // open canopy: ease the descent toward a gentle terminal rate (catches a
+        // fast free-fall with a soft "whump" instead of a hard clamp)
+        this.playVel.y +=
+          (PARACHUTE_FALL - this.playVel.y) * Math.min(1, dt * 2.2);
+      } else {
+        this.playVel.y -= 25 * dt;
+        if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
+          this.playVel.y = 8.5;
+          this.playOnGround = false;
+        }
       }
     }
     this.movePlayer(this.playVel.x * dt, 0, 0);
@@ -5098,6 +5214,16 @@ export class VoxelEngine {
       this.playPos.set(this.playPos.x, y, this.playPos.z);
       this.playVel.set(0, 0, 0);
     }
+    // parachute: track airtime (gates deploy) and auto-stow the canopy on landing,
+    // entering water, or death so it never lingers into the next situation.
+    if (this.playOnGround) this.airborneT = 0;
+    else this.airborneT += dt;
+    if (
+      this.parachuteOpen &&
+      (this.playOnGround || this.playInWater || this.playDead)
+    )
+      this.closeParachute();
+    this.updateParachute(dt);
     // keep the locked target valid + steer the look toward it before placing the
     // camera, so both the camera framing and melee aim track it
     this.updateLockOn(dt);
@@ -5331,6 +5457,8 @@ export class VoxelEngine {
       }
     }
     if (!best) return;
+    // boarding stows the canopy (boat takes over the movement model)
+    this.closeParachute();
     this.mountedBoat = best;
     // engine facing convention: rotation.y = -heading + PI/2
     this.boatHeading = Math.PI / 2 - best.rotation.y;
@@ -5446,8 +5574,13 @@ export class VoxelEngine {
   private updatePrompt() {
     let text: string | null = null;
     if (this.mode === "play" && !this.playDead) {
-      if (this.mountedBoat) {
+      if (this.parachuteOpen) {
+        text = "Press P to cut away the parachute";
+      } else if (this.mountedBoat) {
         text = "Press E to dismount";
+      } else if (this.canDeployParachute()) {
+        // falling clear of ground/water with nothing to interact with
+        text = "Press P to open the parachute";
       } else {
         // prefer whichever interactable is closer (matches interact())
         const chest = this.nearestChest();
@@ -6709,6 +6842,7 @@ export class VoxelEngine {
       this.playRespawnT = 2.6;
       this.lockTarget = null;
       this.adsActive = false;
+      this.closeParachute();
       this.playerAnimator?.playOnce("Death", { hold: true, fade: 0.15 });
       // dying boots the player out of any boat so death/respawn isn't overridden
       // by the mounted-camera path the next frame
@@ -6730,6 +6864,8 @@ export class VoxelEngine {
     const y = sp ? sp.y : this.surfaceY(Math.floor(x), Math.floor(z)) + 2;
     this.mountedBoat = null;
     this.boatSpeed = 0;
+    this.closeParachute();
+    this.airborneT = 0;
     this.playPos.set(x, y, z);
     this.playVel.set(0, 0, 0);
     this.playHealth = this.playMaxHealth;

@@ -81,6 +81,9 @@ export const PROPS: ModelDef[] = [
   { key: "lantern", kind: "prop", format: "fbx", dir: "props", file: "Lantern_1.fbx", targetHeight: 2.2 },
   { key: "boat", kind: "prop", format: "fbx", dir: "props", file: "Boat.fbx", targetHeight: 4 },
   { key: "rowboat", kind: "prop", format: "fbx", dir: "props", file: "Rowboat.fbx", targetHeight: 1.6 },
+  // converted from a Blockbench .bbmodel via .local/convert_bbmodel.mjs (textures
+  // baked into the GLB); deployed above the player in Play mode (P to glide).
+  { key: "parachute", kind: "prop", format: "glb", dir: "props", file: "parachute.glb", targetHeight: 4.2 },
   // mountain / barren
   { key: "rock3", kind: "prop", format: "fbx", dir: "props", file: "Rock_3.fbx", targetHeight: 4 },
   { key: "rock10", kind: "prop", format: "fbx", dir: "props", file: "Rock_10.fbx", targetHeight: 5 },
