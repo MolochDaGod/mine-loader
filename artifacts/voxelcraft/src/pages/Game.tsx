@@ -12,7 +12,7 @@ import { EditorUI } from "@/components/EditorUI";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { SettingsOverlay } from "@/components/SettingsOverlay";
 import { CombatHUD } from "@/components/CombatHUD";
-import { HOTBAR_SIZE, isRangedItem } from "@/lib/items";
+import { HOTBAR_SIZE, isRangedItem, countBolts, withBoltCount } from "@/lib/items";
 import { Crosshair } from "@/components/Crosshair";
 import {
   CROSSHAIR_HEX,
@@ -59,6 +59,7 @@ export default function Game() {
     acceptQuest,
     player,
     setPlayer,
+    setInventory,
     crosshair,
   } = useGame();
   const [, navigate] = useLocation();
@@ -94,12 +95,22 @@ export default function Game() {
   // Contextual play-mode hint pushed from the engine (e.g. "Press E to board").
   const [prompt, setPrompt] = useState<string | null>(null);
   const lastHealthRef = useRef<number>(player.health);
+  // mirror the engine's live bolt count back into the inventory so the crossbow
+  // draws from real ammo (consumed per shot, restocked by recovering bolts).
+  const lastAmmoRef = useRef<number>(countBolts(inventory));
   const onCombat = (s: CombatState) => {
     setCombat(s);
     const h = Math.round(s.health);
     if (h !== lastHealthRef.current) {
       lastHealthRef.current = h;
       setPlayer((p) => ({ ...p, health: Math.max(0, Math.min(p.maxHealth, h)) }));
+    }
+    if (s.active) {
+      const a = Math.max(0, Math.round(s.ammo));
+      if (a !== lastAmmoRef.current) {
+        lastAmmoRef.current = a;
+        setInventory((inv) => withBoltCount(inv, a));
+      }
     }
   };
 
@@ -133,6 +144,11 @@ export default function Game() {
     if (next === "play") {
       eng.setCombatMaxHealth(player.maxHealth);
       lastHealthRef.current = player.maxHealth;
+      // draw the crossbow from the player's real bolt stock; the engine becomes
+      // the authority during Play and mirrors changes back via onCombat.
+      const bolts = countBolts(inventory);
+      lastAmmoRef.current = bolts;
+      eng.setAmmo(bolts);
     }
     eng.setMode(next);
   };

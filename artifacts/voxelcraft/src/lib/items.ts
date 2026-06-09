@@ -33,6 +33,47 @@ export function isRangedItem(item?: InventoryItem | null): boolean {
   return !!item?.ranged;
 }
 
+/** Inventory id of the consumable crossbow ammo. */
+export const BOLT_ITEM_ID = "bolt";
+
+/** The stackable bolt/ammo item the crossbow consumes when firing. Restocked
+ *  by recovering spent bolts off the ground in Play mode. */
+export const BOLT_ITEM: InventoryItem = {
+  id: BOLT_ITEM_ID,
+  name: "Crossbow Bolt",
+  emoji: "➳",
+  count: 0,
+};
+
+/** Total bolts the player is carrying across inventory slots. */
+export function countBolts(inv: InventoryItem[]): number {
+  return inv.reduce((n, it) => (it.id === BOLT_ITEM_ID ? n + it.count : n), 0);
+}
+
+/** Return a new inventory with the player's bolt count set to `count`. Updates
+ *  the existing bolt slot (folding any extras into it) or appends one if none
+ *  exists. The quiver slot is kept even at zero so the HUD/inventory still
+ *  shows the player can carry bolts. */
+export function withBoltCount(
+  inv: InventoryItem[],
+  count: number,
+): InventoryItem[] {
+  const c = Math.max(0, Math.floor(count));
+  let assigned = false;
+  const next: InventoryItem[] = [];
+  for (const it of inv) {
+    if (it.id === BOLT_ITEM_ID) {
+      if (assigned) continue; // collapse duplicate bolt slots
+      assigned = true;
+      next.push({ ...it, count: c });
+    } else {
+      next.push(it);
+    }
+  }
+  if (!assigned) next.push({ ...BOLT_ITEM, count: c });
+  return next;
+}
+
 /** Hotbar (first 9 slots) leads with blocks + the diamond-tier tools so the
  *  held-in-hand view-model works out of the box; the remaining tiers live in
  *  the backpack. */
@@ -47,6 +88,7 @@ export const STARTING_INVENTORY: InventoryItem[] = [
   tool("crossbow"),
   // backpack
   { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32 },
+  { ...BOLT_ITEM, count: 48 },
   tool("shovel_diamond"),
   { id: "bread", name: "Bread", emoji: "🍞", count: 8 },
   { id: "apple", name: "Apple", emoji: "🍎", count: 5 },

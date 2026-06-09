@@ -89,8 +89,8 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
               }`}
             >
               {combat.ammo <= 0
-                ? "OUT OF AMMO"
-                : `🏹 ${combat.ammo}/${combat.maxAmmo}${combat.rangedReady ? "" : " …"}`}
+                ? "OUT OF BOLTS"
+                : `➳ ${combat.ammo}${combat.rangedReady ? "" : " …"}`}
             </span>
           )}
         </div>

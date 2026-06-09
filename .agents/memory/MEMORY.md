@@ -1,1 +1,2 @@
 - [Voxel underground realm](voxel-underground.md) — negative-Y world (bedrock floor, lava, dungeons, Y-pinned foes) plumbing rules + fluid/camera invariants.
+- [Voxel crossbow ammo](voxel-ammo.md) — bolts are real inventory; engine is play-time authority, seeded via setAmmo before setMode, mirrored back via onCombat; no passive regen.

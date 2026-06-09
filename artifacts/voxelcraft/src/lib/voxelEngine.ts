@@ -42,10 +42,11 @@ const LAVA_LEVEL = -44; // carved deep cells at or below this fill with lava
 const RANGED_DMG = 16; // projectile hit damage
 const RANGED_COST = 14; // stamina per ranged shot
 const RANGED_CD = 0.45; // gap between ranged shots (seconds)
-const RANGED_AMMO_MAX = 12; // bolts a ranged weapon holds before running dry
-const RANGED_AMMO_REGEN = 0.9; // bolts regenerated per second (quiver refill)
 const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
+const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
+const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishing
+const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
 const DODGE_DUR = 0.4; // Q: roll length
@@ -85,10 +86,8 @@ export interface CombatState {
   ads: boolean;
   /** a ranged weapon (crossbow) is equipped — shows the ammo/cooldown HUD */
   ranged: boolean;
-  /** bolts remaining in the quiver (ranged weapon) */
+  /** bolts the player is carrying (drawn from the real inventory) */
   ammo: number;
-  /** quiver capacity */
-  maxAmmo: number;
   /** ranged weapon can fire right now (off cooldown + has a bolt) */
   rangedReady: boolean;
 }
@@ -839,8 +838,11 @@ export class VoxelEngine {
   // projectile toward the crosshair. Projectiles share one geo/material.
   private adsActive = false;
   private rangedCd = 0;
-  // ammo for the equipped ranged weapon; depletes per shot and slowly refills.
-  private playAmmo = RANGED_AMMO_MAX;
+  // live bolt count for the equipped ranged weapon. Synced from the React
+  // inventory on entering Play (setAmmo), consumed per shot, and restocked by
+  // recovering spent bolts off the ground. Mirrored back to the inventory via
+  // the onCombat snapshot — no passive refill.
+  private playAmmo = 0;
   // true while the held item is a ranged weapon (crossbow): left-click fires a
   // projectile (instead of melee) and the HUD shows the ammo/cooldown.
   private heldRanged = false;
@@ -855,6 +857,11 @@ export class VoxelEngine {
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
+  // recoverable bolts dropped where spent shots land; walking over one restocks
+  // a bolt. Meshes share one geo/material (detach only, never dispose per-drop).
+  private boltDrops: { mesh: THREE.Mesh; life: number }[] = [];
+  private boltGeo: THREE.ConeGeometry | null = null;
+  private boltMat: THREE.MeshStandardMaterial | null = null;
   // procedural crossbow view-model (built once, reused) + its disposables.
   private crossbowVM: THREE.Group | null = null;
   private crossbowDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
@@ -4702,7 +4709,9 @@ export class VoxelEngine {
     // reset & build combat: entering Play heals to full and arms all foes
     this.playHealth = this.playMaxHealth;
     this.playStamina = STAMINA_MAX;
-    this.playAmmo = RANGED_AMMO_MAX;
+    // playAmmo is synced from the inventory via setAmmo() right after enterPlay,
+    // so don't reset it here (no free full quiver on entering Play).
+    this.clearBoltDrops();
     this.playAttackT = 0;
     this.playAttackCd = 0;
     this.playAttackHit = false;
@@ -4751,6 +4760,7 @@ export class VoxelEngine {
     this.aimingFoe = false;
     this.adsActive = false;
     this.clearProjectiles();
+    this.clearBoltDrops();
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     if (this.lockMarker) this.lockMarker.visible = false;
@@ -5021,6 +5031,7 @@ export class VoxelEngine {
     }
     this.updateFoes(dt);
     this.updateProjectiles(dt);
+    this.updateBoltDrops(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -5154,6 +5165,7 @@ export class VoxelEngine {
     this.updateLockMarker();
     this.updateFoes(dt);
     this.updateProjectiles(dt);
+    this.updateBoltDrops(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -5196,6 +5208,13 @@ export class VoxelEngine {
    *  correct value (defaults to 20). */
   setCombatMaxHealth(max: number) {
     if (Number.isFinite(max) && max > 0) this.playMaxHealth = Math.round(max);
+  }
+
+  /** Sync the engine's live bolt count from the React inventory. Called when
+   *  entering Play so the crossbow draws from the player's real ammo; from then
+   *  on the engine is the authority and mirrors changes back via onCombat. */
+  setAmmo(count: number) {
+    this.playAmmo = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
   }
 
   /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
@@ -5596,7 +5615,7 @@ export class VoxelEngine {
     // only a ranged weapon can fire (gates ADS-without-weapon out)
     if (!this.heldRanged) return;
     if (this.rangedCd > 0) return;
-    if (this.playAmmo < 1) return; // out of bolts — refills over time
+    if (this.playAmmo < 1) return; // out of bolts — restock by recovering spent ones
     if (this.playStamina < RANGED_COST) return;
     this.playAmmo -= 1;
     this.playStamina -= RANGED_COST;
@@ -5658,10 +5677,75 @@ export class VoxelEngine {
           hit = true;
       }
       if (hit || p.life <= 0) {
+        // a bolt that struck terrain or a foe can be recovered; one that simply
+        // timed out mid-air (over water/lava/a void) is lost.
+        if (hit) this.dropBolt(p.mesh.position);
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
+  }
+
+  /** Drop a recoverable bolt where a spent shot landed so the player can walk
+   *  over it to restock. Shares one geo/material; capped + lifetimed so spent
+   *  bolts don't pile up forever. */
+  private dropBolt(pos: THREE.Vector3) {
+    if (this.boltDrops.length >= BOLT_DROP_MAX) {
+      const old = this.boltDrops.shift();
+      if (old) this.scene.remove(old.mesh);
+    }
+    if (!this.boltGeo) this.boltGeo = new THREE.ConeGeometry(0.1, 0.5, 6);
+    if (!this.boltMat)
+      this.boltMat = new THREE.MeshStandardMaterial({
+        color: 0x9c6a3c,
+        emissive: 0x114455,
+        emissiveIntensity: 0.5,
+        roughness: 0.6,
+      });
+    const groundY = this.surfaceY(Math.round(pos.x), Math.round(pos.z)) + 0.25;
+    const mesh = new THREE.Mesh(this.boltGeo, this.boltMat);
+    // rest the bolt at the landing spot, just above the (clamped) ground
+    mesh.position.set(pos.x, Math.max(pos.y, groundY), pos.z);
+    mesh.rotation.set(Math.PI * 0.5, 0, Math.random() * Math.PI);
+    mesh.renderOrder = 997;
+    this.scene.add(mesh);
+    this.boltDrops.push({ mesh, life: BOLT_DROP_LIFE });
+  }
+
+  /** Age out recoverable bolts and restock any the player walks over. Ticked in
+   *  both the on-foot and boat play paths. */
+  private updateBoltDrops(dt: number) {
+    if (this.boltDrops.length === 0) return;
+    const px = this.playPos.x;
+    const py = this.playPos.y;
+    const pz = this.playPos.z;
+    for (let i = this.boltDrops.length - 1; i >= 0; i--) {
+      const d = this.boltDrops[i];
+      d.life -= dt;
+      // gentle spin so the pickup reads as collectible
+      d.mesh.rotation.z += dt * 1.5;
+      const dx = d.mesh.position.x - px;
+      const dy = d.mesh.position.y - (py + PLAYER_EYE * 0.5);
+      const dz = d.mesh.position.z - pz;
+      const near =
+        dx * dx + dz * dz < BOLT_PICKUP_RANGE * BOLT_PICKUP_RANGE &&
+        Math.abs(dy) < 2.2;
+      if (near) {
+        this.playAmmo += 1;
+        this.scene.remove(d.mesh);
+        this.boltDrops.splice(i, 1);
+        this.emitCombat(true);
+      } else if (d.life <= 0) {
+        this.scene.remove(d.mesh);
+        this.boltDrops.splice(i, 1);
+      }
+    }
+  }
+
+  /** Remove all recoverable bolt drops (on exit/respawn/dispose). */
+  private clearBoltDrops() {
+    for (const d of this.boltDrops) this.scene.remove(d.mesh);
+    this.boltDrops = [];
   }
 
   /** Remove all in-flight projectiles (on exit/respawn/dispose). */
@@ -5796,7 +5880,7 @@ export class VoxelEngine {
     this.playVel.set(0, 0, 0);
     this.playHealth = this.playMaxHealth;
     this.playStamina = STAMINA_MAX;
-    this.playAmmo = RANGED_AMMO_MAX;
+    // keep the player's remaining bolts on respawn (no free quiver refill)
     this.playDead = false;
     this.playDodgeT = 0;
     this.playAttackT = 0;
@@ -5815,9 +5899,8 @@ export class VoxelEngine {
     // stamina regen
     if (this.playStamina < STAMINA_MAX)
       this.playStamina = Math.min(STAMINA_MAX, this.playStamina + STAMINA_REGEN * dt);
-    // ammo (quiver) slowly refills so a ranged weapon can run dry but recover
-    if (this.playAmmo < RANGED_AMMO_MAX)
-      this.playAmmo = Math.min(RANGED_AMMO_MAX, this.playAmmo + RANGED_AMMO_REGEN * dt);
+    // no passive ammo refill — bolts are a real inventory resource, restocked
+    // by recovering spent bolts off the ground (see updateBoltDrops).
     // cooldowns / windows
     if (this.playAttackCd > 0) this.playAttackCd = Math.max(0, this.playAttackCd - dt);
     if (this.playParryCd > 0) this.playParryCd = Math.max(0, this.playParryCd - dt);
@@ -5909,7 +5992,6 @@ export class VoxelEngine {
       ads: this.adsActive,
       ranged: this.heldRanged,
       ammo: Math.floor(this.playAmmo),
-      maxAmmo: RANGED_AMMO_MAX,
       rangedReady: this.rangedCd <= 0 && this.playAmmo >= 1,
     });
   }
@@ -6169,6 +6251,11 @@ export class VoxelEngine {
     this.projMat?.dispose();
     this.projGeo = null;
     this.projMat = null;
+    this.clearBoltDrops();
+    this.boltGeo?.dispose();
+    this.boltMat?.dispose();
+    this.boltGeo = null;
+    this.boltMat = null;
     for (const d of this.crossbowDisposables) d.dispose();
     this.crossbowDisposables = [];
     this.crossbowVM = null;
