@@ -4,6 +4,7 @@ import { getSharedWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import { parseWorldFile, type WorldFile } from "@/lib/worldShare";
 import { Button } from "@/components/ui/button";
+import grudgeLogo from "@assets/f394bd62-f39d-4f18-a640-f83e6dc8415f_1780968124150.png";
 
 export default function Login() {
   const { login } = useGame();
@@ -114,6 +115,17 @@ export default function Login() {
             ? "Opening a shared world replaces your current world for this name."
             : "Your world auto-saves to this browser. Sign in with the same name to continue your adventure."}
         </p>
+
+        <div className="mt-6 flex flex-col items-center gap-1.5 border-t border-card-border pt-5">
+          <img
+            src={grudgeLogo}
+            alt="Grudge Studio"
+            className="h-14 w-14 object-contain drop-shadow-[0_2px_8px_rgba(212,175,55,0.35)]"
+          />
+          <span className="font-mono text-[10px] uppercase tracking-[0.35em] text-muted-foreground">
+            A <span className="font-bold text-amber-400">Grudge Studio</span> Game
+          </span>
+        </div>
       </div>
     </div>
   );

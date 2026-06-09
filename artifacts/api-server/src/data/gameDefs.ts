@@ -524,6 +524,24 @@ const CATEGORIES: RawCategory[] = [
         tags: ["camera", "controls"],
       },
       {
+        id: "shoulder-surf-camera",
+        name: "Shoulder-Surf Camera",
+        icon: "🎥",
+        summary:
+          "Over-the-shoulder third-person rig inspired by Shoulder Surfing Reloaded.",
+        details:
+          "The third-person camera orbits behind the player's eye and is pushed sideways by a lateral over-the-shoulder offset, keeping the avatar off-center while the aim ray stays dead straight (the same offset is added to both the camera position and the look target so it cancels in the forward direction). The follow boom is pulled in by camera-collision so it never clips terrain or cave walls, and aiming down sights lerps the FOV from the base to the zoomed value. The design follows the configurable third-person model popularized by the 'Shoulder Surfing Reloaded' mod (by Exopandora): a tunable shoulder offset (x/y/z), an FOV override while aiming, smooth camera transitions, and collision-aware boom distance.",
+        properties: [
+          { label: "Shoulder offset (x)", value: "0.7 units" },
+          { label: "Follow distance (z)", value: "6.2 units" },
+          { label: "Base FOV", value: "58°" },
+          { label: "Aim FOV override", value: "38°" },
+          { label: "Boom collision", value: "3D solid-cell sampling" },
+          { label: "Inspiration", value: "Shoulder Surfing Reloaded 4.22.12" },
+        ],
+        tags: ["camera", "third-person", "controls", "aiming"],
+      },
+      {
         id: "combat-controls",
         name: "Combat Controls",
         icon: "⚔️",
