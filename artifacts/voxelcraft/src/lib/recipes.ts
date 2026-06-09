@@ -11,7 +11,7 @@ import { MATERIALS, addItem, countItem, removeItem } from "./items";
    can be exercised directly in tests.
 ===================================================== */
 
-export type RecipeCategory = "weapon" | "armor" | "trap" | "tool";
+export type RecipeCategory = "weapon" | "forged" | "armor" | "trap" | "tool";
 
 export interface Ingredient {
   id: string;
@@ -129,6 +129,125 @@ function weaponRecipes(): Recipe[] {
     }
   }
   return out;
+}
+
+/* ---------- FORGED (premium RPG weapons) ----------
+   Hand-authored, high-end weapons crafted at the blacksmith's forge. Each maps
+   to a baked OBJ held model (modelLibrary WEAPONS) sharing one voxel palette.
+   The longbow is ranged (fires bolts like the crossbow). */
+
+interface ForgedDef {
+  /** matches the modelLibrary WEAPONS key + the inventory item id/model */
+  id: string;
+  name: string;
+  emoji: string;
+  damage: number;
+  ranged?: boolean;
+  ingredients: Ingredient[];
+  blurb: string;
+}
+
+const FORGED_DEFS: ForgedDef[] = [
+  {
+    id: "knight_sword",
+    name: "Knight's Longsword",
+    emoji: "🗡️",
+    damage: 26,
+    ingredients: [ing("iron_ingot", 4), ing("stick", 1), ing("leather", 1)],
+    blurb: "Knightly steel · clean cleave",
+  },
+  {
+    id: "saber",
+    name: "Gilded Saber",
+    emoji: "⚔️",
+    damage: 24,
+    ingredients: [ing("gold_ingot", 4), ing("stick", 1)],
+    blurb: "Swift curved blade",
+  },
+  {
+    id: "scimitar",
+    name: "Desert Scimitar",
+    emoji: "🗡️",
+    damage: 25,
+    ingredients: [ing("iron_ingot", 3), ing("gold_ingot", 1), ing("stick", 1)],
+    blurb: "Wide arcing slashes",
+  },
+  {
+    id: "falchion",
+    name: "Heavy Falchion",
+    emoji: "🗡️",
+    damage: 29,
+    ingredients: [ing("iron_ingot", 5), ing("stick", 1)],
+    blurb: "Brutal chopping edge",
+  },
+  {
+    id: "flail",
+    name: "Spiked Flail",
+    emoji: "🔨",
+    damage: 30,
+    ingredients: [ing("iron_ingot", 4), ing("string", 2), ing("stick", 1)],
+    blurb: "Chained crushing head",
+  },
+  {
+    id: "war_maul",
+    name: "War Maul",
+    emoji: "🔨",
+    damage: 34,
+    ingredients: [ing("iron_ingot", 6), ing("stick", 2)],
+    blurb: "Bone-shattering blunt force",
+  },
+  {
+    id: "battle_axe",
+    name: "Twin-Bit Axe",
+    emoji: "🪓",
+    damage: 28,
+    ingredients: [ing("iron_ingot", 4), ing("stick", 2)],
+    blurb: "Double-headed cleaver",
+  },
+  {
+    id: "rondel_dagger",
+    name: "Rondel Dagger",
+    emoji: "🔪",
+    damage: 16,
+    ingredients: [ing("iron_ingot", 2), ing("stick", 1)],
+    blurb: "Fast armor-piercing jabs",
+  },
+  {
+    id: "longbow",
+    name: "Hunter's Longbow",
+    emoji: "🏹",
+    damage: 18,
+    ranged: true,
+    ingredients: [ing("stick", 3), ing("string", 3), ing("feather", 2)],
+    blurb: "Ranged · fires bolts · 18 dmg",
+  },
+  {
+    id: "runed_staff",
+    name: "Runed Staff",
+    emoji: "🪄",
+    damage: 22,
+    ingredients: [ing("stick", 2), ing("gold_ingot", 2), ing("diamond", 1)],
+    blurb: "Channels arcane bite",
+  },
+];
+
+function forgedRecipes(): Recipe[] {
+  return FORGED_DEFS.map((d) => ({
+    id: `forge_${d.id}`,
+    category: "forged" as const,
+    output: {
+      id: d.id,
+      name: d.name,
+      emoji: d.emoji,
+      count: 1,
+      kind: "weapon" as const,
+      damage: d.damage,
+      model: d.id,
+      ...(d.ranged ? { ranged: true } : {}),
+    },
+    ingredients: d.ingredients,
+    blurb: d.blurb,
+  }));
 }
 
 /* ---------- ARMOR ---------- */
@@ -320,6 +439,7 @@ function toolRecipes(): Recipe[] {
 /** The full crafting catalog, generated once at module load. */
 export const RECIPES: Recipe[] = [
   ...weaponRecipes(),
+  ...forgedRecipes(),
   ...armorRecipes(),
   ...trapRecipes(),
   ...toolRecipes(),

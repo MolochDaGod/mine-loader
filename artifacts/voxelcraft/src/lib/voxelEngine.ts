@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHARACTERS, PROPS, ANIMALS, TOOLS, getTemplate, instantiate } from "./modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, TOOLS, findModelDef, getTemplate, instantiate } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
 import {
   rollChestLoot,
@@ -62,6 +62,7 @@ const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
 const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishing
 const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
 const CHEST_OPEN_RANGE = 2.6; // walk within this of a chest to open it (Play mode)
+const FORGE_USE_RANGE = 3.2; // walk within this of a forge/anvil to use it (Play mode)
 const PARRY_WINDOW = 0.34; // F: window during which a hit is parried
 const PARRY_CD = 0.55;
 const DODGE_DUR = 0.4; // Q: roll length
@@ -816,6 +817,12 @@ export class VoxelEngine {
   // mode and pressing E grants loot once; `dungeon` chests roll richer loot.
   private chests: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }[] =
     [];
+  // blacksmith forges/anvils (villages). Walking up to one in Play mode and
+  // pressing E opens the React crafting/forge UI to craft RPG weapons.
+  private forges: THREE.Object3D[] = [];
+  // true while a blocking UI (the forge bench) is open over Play mode — pauses
+  // input/sim so the player can't walk/fight blindly behind the modal.
+  private playPaused = false;
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
@@ -993,6 +1000,8 @@ export class VoxelEngine {
   onLoot?: (loot: LootStack[]) => void;
   /** A placeable trap was placed in Play mode — React removes one from inventory. */
   onTrapPlaced?: (itemId: string) => void;
+  /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
+  onOpenForge?: () => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -2767,6 +2776,7 @@ export class VoxelEngine {
     const orb = this.orb;
     cv.addEventListener("mousedown", (e) => {
       if (this.mode === "play") {
+        if (this.playPaused) return;
         if (this.pointerLocked && !this.playDead) {
           // right click = hold to aim (ADS zoom); left click fires a projectile
           // while aiming, otherwise a melee swing
@@ -2919,6 +2929,7 @@ export class VoxelEngine {
     this.foeAnim.clear();
     this.boats = [];
     this.chests = [];
+    this.forges = [];
     this.mountedBoat = null;
     // NOTE: instances share cached template geometry/materials — only detach,
     // never dispose, or the shared templates would be corrupted.
@@ -2999,6 +3010,8 @@ export class VoxelEngine {
           dungeon: key === "dungeon_chest",
           opened: false,
         });
+      // forge + anvil are usable blacksmith stations in Play mode (press E)
+      if (key === "forge" || key === "anvil") this.forges.push(inst.holder);
       propCount++;
     };
 
@@ -3105,6 +3118,14 @@ export class VoxelEngine {
       spawnProp("lantern", v.x + 2, v.z, 0);
       spawnProp("lantern", v.x - 2, v.z + 1, 0);
       spawnProp("chest", v.x - 1, v.z + 1, rng() * Math.PI * 2);
+      // blacksmith station: a forge + anvil flanked by support props. The forge
+      // and anvil are the interactable "use the forge" targets (press E).
+      spawnProp("forge", v.x + 4, v.z - 3, Math.PI);
+      spawnProp("anvil", v.x + 5, v.z - 2, Math.PI / 2);
+      spawnProp("grindstone", v.x + 6, v.z - 3, 0);
+      spawnProp("blacksmith_stand", v.x + 5, v.z - 4, 0);
+      spawnProp("weapon_rack", v.x + 3, v.z - 4, -Math.PI / 2);
+      spawnProp("barrel_water", v.x + 6, v.z - 4, 0);
       const nv = 3 + Math.floor(rng() * 3);
       for (let i = 0; i < nv; i++) {
         const ang = rng() * Math.PI * 2;
@@ -3710,7 +3731,7 @@ export class VoxelEngine {
       if (this.heldHolder) this.heldHolder.add(this.buildCrossbowViewModel());
       return;
     }
-    const def = TOOLS.find((d) => d.key === modelKey);
+    const def = findModelDef(modelKey);
     if (!def) return;
     void getTemplate(def).then((tmpl) => {
       if (this.disposed || !tmpl || !this.heldHolder || this.heldKey !== modelKey) return;
@@ -3940,6 +3961,8 @@ export class VoxelEngine {
     const moved = this.pointerDown.moved;
     this.pointerDown.active = false;
     if (this.mode === "play") {
+      // don't re-grab pointer lock while a blocking UI (forge bench) is open
+      if (this.playPaused) return;
       if (!this.pointerLocked && e.button === 0)
         this.canvas.requestPointerLock?.();
       return;
@@ -4814,6 +4837,9 @@ export class VoxelEngine {
     this.firedTriggers.clear();
     this.insideTriggers.clear();
     this.playKeys = Object.create(null);
+    // never start a Play session paused — a stale forge-bench pause from a prior
+    // session must not lock the player out of input/sim.
+    this.playPaused = false;
     this.setupMovers();
     // Path movers and patrolling NPCs reposition authored nodes during play, so
     // the authored objects must be rebuilt on exit to return to their pose.
@@ -4882,6 +4908,8 @@ export class VoxelEngine {
     this.movers = [];
     this.firedTriggers.clear();
     this.insideTriggers.clear();
+    // clear any forge-bench pause so it can't latch across Play sessions
+    this.playPaused = false;
     this.mountedBoat = null;
     this.boatSpeed = 0;
     this.playInWater = false;
@@ -4929,7 +4957,7 @@ export class VoxelEngine {
 
   /* ---------- play update ---------- */
   private onKeyDown = (e: KeyboardEvent) => {
-    if (this.mode !== "play") return;
+    if (this.mode !== "play" || this.playPaused) return;
     const k = e.key.toLowerCase();
     // Discrete combat actions — guarded by cooldowns so key auto-repeat can't
     // refire them. (Held movement keys stay in playKeys, polled in updatePlay.)
@@ -4970,6 +4998,9 @@ export class VoxelEngine {
   private updatePlay(now: number) {
     const dt = Math.min(0.05, (now - this.lastPlayTime) / 1000);
     this.lastPlayTime = now;
+    // a blocking UI (forge bench) is open — freeze the sim/input but keep
+    // rendering the frozen frame behind the modal.
+    if (this.playPaused) return;
     const speed = this.playKeys["shift"] ? 9 : 5;
     const fwd = new THREE.Vector3(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
     const right = new THREE.Vector3(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
@@ -5188,11 +5219,46 @@ export class VoxelEngine {
     }
     const chest = this.nearestChest();
     const boat = this.nearestBoat();
+    const forge = this.nearestForge();
+    // pick whichever interactable is closest (matches updatePrompt's ordering)
+    if (forge && (!chest || forge.d <= chest.d) && (!boat || forge.d <= boat.d)) {
+      this.openForge();
+      return;
+    }
     if (chest && (!boat || chest.d <= boat.d)) {
       this.openChest(chest.entry);
       return;
     }
     if (boat) this.toggleBoat();
+  }
+
+  /** Nearest usable blacksmith forge/anvil within reach + its distance, or null. */
+  private nearestForge(): { holder: THREE.Object3D; d: number } | null {
+    let best = null as { holder: THREE.Object3D; d: number } | null;
+    for (const f of this.forges) {
+      if (!f.visible) continue;
+      const d = Math.hypot(
+        f.position.x - this.playPos.x,
+        f.position.z - this.playPos.z,
+      );
+      if (d < FORGE_USE_RANGE && (!best || d < best.d)) best = { holder: f, d };
+    }
+    return best;
+  }
+
+  /** Open the forge/crafting UI: release pointer lock + pause Play sim/input so
+   *  the player doesn't move behind the modal, then let React show the bench. */
+  private openForge() {
+    this.setPlayPaused(true);
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.onOpenForge?.();
+  }
+
+  /** Pause/resume Play-mode input + simulation (used while the forge UI is open).
+   *  Clears held movement keys on pause so they don't "stick" when resumed. */
+  setPlayPaused(paused: boolean) {
+    this.playPaused = paused;
+    if (paused) this.playKeys = Object.create(null);
   }
 
   /** Nearest openable (unopened) chest within reach + its distance, or null. */
@@ -5386,7 +5452,10 @@ export class VoxelEngine {
         // prefer whichever interactable is closer (matches interact())
         const chest = this.nearestChest();
         const boat = this.nearestBoat();
-        if (chest && (!boat || chest.d <= boat.d)) {
+        const forge = this.nearestForge();
+        if (forge && (!chest || forge.d <= chest.d) && (!boat || forge.d <= boat.d)) {
+          text = "Press E to use the forge";
+        } else if (chest && (!boat || chest.d <= boat.d)) {
           text = chest.entry.dungeon
             ? "Press E to open the dungeon chest"
             : "Press E to open the chest";

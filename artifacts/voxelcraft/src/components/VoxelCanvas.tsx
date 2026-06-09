@@ -31,6 +31,7 @@ interface Props {
   onPrompt?: (text: string | null) => void;
   onLoot?: (loot: LootStack[]) => void;
   onTrapPlaced?: (itemId: string) => void;
+  onOpenForge?: () => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -53,6 +54,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onPrompt,
     onLoot,
     onTrapPlaced,
+    onOpenForge,
   },
   ref,
 ) {
@@ -86,6 +88,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onPrompt = onPrompt;
     engine.onLoot = onLoot;
     engine.onTrapPlaced = onTrapPlaced;
+    engine.onOpenForge = onOpenForge;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;

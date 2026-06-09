@@ -14,7 +14,18 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.j
    Run/...), so their instances expose an AnimationMixer.
 ===================================================== */
 
-const ASSET_BASE = `${import.meta.env.BASE_URL}assets/`;
+/* Single seam for where the 3D asset library ("voxel mine") is served from.
+   Defaults to the locally-bundled `${BASE_URL}assets/`. Set VITE_ASSET_BASE_URL
+   (a full URL pointing at the assets root, e.g. an R2/CDN public bucket URL) to
+   load every model/texture from there at runtime — no code change needed, the
+   curated library just has to be uploaded preserving the same folder layout. */
+function resolveAssetBase(): string {
+  const override = (import.meta.env.VITE_ASSET_BASE_URL as string | undefined)?.trim();
+  if (override) return override.endsWith("/") ? override : `${override}/`;
+  return `${import.meta.env.BASE_URL}assets/`;
+}
+
+const ASSET_BASE = resolveAssetBase();
 
 export type ModelKind = "character" | "prop" | "animal" | "tool";
 
@@ -80,6 +91,14 @@ export const PROPS: ModelDef[] = [
   { key: "pillar", kind: "prop", format: "obj", dir: "dungeon", file: "pillar.obj", targetHeight: 5 },
   { key: "dungeon_chest", kind: "prop", format: "obj", dir: "dungeon", file: "chest.obj", targetHeight: 1.4 },
   { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
+  // blacksmith station (MagicaVoxel OBJ + per-prop textures) — placed in villages
+  { key: "forge", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.4 },
+  { key: "anvil", kind: "prop", format: "obj", dir: "blacksmith", file: "anvil.obj", targetHeight: 1.1 },
+  { key: "grindstone", kind: "prop", format: "obj", dir: "blacksmith", file: "grindstone.obj", targetHeight: 1.3 },
+  { key: "bellow", kind: "prop", format: "obj", dir: "blacksmith", file: "bellow.obj", targetHeight: 1.1 },
+  { key: "blacksmith_stand", kind: "prop", format: "obj", dir: "blacksmith", file: "blacksmith_stand.obj", targetHeight: 1.6 },
+  { key: "weapon_rack", kind: "prop", format: "obj", dir: "blacksmith", file: "weapon_rack.obj", targetHeight: 2.2 },
+  { key: "barrel_water", kind: "prop", format: "obj", dir: "blacksmith", file: "barrel_water.obj", targetHeight: 1.2 },
 ];
 
 /* Animated GLB animals (skeletal; carry Walk/Idle/Run/... clips). Placed as
@@ -119,10 +138,27 @@ export const TOOLS: ModelDef[] = [
   { key: "sword_diamond", kind: "tool", format: "gltf", dir: "tools", file: "Sword_Diamond.gltf", targetHeight: 1.6 },
 ];
 
+/* Premium RPG weapons (MagicaVoxel OBJ) forged at the blacksmith. All share ONE
+   palette PNG (no per-weapon MTL shipped) so they load via `paletteOverride`.
+   Each key matches the crafted item's `model` key (see recipes.ts "forged"). */
+export const WEAPONS: ModelDef[] = [
+  { key: "knight_sword", kind: "tool", format: "obj", dir: "rpg_weapons", file: "knight_sword.obj", targetHeight: 1.7, paletteOverride: "palette.png" },
+  { key: "saber", kind: "tool", format: "obj", dir: "rpg_weapons", file: "saber.obj", targetHeight: 1.6, paletteOverride: "palette.png" },
+  { key: "scimitar", kind: "tool", format: "obj", dir: "rpg_weapons", file: "scimitar.obj", targetHeight: 1.6, paletteOverride: "palette.png" },
+  { key: "falchion", kind: "tool", format: "obj", dir: "rpg_weapons", file: "falchion.obj", targetHeight: 1.6, paletteOverride: "palette.png" },
+  { key: "flail", kind: "tool", format: "obj", dir: "rpg_weapons", file: "flail.obj", targetHeight: 1.7, paletteOverride: "palette.png" },
+  { key: "war_maul", kind: "tool", format: "obj", dir: "rpg_weapons", file: "war_maul.obj", targetHeight: 1.8, paletteOverride: "palette.png" },
+  { key: "battle_axe", kind: "tool", format: "obj", dir: "rpg_weapons", file: "battle_axe.obj", targetHeight: 1.7, paletteOverride: "palette.png" },
+  { key: "rondel_dagger", kind: "tool", format: "obj", dir: "rpg_weapons", file: "rondel_dagger.obj", targetHeight: 1.1, paletteOverride: "palette.png" },
+  { key: "longbow", kind: "tool", format: "obj", dir: "rpg_weapons", file: "longbow.obj", targetHeight: 1.9, paletteOverride: "palette.png" },
+  { key: "runed_staff", kind: "tool", format: "obj", dir: "rpg_weapons", file: "runed_staff.obj", targetHeight: 1.9, paletteOverride: "palette.png" },
+];
+
 /** Lookup a model def by key across every catalog. */
 export function findModelDef(key: string): ModelDef | undefined {
   return (
     TOOLS.find((d) => d.key === key) ??
+    WEAPONS.find((d) => d.key === key) ??
     PROPS.find((d) => d.key === key) ??
     CHARACTERS.find((d) => d.key === key) ??
     ANIMALS.find((d) => d.key === key)

@@ -1,0 +1,5 @@
+newmtl material_0
+Ka 0.0 0.0 0.0
+Kd 1.0 1.0 1.0
+Ks 0.0 0.0 0.0
+map_Kd weapon_rack_1.png

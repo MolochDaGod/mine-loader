@@ -13,10 +13,13 @@ import type { ArmorSlot, InventoryItem } from "@/lib/gameTypes";
 
 type Props = {
   onClose: () => void;
+  /** Tab to open on (forge interaction opens straight to "forged"). */
+  initialCategory?: RecipeCategory;
 };
 
 const CATEGORIES: { id: RecipeCategory; label: string; icon: string }[] = [
   { id: "weapon", label: "Weapons", icon: "🗡️" },
+  { id: "forged", label: "Forged", icon: "🔥" },
   { id: "armor", label: "Armor", icon: "🛡️" },
   { id: "trap", label: "Traps", icon: "🪤" },
   { id: "tool", label: "Tools", icon: "⛏️" },
@@ -36,10 +39,10 @@ const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string }[] = [
  * Play-mode defense (damage reduction). All state flows through useGame so
  * crafted items + equipped armor persist per-user.
  */
-export function CraftingBench({ onClose }: Props) {
+export function CraftingBench({ onClose, initialCategory = "weapon" }: Props) {
   const { inventory, craftItem, equipment, totalDefense, equipArmor, unequipArmor } =
     useGame();
-  const [cat, setCat] = useState<RecipeCategory>("weapon");
+  const [cat, setCat] = useState<RecipeCategory>(initialCategory);
 
   const recipes = useMemo(() => recipesByCategory(cat), [cat]);
 

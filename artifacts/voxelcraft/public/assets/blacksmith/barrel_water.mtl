@@ -1,0 +1,17 @@
+newmtl material_1_1
+Ka 0.0 0.0 0.0
+Kd 1.0 1.0 1.0
+Ks 0.0 0.0 0.0
+map_Kd barrel_water_1-1.png
+newmtl material_1_2
+Ka 0.0 0.0 0.0
+Kd 1.0 1.0 1.0
+Ks 0.0 0.0 0.0
+d 0.5
+illum 4
+map_Kd barrel_water_1-2.png
+newmtl material_2_1
+Ka 0.0 0.0 0.0
+Kd 1.0 1.0 1.0
+Ks 0.0 0.0 0.0
+map_Kd barrel_water_2.png

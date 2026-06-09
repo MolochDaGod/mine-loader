@@ -92,6 +92,8 @@ export default function Game() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [benchOpen, setBenchOpen] = useState(false);
+  // when the bench is opened by pressing E at a forge, open it on the Forged tab
+  const [benchFromForge, setBenchFromForge] = useState(false);
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -295,6 +297,10 @@ export default function Game() {
         onPrompt={setPrompt}
         onLoot={onLoot}
         onTrapPlaced={onTrapPlaced}
+        onOpenForge={() => {
+          setBenchFromForge(true);
+          setBenchOpen(true);
+        }}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
@@ -582,7 +588,17 @@ export default function Game() {
       {settingsOpen && <SettingsOverlay onClose={() => setSettingsOpen(false)} />}
 
       {/* Crafting bench (weapons/armor/traps/tools), reopenable via the ⚒️ button */}
-      {benchOpen && <CraftingBench onClose={() => setBenchOpen(false)} />}
+      {benchOpen && (
+        <CraftingBench
+          initialCategory={benchFromForge ? "forged" : "weapon"}
+          onClose={() => {
+            setBenchOpen(false);
+            setBenchFromForge(false);
+            // resume Play-mode sim/input if the bench was opened from a forge
+            canvasRef.current?.engine?.setPlayPaused(false);
+          }}
+        />
+      )}
     </div>
   );
 }

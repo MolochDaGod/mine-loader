@@ -1,0 +1,10 @@
+newmtl material_1_1
+Ka 0.0 0.0 0.0
+Kd 1.0 1.0 1.0
+Ks 0.0 0.0 0.0
+map_Kd forge_01_1-1.png
+newmtl material_1_2
+Ka 0.0 0.0 0.0
+Kd 1.0 1.0 1.0
+Ks 0.0 0.0 0.0
+map_Kd forge_01_1-2.png
