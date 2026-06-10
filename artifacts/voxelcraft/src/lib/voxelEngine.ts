@@ -799,6 +799,7 @@ export class VoxelEngine {
   private renderCancelToken = { id: 0 };
   private rafId = 0;
   private disposed = false;
+  private contextLost = false;
   private orb = {
     theta: -0.35,
     phi: 0.8,
@@ -1184,6 +1185,10 @@ export class VoxelEngine {
   onTrapPlaced?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
+  // Fired when the WebGL context is lost (GPU reset / driver crash / browser
+  // throttling a long-lived tab). React surfaces a reload prompt — we don't try
+  // to rebuild every GPU buffer in place, a clean remount is safer.
+  onContextLost?: () => void;
   /** A persistent block edit was made locally (editor) — co-op relays it to peers.
    *  Suppressed while applying a remote edit so edits never echo back. */
   onBlockEdit?: (e: RemoteBlockEdit) => void;
@@ -1231,6 +1236,10 @@ export class VoxelEngine {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Recover gracefully from a lost GPU context instead of silently freezing
+    // on a black canvas (calling preventDefault keeps the door open for the
+    // browser to restore it; React shows a reload prompt either way).
+    this.canvas.addEventListener("webglcontextlost", this.onWebGLContextLost);
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0x87ceeb, FOG_NEAR, FOG_FAR);
@@ -3761,9 +3770,17 @@ export class VoxelEngine {
     this.drawSky();
   }
 
+  private onWebGLContextLost = (e: Event) => {
+    e.preventDefault();
+    if (this.contextLost) return;
+    this.contextLost = true;
+    cancelAnimationFrame(this.rafId);
+    this.onContextLost?.();
+  };
+
   /* ---------- RENDER LOOP ---------- */
   private animate = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     this.rafId = requestAnimationFrame(this.animate);
 
     // Skip all work while a load screen is up or the tab is in the background —
@@ -8385,6 +8402,7 @@ export class VoxelEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.canvas.removeEventListener("webglcontextlost", this.onWebGLContextLost);
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("mouseup", this.onMouseUp);
     window.removeEventListener("mousemove", this.onMouseMove);

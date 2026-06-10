@@ -89,6 +89,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
   const skyRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<VoxelEngine | null>(null);
   const [failed, setFailed] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
 
   useImperativeHandle(ref, () => ({ get engine() { return engineRef.current; } }), []);
 
@@ -117,6 +118,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onOpenContainer = onOpenContainer;
     engine.onTrapPlaced = onTrapPlaced;
     engine.onOpenForge = onOpenForge;
+    engine.onContextLost = () => setContextLost(true);
     engine.onBlockEdit = onBlockEdit;
     engine.onCoopTransient = onCoopTransient;
     engine.onCoopAction = onCoopAction;
@@ -167,6 +169,22 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     <div className="absolute inset-0">
       <canvas ref={skyRef} className="absolute inset-0 h-full w-full" />
       <canvas ref={glRef} className="absolute inset-0 h-full w-full" />
+      {contextLost && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/80 p-6 text-center backdrop-blur-sm">
+          <div className="text-5xl opacity-70">🧊</div>
+          <p className="max-w-sm font-mono text-sm text-white/90">
+            The 3D graphics context was lost (the GPU reset or the tab was idle too
+            long). Reload to jump back into your world.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500"
+          >
+            Reload
+          </button>
+        </div>
+      )}
     </div>
   );
 });
