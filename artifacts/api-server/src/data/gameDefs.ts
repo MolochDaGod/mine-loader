@@ -966,12 +966,27 @@ const CATEGORIES: RawCategory[] = [
         icon: "🐑",
         summary: "Animated animals placed by biome that walk and idle.",
         details:
-          "Wildlife roams by biome: villages have pets/livestock, plains graze, forests hold wolves/raccoons, and beaches/mountains get their own critters. Each is a skinned GLB that walks and idles on its own clips and can also be placed from the editor.",
+          "Wildlife roams by biome: villages have pets/livestock, plains graze (now joined by sprinting cheetahs and roaming rhinos), forests hold wolves/raccoons and perched owls, and beaches host basking crocodiles. Each is a skinned GLB that walks and idles on its own clips and can also be placed from the editor.",
         properties: [
-          { label: "Species", value: "Cat, Dog, Pig, Sheep, Horse, Wolf, Raccoon, Chicken, Chick" },
+          { label: "Domestic", value: "Cat, Dog, Pig, Sheep, Horse, Chicken, Chick" },
+          { label: "Wild", value: "Wolf, Raccoon, Cheetah, Rhino, Crocodile, Owl" },
           { label: "Behavior", value: "Idle ↔ walk wander within a home radius" },
         ],
         tags: ["animal", "wildlife"],
+      },
+      {
+        id: "creatures",
+        name: "Creatures & Monsters",
+        icon: "🐉",
+        summary: "A roster of self-animated creature models you can place from the editor.",
+        details:
+          "A library of standalone animated creature GLBs — each ships its own skeleton and clips and plays its own idle automatically. Drop them anywhere from the editor's NPC palette. The Skeleton Warrior carries a full nine-clip combat set (idle, combat run, heavy attack, block, parry, stunned, death); the End Enforcer is a twelve-phase boss-scale figure; the Iron Golem, Demonic Tusker, Mini Dragon, Ender Dragon, and Dragonkin round out the menagerie with their own animations. They are decorative/authorable and are kept separate from the procedural foe/boss combat system, which uses the shared hero rig.",
+        properties: [
+          { label: "Roster", value: "Skeleton Warrior, End Enforcer, Iron Golem, Demonic Tusker, Mini Dragon, Ender Dragon, Dragonkin" },
+          { label: "Animation", value: "Each self-animates from its own embedded clips" },
+          { label: "Placement", value: "Editor NPC palette (authorable)" },
+        ],
+        tags: ["creature", "monster", "dragon", "editor"],
       },
       {
         id: "player-avatar",

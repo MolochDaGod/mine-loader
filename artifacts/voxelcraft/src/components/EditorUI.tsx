@@ -10,7 +10,7 @@ import {
   type NpcBehavior,
   type TriggerEvent,
 } from "@/lib/editorTypes";
-import { CHARACTERS, PROPS, ANIMALS, TOOLS as TOOL_MODELS } from "@/lib/modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS as TOOL_MODELS } from "@/lib/modelLibrary";
 import {
   BLOCK_CATALOG,
   CATALOG_CATEGORIES,
@@ -296,7 +296,7 @@ export function EditorUI({
       )}
       {tool === "placeNpc" && (
         <Palette title="NPC Model">
-          {[...CHARACTERS, ...ANIMALS].map((c) => (
+          {[...CHARACTERS, ...ANIMALS, ...CREATURES].map((c) => (
             <PaletteItem
               key={c.key}
               active={npcModel === c.key}
@@ -615,8 +615,15 @@ function Inspector({
               <option value="idle">Idle</option>
               <option value="patrol">Patrol (circle)</option>
               <option value="path">Follow Path</option>
-              <option value="enemy">Enemy (hostile)</option>
-              <option value="boss">Boss (hostile)</option>
+              {/* Hostile behaviors route an NPC through the foe/boss combat AI,
+                  which is built on the shared hero rig. Animals & creatures are
+                  self-animated decorative models, so we keep them out of combat. */}
+              {![...ANIMALS, ...CREATURES].some((d) => d.key === selected.model) && (
+                <>
+                  <option value="enemy">Enemy (hostile)</option>
+                  <option value="boss">Boss (hostile)</option>
+                </>
+              )}
             </select>
           </Field>
           {selected.behavior === "patrol" && (

@@ -107,6 +107,10 @@ export const PROPS: ModelDef[] = [
   { key: "blacksmith_stand", kind: "prop", format: "obj", dir: "blacksmith", file: "blacksmith_stand.obj", targetHeight: 1.6 },
   { key: "weapon_rack", kind: "prop", format: "obj", dir: "blacksmith", file: "weapon_rack.obj", targetHeight: 2.2 },
   { key: "barrel_water", kind: "prop", format: "obj", dir: "blacksmith", file: "barrel_water.obj", targetHeight: 1.2 },
+
+  // decorative GLB props (self-contained, embedded textures)
+  { key: "bear_trap", kind: "prop", format: "glb", dir: "props", file: "bear_trap.glb", targetHeight: 0.7 },
+  { key: "meteor", kind: "prop", format: "glb", dir: "props", file: "meteor.glb", targetHeight: 2.5 },
 ];
 
 /* Animated GLB animals (skeletal; carry Walk/Idle/Run/... clips). Placed as
@@ -121,6 +125,28 @@ export const ANIMALS: ModelDef[] = [
   { key: "raccoon", kind: "animal", format: "glb", dir: "animals", file: "Raccoon.glb", targetHeight: 1.0 },
   { key: "chicken", kind: "animal", format: "glb", dir: "animals", file: "Chicken.glb", targetHeight: 1.0 },
   { key: "chick", kind: "animal", format: "glb", dir: "animals", file: "Chick.glb", targetHeight: 0.5 },
+  { key: "cheetah", kind: "animal", format: "glb", dir: "animals", file: "Cheetah.glb", targetHeight: 1.1 },
+  { key: "crocodile", kind: "animal", format: "glb", dir: "animals", file: "Crocodile.glb", targetHeight: 0.8 },
+  { key: "rhino", kind: "animal", format: "glb", dir: "animals", file: "Rhinoceros.glb", targetHeight: 1.9 },
+  { key: "owl", kind: "animal", format: "glb", dir: "animals", file: "Owl.glb", targetHeight: 0.7 },
+];
+
+/* Animated "creature" GLBs (monsters, golems, dragons). Like ANIMALS they are
+   self-contained skinned/animated meshes that ship their OWN clips (with
+   non-standard names like "Idle 01", "dragon_idle", "animation.javion.idle"),
+   so they self-animate through the same mixer/actions path — the engine falls
+   back to each model's first clip when a named clip isn't found. Placeable from
+   the editor's NPC palette and documented in the Codex. They are intentionally
+   NOT auto-spawned into the procedural world or wired into the foe/boss combat
+   system (which uses the shared box_hero rig). */
+export const CREATURES: ModelDef[] = [
+  { key: "skeleton_warrior", kind: "character", format: "glb", dir: "creatures", file: "SkeletonWarrior.glb", targetHeight: 2.4 },
+  { key: "end_enforcer", kind: "character", format: "glb", dir: "creatures", file: "EndEnforcer.glb", targetHeight: 3.6 },
+  { key: "iron_golem", kind: "character", format: "glb", dir: "creatures", file: "IronGolem.glb", targetHeight: 3.2 },
+  { key: "tusker", kind: "character", format: "glb", dir: "creatures", file: "Tusker.glb", targetHeight: 2.6 },
+  { key: "mini_dragon", kind: "character", format: "glb", dir: "creatures", file: "MiniDragon.glb", targetHeight: 1.4 },
+  { key: "ender_dragon", kind: "character", format: "glb", dir: "creatures", file: "EnderDragon.glb", targetHeight: 5.0 },
+  { key: "dragonkin", kind: "character", format: "glb", dir: "creatures", file: "Dragonkin.glb", targetHeight: 2.8 },
 ];
 
 /* Authentic Minecraft-style "extruded pixel" tools (Axe/Pickaxe/Shovel/Sword ×
@@ -173,7 +199,8 @@ export function findModelDef(key: string): ModelDef | undefined {
     WEAPONS.find((d) => d.key === key) ??
     PROPS.find((d) => d.key === key) ??
     CHARACTERS.find((d) => d.key === key) ??
-    ANIMALS.find((d) => d.key === key)
+    ANIMALS.find((d) => d.key === key) ??
+    CREATURES.find((d) => d.key === key)
   );
 }
 

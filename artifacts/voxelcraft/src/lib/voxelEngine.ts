@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHARACTERS, PROPS, ANIMALS, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate } from "./modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
 import {
   rollChestLoot,
@@ -3231,7 +3231,7 @@ export class VoxelEngine {
 
     let tmpl: Map<string, Awaited<ReturnType<typeof getTemplate>>>;
     try {
-      const allDefs = [...CHARACTERS, ...PROPS, ...ANIMALS];
+      const allDefs = [...CHARACTERS, ...PROPS, ...ANIMALS, ...CREATURES];
       const entries = await Promise.all(
         allDefs.map(async (d) => [d.key, await getTemplate(d)] as const),
       );
@@ -3242,7 +3242,7 @@ export class VoxelEngine {
     }
 
     const defByKey = (k: string) =>
-      [...CHARACTERS, ...PROPS, ...ANIMALS].find((d) => d.key === k);
+      [...CHARACTERS, ...PROPS, ...ANIMALS, ...CREATURES].find((d) => d.key === k);
     const clampI = (n: number) =>
       Math.max(0, Math.min(CHUNK - 1, Math.round(n)));
     const yTop = (x: number, z: number) =>
@@ -3531,6 +3531,8 @@ export class VoxelEngine {
           else if (j < 0.16) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
           else if (j < 0.185) spawnProp("rowboat", x, z, rng() * Math.PI * 2);
           else if (j < 0.205) spawnAnimal("chicken", x, z);
+          // beaches/wetlands — basking crocodiles
+          else if (j < 0.215) spawnAnimal("crocodile", x, z);
         } else if (b === 2) {
           if (j < 0.08)
             spawnProp(
@@ -3541,21 +3543,27 @@ export class VoxelEngine {
               0.25,
             );
           else if (j < 0.095) spawnAnimal(rng() > 0.5 ? "wolf" : "horse", x, z);
+          // mountains/savanna edge — rhinos roam
+          else if (j < 0.105) spawnAnimal("rhino", x, z);
         } else if (b === 0) {
           if (j < 0.015) spawnProp("rock4", x, z, rng() * Math.PI * 2, 0.3);
-          // plains/grassland — the main wildlife habitat
+          // plains/grassland — the main wildlife habitat (incl. fast cheetahs)
           else if (j < 0.05)
             spawnAnimal(
-              ["pig", "sheep", "horse", "chicken", "chick"][
-                Math.floor(rng() * 5)
+              ["pig", "sheep", "horse", "chicken", "chick", "cheetah", "rhino"][
+                Math.floor(rng() * 7)
               ],
               x,
               z,
             );
         } else if (b === 1) {
-          // forest — woodland critters
+          // forest — woodland critters (owls perch among the trees)
           if (j < 0.035)
-            spawnAnimal(["wolf", "raccoon", "dog", "cat"][Math.floor(rng() * 4)], x, z);
+            spawnAnimal(
+              ["wolf", "raccoon", "dog", "cat", "owl"][Math.floor(rng() * 5)],
+              x,
+              z,
+            );
         }
       }
   }
@@ -4592,7 +4600,8 @@ export class VoxelEngine {
   private async spawnAuthoredNpc(obj: NpcObject, token?: number) {
     const def =
       CHARACTERS.find((d) => d.key === obj.model) ??
-      ANIMALS.find((d) => d.key === obj.model);
+      ANIMALS.find((d) => d.key === obj.model) ??
+      CREATURES.find((d) => d.key === obj.model);
     if (!def || !this.authoredGroup) return;
     try {
       const tmpl = await getTemplate(def);
