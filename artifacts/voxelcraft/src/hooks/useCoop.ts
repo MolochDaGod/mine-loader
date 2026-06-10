@@ -64,7 +64,10 @@ export interface UseCoopApi {
   relayScene: (scene: SceneDoc) => void;
   /** Host-only: relay a foe→peer-player hit to that peer (wired to
    *  engine.onCoopPlayerHit). */
-  relayPlayerHit: (id: string, dmg: number) => void;
+  relayPlayerHit: (id: string, foeIdx: number, dmg: number, aoe: boolean) => void;
+  /** Peer-only: relay a successful parry of a foe to the host (wired to
+   *  engine.onCoopPlayerParry). */
+  relayPlayerParry: (foeIdx: number) => void;
 }
 
 export function useCoop(opts: UseCoopOptions): UseCoopApi {
@@ -168,7 +171,12 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
               optsRef.current.getEngine()?.applyRemoteHit(h);
             },
             onPlayerHit: (h) => {
-              optsRef.current.getEngine()?.applyRemotePlayerHit(h.dmg);
+              optsRef.current
+                .getEngine()
+                ?.applyRemotePlayerHit(h.i, h.dmg, h.aoe);
+            },
+            onPlayerParry: (h) => {
+              optsRef.current.getEngine()?.applyRemotePlayerParry(h.i);
             },
             onTransient: (b) => {
               optsRef.current.getEngine()?.applyRemoteTransient(b);
@@ -240,8 +248,15 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     sessionRef.current?.broadcastScene(scene);
   }, []);
 
-  const relayPlayerHit = useCallback((id: string, dmg: number) => {
-    sessionRef.current?.sendPlayerHit(id, dmg);
+  const relayPlayerHit = useCallback(
+    (id: string, foeIdx: number, dmg: number, aoe: boolean) => {
+      sessionRef.current?.sendPlayerHit(id, foeIdx, dmg, aoe);
+    },
+    [],
+  );
+
+  const relayPlayerParry = useCallback((foeIdx: number) => {
+    sessionRef.current?.sendPlayerParry(foeIdx);
   }, []);
 
   // push name changes to the live session
@@ -274,5 +289,6 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     relayHit,
     relayScene,
     relayPlayerHit,
+    relayPlayerParry,
   };
 }

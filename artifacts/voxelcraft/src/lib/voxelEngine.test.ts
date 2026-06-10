@@ -740,6 +740,7 @@ type CoopTestHooks = {
   playPos: THREE.Vector3;
   playDead: boolean;
   playHealth: number;
+  playParryT: number;
   applyMeleeHit: () => void;
   updateFoes: (dt: number) => void;
 };
@@ -832,8 +833,9 @@ describe("VoxelEngine co-op combat sync", () => {
       dead: false,
       embodied: true,
     });
-    const hits: { id: string; dmg: number }[] = [];
-    engine.onCoopPlayerHit = (id, dmg) => hits.push({ id, dmg });
+    const hits: { id: string; foeIdx: number; dmg: number; aoe: boolean }[] = [];
+    engine.onCoopPlayerHit = (id, foeIdx, dmg, aoe) =>
+      hits.push({ id, foeIdx, dmg, aoe });
     const foe = fakeFoe(5, 5);
     foe.state = "strike";
     foe.stateT = 0.18;
@@ -842,10 +844,13 @@ describe("VoxelEngine co-op combat sync", () => {
     foe.dmg = 7;
     c.foes.push(foe);
     c.updateFoes(0.02);
-    // the foe's blow is routed to the peer it hit, not the host's local player
+    // the foe's blow is routed to the peer it hit, not the host's local player,
+    // tagged with the striking foe's index so the peer can report a parry back
     expect(hits.length).toBe(1);
     expect(hits[0].id).toBe("peerA");
+    expect(hits[0].foeIdx).toBe(0);
     expect(hits[0].dmg).toBe(7);
+    expect(hits[0].aoe).toBe(false);
   });
 
   it("a peer applies a relayed foe hit to its own local player", () => {
@@ -854,8 +859,48 @@ describe("VoxelEngine co-op combat sync", () => {
     c.playDead = false;
     c.playHealth = 100;
     engine.setArmorDefense(0);
-    engine.applyRemotePlayerHit(20);
+    engine.applyRemotePlayerHit(0, 20);
     expect(c.playHealth).toBe(80);
+  });
+
+  it("a peer's well-timed parry negates the blow and reports it to the host", () => {
+    engine.setCoopRole(true, false); // peer
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playHealth = 100;
+    engine.setArmorDefense(0);
+    const parried: number[] = [];
+    engine.onCoopPlayerParry = (i) => parried.push(i);
+    c.playParryT = 0.2; // parry window open when the relayed blow arrives
+    engine.applyRemotePlayerHit(3, 20, false);
+    // the blow is fully negated…
+    expect(c.playHealth).toBe(100);
+    // …and the parry is reported to the host, tagged with the foe index
+    expect(parried).toEqual([3]);
+  });
+
+  it("a peer cannot parry an unblockable AOE slam (takes the damage)", () => {
+    engine.setCoopRole(true, false); // peer
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playHealth = 100;
+    engine.setArmorDefense(0);
+    const parried: number[] = [];
+    engine.onCoopPlayerParry = (i) => parried.push(i);
+    c.playParryT = 0.2; // parry window open, but AOE ignores it
+    engine.applyRemotePlayerHit(1, 20, true);
+    expect(c.playHealth).toBe(80);
+    expect(parried).toEqual([]);
+  });
+
+  it("the host staggers the foe when a peer reports a parry", () => {
+    engine.setCoopRole(true, true); // host = foe authority
+    const c = coopHooks(engine);
+    const foe = fakeFoe(5, 5);
+    foe.state = "strike";
+    c.foes.push(foe);
+    engine.applyRemotePlayerParry(0);
+    expect(foe.state).toBe("stagger");
   });
 
   it("the host snapshots only live foes for broadcast", () => {

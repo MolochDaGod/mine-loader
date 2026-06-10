@@ -77,12 +77,19 @@ self-host from each player's browser, no ngrok).
 - Local-player hits apply on the host (its own armor / dodge i-frames / parry-stagger).
   Peer hits are relayed host→peer via a **targeted** `phit` action (`onCoopPlayerHit`
   → `applyRemotePlayerHit`); the PEER applies it with its own `damagePlayer`, so peer
-  armor + dodge i-frames work, but **peer parry does NOT stagger the foe** (host can't
-  see peer parry timing). Peer death/respawn run locally and mirror back via `dead` in
-  the transform, so the host stops targeting a dead peer until it respawns.
+  armor + dodge i-frames work. `phit` carries `{i (foe index), dmg, aoe}`. Peer
+  death/respawn run locally and mirror back via `dead` in the transform, so the host
+  stops targeting a dead peer until it respawns.
+- **Peer parry now staggers the foe.** When a relayed `phit` arrives and the peer's
+  parry window (`playParryT > 0`) is still open (and it's not an unblockable `aoe`
+  slam), the peer negates the blow and reports back via a **peer→host** `pparry`
+  action (`onCoopPlayerParry` → `applyRemotePlayerParry`); the host (foe authority)
+  staggers that foe and re-broadcasts. Works because the host→peer windup snapshot
+  and the peer→host parry report cancel one-way latency, so the peer's window-vs-strike
+  timing matches a local player's. AOE slams stay dodge-only (parry ignored).
 - `phit` is host-authoritative the same way `foes` is: peers accept it only from the
-  locked `hostId`. Keep `PlayerHitMsg` (coop.ts) in lockstep with the engine callback.
+  locked `hostId`. `pparry` mirrors `hit` (peer→host, host-only, targeted at `hostId`).
+  Keep `PlayerHitMsg`/`PlayerParryMsg` (coop.ts) in lockstep with the engine callbacks.
 
 ## Still excluded (next follow-up)
-Peer parry staggering a foe is OUT (only the local host player's parry staggers). PvP
-also still OUT.
+PvP (player-vs-player damage) is still OUT — foes are the only damage source.

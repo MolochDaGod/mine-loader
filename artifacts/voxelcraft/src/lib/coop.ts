@@ -65,10 +65,19 @@ export interface HitMsg {
   dmg: number;
 }
 
-/** Host→peer player-damage report: a foe (host-authoritative) struck this peer
- *  for `dmg`. Targeted at one peer; that peer applies it to its own player. */
+/** Host→peer player-damage report: foe `i` (host-authoritative) struck this peer
+ *  for `dmg`. `aoe` marks an unblockable slam (dodge only). Targeted at one peer;
+ *  that peer applies it to its own player (and may parry, reporting back). */
 export interface PlayerHitMsg {
+  i: number;
   dmg: number;
+  aoe: boolean;
+}
+
+/** Peer→host parry report: this peer perfectly parried foe `i`'s blow. Targeted
+ *  at the host (the foe authority), which staggers that foe and re-broadcasts. */
+export interface PlayerParryMsg {
+  i: number;
 }
 
 export type CoopStatus = "connecting" | "connected" | "error";
@@ -97,6 +106,8 @@ export interface CoopHandlers {
   /** Host→peer player-damage report (only delivered to the targeted peer, from
    *  the established host). */
   onPlayerHit?(h: PlayerHitMsg): void;
+  /** Peer→host parry report (only delivered to the host). */
+  onPlayerParry?(h: PlayerParryMsg): void;
   /** A relayed transient (non-persisted) terrain change (mining). */
   onTransient?(b: BlockMsg): void;
 }
@@ -156,6 +167,7 @@ export class CoopSession {
   private sendActFn: Sender<ActionMsg>;
   private sendHitFn: Sender<HitMsg>;
   private sendPlayerHitFn: Sender<PlayerHitMsg>;
+  private sendPlayerParryFn: Sender<PlayerParryMsg>;
   private sendTblockFn: Sender<BlockMsg>;
 
   private handlers: CoopHandlers;
@@ -193,6 +205,7 @@ export class CoopSession {
     const actAct = room.makeAction<ActionMsg>("act");
     const hitAct = room.makeAction<HitMsg>("hit");
     const phitAct = room.makeAction<PlayerHitMsg>("phit");
+    const pparryAct = room.makeAction<PlayerParryMsg>("pparry");
     const tblockAct = room.makeAction<BlockMsg>("tblock");
 
     this.sendStateFn = stateAct.send;
@@ -205,6 +218,7 @@ export class CoopSession {
     this.sendActFn = actAct.send;
     this.sendHitFn = hitAct.send;
     this.sendPlayerHitFn = phitAct.send;
+    this.sendPlayerParryFn = pparryAct.send;
     this.sendTblockFn = tblockAct.send;
 
     stateAct.onMessage = (data, ctx) => {
@@ -269,6 +283,12 @@ export class CoopSession {
       if (!this.hostId || this.hostId !== ctx.peerId) return;
       this.handlers.onPlayerHit?.(data);
     };
+    pparryAct.onMessage = (data) => {
+      // parry reports are applied only by the host (the foe authority), mirroring
+      // the `hit` channel — a peer reports it parried; the host staggers the foe.
+      if (this.left || !this.isHost) return;
+      this.handlers.onPlayerParry?.(data);
+    };
     tblockAct.onMessage = (data) => {
       if (this.left) return;
       this.handlers.onTransient?.(data);
@@ -319,11 +339,21 @@ export class CoopSession {
     void this.sendHitFn(h, { target: this.hostId }).catch(() => {});
   }
 
-  /** Host→peer: report that a foe struck the peer `peerId` for `dmg`. Targeted at
-   *  that peer only; no-op for non-hosts (the host is the foe authority). */
-  sendPlayerHit(peerId: string, dmg: number): void {
+  /** Host→peer: report that foe `i` struck the peer `peerId` for `dmg` (`aoe` =
+   *  unblockable slam). Targeted at that peer only; no-op for non-hosts (the host
+   *  is the foe authority). */
+  sendPlayerHit(peerId: string, i: number, dmg: number, aoe: boolean): void {
     if (this.left || !this.isHost) return;
-    void this.sendPlayerHitFn({ dmg }, { target: peerId }).catch(() => {});
+    void this.sendPlayerHitFn({ i, dmg, aoe }, { target: peerId }).catch(
+      () => {},
+    );
+  }
+
+  /** Peer→host: report a perfect parry of foe `i` to the host (the foe
+   *  authority), which staggers it. No-op for the host or before a host is set. */
+  sendPlayerParry(i: number): void {
+    if (this.left || this.isHost || !this.hostId) return;
+    void this.sendPlayerParryFn({ i }, { target: this.hostId }).catch(() => {});
   }
 
   /** Broadcast a transient (non-persisted) terrain change (mining) to all peers. */

@@ -1167,10 +1167,20 @@ export class VoxelEngine {
   /** A hit this (peer) client landed on a foe — relayed to the host, the foe
    *  authority, which applies the damage and re-broadcasts the foe state. */
   onCoopHit?: (h: CoopHit) => void;
-  /** Host-only: a foe struck the peer `id` for `dmg` damage — relayed to that
-   *  peer, which applies it to its own local player (respecting its own armor /
-   *  dodge i-frames). The host stays the combat authority for foe AI. */
-  onCoopPlayerHit?: (id: string, dmg: number) => void;
+  /** Host-only: foe `foeIdx` struck the peer `id` for `dmg` damage — relayed to
+   *  that peer, which applies it to its own local player (respecting its own
+   *  armor / dodge i-frames / parry). `aoe` marks an unblockable slam (only a
+   *  dodge avoids it). The host stays the combat authority for foe AI. */
+  onCoopPlayerHit?: (
+    id: string,
+    foeIdx: number,
+    dmg: number,
+    aoe: boolean,
+  ) => void;
+  /** Peer→host: this peer perfectly parried foe `foeIdx`'s blow — relayed to the
+   *  host (the foe authority), which staggers that foe and re-broadcasts its
+   *  state, mirroring the local player's parry-stagger. */
+  onCoopPlayerParry?: (foeIdx: number) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -6408,13 +6418,36 @@ export class VoxelEngine {
     this.damageFoe(f, h.dmg);
   }
 
-  /** Peer: the host reported that a foe struck us for `dmg`. Apply it to our own
-   *  local player — our local damagePlayer still honors our armor + dodge
+  /** Peer: the host reported that foe `foeIdx` struck us for `dmg`. A perfectly
+   *  timed parry (window still open when the blow arrives) negates the blow AND
+   *  reports back to the host so it staggers that foe — mirroring the local
+   *  player's parry-stagger. AOE slams are unblockable (dodge only). Otherwise
+   *  apply the damage locally — our damagePlayer still honors our armor + dodge
    *  i-frames, and our own death/respawn runs locally and is mirrored back to the
    *  host via getLocalPlayerState (so the host stops targeting a dead peer). */
-  applyRemotePlayerHit(dmg: number): void {
+  applyRemotePlayerHit(foeIdx: number, dmg: number, aoe = false): void {
     if (this.disposed || !this.coopIsPeer || this.mode !== "play") return;
+    if (!aoe && !this.playDead && !this.isPlayerInvuln() && this.playParryT > 0) {
+      // perfect parry: take no damage and tell the host to stagger the foe
+      this.onCoopPlayerParry?.(foeIdx);
+      this.emitCombat(true);
+      return;
+    }
     this.damagePlayer(dmg);
+  }
+
+  /** Host: a peer reported a perfect parry against foe `foeIdx`. The host is the
+   *  foe authority, so it applies the stagger (mirrors the local parry-stagger)
+   *  and re-broadcasts the foe state in its next snapshot. */
+  applyRemotePlayerParry(foeIdx: number): void {
+    if (this.disposed || this.coopIsPeer) return;
+    const f = this.foes[foeIdx];
+    if (!f || f.state === "dead") return;
+    f.state = "stagger";
+    f.stateT = 1.8;
+    f.stagger = 0;
+    if (f.animator) f.animator.playOnce("Hit");
+    else f.holder.rotation.x = -0.35;
   }
 
   /** Host-only (foe authority): every player a foe may target — our own local
@@ -6784,7 +6817,13 @@ export class VoxelEngine {
               if (tgt.id === null) {
                 if (!this.isPlayerInvuln()) this.damagePlayer(f.dmg + 2);
               } else {
-                this.onCoopPlayerHit?.(tgt.id, f.dmg + 2);
+                // unblockable slam: peer can only dodge it (aoe = true)
+                this.onCoopPlayerHit?.(
+                  tgt.id,
+                  this.foes.indexOf(f),
+                  f.dmg + 2,
+                  true,
+                );
               }
             }
           } else if (tgt && dist <= f.reach * 1.25 && inVertRange) {
@@ -6804,8 +6843,9 @@ export class VoxelEngine {
               }
             } else {
               // a peer: relay the hit; their client applies it (honoring their
-              // own armor / dodge i-frames) and runs their own death/respawn.
-              this.onCoopPlayerHit?.(tgt.id, f.dmg);
+              // own armor / dodge i-frames AND parry, reporting a successful
+              // parry back so we stagger this foe) and runs death/respawn.
+              this.onCoopPlayerHit?.(tgt.id, this.foes.indexOf(f), f.dmg, false);
             }
           }
         }
