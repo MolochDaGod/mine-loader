@@ -12,6 +12,12 @@ import {
 } from "@/lib/editorTypes";
 import { CHARACTERS, PROPS, ANIMALS, TOOLS as TOOL_MODELS } from "@/lib/modelLibrary";
 import {
+  BLOCK_CATALOG,
+  CATALOG_CATEGORIES,
+  catalogByCategory,
+  catalogPlaceType,
+} from "@/lib/blockCatalog";
+import {
   buildWorldFile,
   parseWorldFile,
   slugify,
@@ -62,12 +68,21 @@ export function EditorUI({
   onToast,
 }: Props) {
   const [blockType, setBlockType] = useState("grass");
+  const [catalogCat, setCatalogCat] = useState(CATALOG_CATEGORIES[0] ?? "");
+  const [catalogSearch, setCatalogSearch] = useState("");
   const [propModel, setPropModel] = useState(PROPS[0]?.key ?? "");
   const [npcModel, setNpcModel] = useState(CHARACTERS[0]?.key ?? "");
   const [worldName, setWorldName] = useState("My World");
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const share = useShareWorld();
+
+  // Catalog block palette: free-text search across all 250 blocks, else the
+  // currently-selected category.
+  const catalogQuery = catalogSearch.trim().toLowerCase();
+  const catalogList = catalogQuery
+    ? BLOCK_CATALOG.filter((b) => b.name.toLowerCase().includes(catalogQuery))
+    : catalogByCategory(catalogCat);
 
   const pickTool = (t: EditorTool) => {
     setTool(t);
@@ -192,21 +207,76 @@ export function EditorUI({
 
       {/* Context palette */}
       {tool === "placeBlock" && (
-        <Palette title="Block">
-          {EDITOR_BLOCKS.map((b) => (
-            <PaletteItem
-              key={b.id}
-              active={blockType === b.id}
-              onClick={() => {
-                setBlockType(b.id);
-                engine.setPlaceBlock(b.id);
-              }}
-            >
-              <span className="mr-1">{b.emoji}</span>
-              {b.name}
-            </PaletteItem>
-          ))}
-        </Palette>
+        <>
+          <Palette title="Basic Blocks">
+            {EDITOR_BLOCKS.map((b) => (
+              <PaletteItem
+                key={b.id}
+                active={blockType === b.id}
+                onClick={() => {
+                  setBlockType(b.id);
+                  engine.setPlaceBlock(b.id);
+                }}
+              >
+                <span className="mr-1">{b.emoji}</span>
+                {b.name}
+              </PaletteItem>
+            ))}
+          </Palette>
+          <div className="rounded-lg border border-card-border bg-card/85 p-2 backdrop-blur">
+            <div className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Block Catalog ({BLOCK_CATALOG.length})
+            </div>
+            <div className="mb-1.5 flex gap-1">
+              <input
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                placeholder="Search 250 blocks…"
+                className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1 text-[11px] outline-none placeholder:text-muted-foreground"
+              />
+              <select
+                value={catalogCat}
+                onChange={(e) => setCatalogCat(e.target.value)}
+                disabled={!!catalogQuery}
+                className="rounded-md bg-muted px-1 py-1 text-[11px] outline-none disabled:opacity-50"
+              >
+                {CATALOG_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid max-h-48 grid-cols-2 gap-1 overflow-y-auto">
+              {catalogList.length === 0 && (
+                <div className="col-span-2 py-3 text-center text-[11px] text-muted-foreground">
+                  No blocks match “{catalogSearch}”.
+                </div>
+              )}
+              {catalogList.map((b) => {
+                const placeType = catalogPlaceType(b.id);
+                return (
+                  <button
+                    key={b.id}
+                    onClick={() => {
+                      setBlockType(placeType);
+                      engine.setPlaceBlock(placeType);
+                    }}
+                    title={b.name}
+                    className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[10px] font-semibold transition ${
+                      blockType === placeType
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted hover:bg-muted/70"
+                    }`}
+                  >
+                    <GameIcon name={b.id} size={22} fallback="🧊" />
+                    <span className="truncate">{b.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
       )}
       {tool === "placeProp" && (
         <Palette title="Prop">

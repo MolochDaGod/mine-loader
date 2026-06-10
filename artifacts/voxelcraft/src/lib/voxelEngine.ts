@@ -9,6 +9,11 @@ import {
 } from "./items";
 import type { TrapSpec } from "./gameTypes";
 import {
+  BLOCK_CATALOG,
+  CATALOG_ATLAS_COLS,
+  CATALOG_TILE,
+} from "./blockCatalogData";
+import {
   DEFAULT_BINDINGS,
   GAME_ACTIONS,
   type Bindings,
@@ -778,6 +783,10 @@ export class VoxelEngine {
   // back to the procedural canvas textures when it isn't available.
   private blockAtlasImg: HTMLImageElement | null = null;
   private blockAtlasPromise: Promise<void> | null = null;
+  // Catalog face-texture atlas (16-col grid of 64px tiles, one per sliced
+  // catalog block). Loaded once; catalog blocks fall back to "stone" if absent.
+  private catalogAtlasImg: HTMLImageElement | null = null;
+  private catalogAtlasPromise: Promise<void> | null = null;
   private ambLight: THREE.AmbientLight;
   private sunLight: THREE.DirectionalLight;
   private moonLight: THREE.DirectionalLight;
@@ -1335,6 +1344,44 @@ export class VoxelEngine {
     return this.blockAtlasPromise;
   }
 
+  /** Load the catalog face-texture atlas once (cached). Resolves even on failure
+   * so generate() never blocks — catalog blocks then fall back to "stone". */
+  private ensureCatalogAtlas(): Promise<void> {
+    if (this.catalogAtlasPromise) return this.catalogAtlasPromise;
+    this.catalogAtlasPromise = new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        this.catalogAtlasImg = img;
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = `${ASSET_BASE}blocks/catalog_atlas.png`;
+    });
+    return this.catalogAtlasPromise;
+  }
+
+  /** Slice a CATALOG_TILE-px tile (column `col`, row `row`) out of the catalog
+   * atlas, scaled to TEX_SIZE, as a Nearest-filtered CanvasTexture. */
+  private catalogTileTex(col: number, row: number) {
+    const T = this.TEX_SIZE;
+    const TILE = CATALOG_TILE;
+    const cv = this.makeCanv(T);
+    const ctx = cv.getContext("2d")!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      this.catalogAtlasImg!,
+      col * TILE,
+      row * TILE,
+      TILE,
+      TILE,
+      0,
+      0,
+      T,
+      T,
+    );
+    return this.mkTex(cv);
+  }
+
   /** Slice a 16px tile (atlas column `col`, row `row`) out of the loaded atlas,
    * scaled up to TEX_SIZE, as a Nearest-filtered CanvasTexture. */
   private tileTex(col: number, row: number) {
@@ -1703,6 +1750,18 @@ export class VoxelEngine {
       }
     }
 
+    // Catalog blocks: one face texture per sliced block, addressed by index in
+    // the 16-col catalog atlas (graceful no-op if the atlas image didn't load —
+    // getTexKey then falls those blocks back to "stone").
+    if (this.catalogAtlasImg) {
+      BLOCK_CATALOG.forEach((b, i) => {
+        const col = i % CATALOG_ATLAS_COLS;
+        const row = Math.floor(i / CATALOG_ATLAS_COLS);
+        TEXTURES[b.id]?.dispose();
+        TEXTURES[b.id] = this.catalogTileTex(col, row);
+      });
+    }
+
     Object.keys(TEXTURES).forEach((k) => {
       TEXTURES[k].magFilter = TEXTURES[k].minFilter = THREE.NearestFilter;
     });
@@ -1752,6 +1811,12 @@ export class VoxelEngine {
   }
 
   private getTexKey(type: string, fi: number): string {
+    // Catalog blocks (cat:<id>) use a per-block face texture keyed by id, built
+    // from catalog_atlas.png — fall back to "stone" if it didn't load.
+    if (type.startsWith("cat:")) {
+      const key = type.slice(4);
+      return this.TEXTURES[key] ? key : "stone";
+    }
     if (type.indexOf(":") !== -1) {
       return type.split(":")[1];
     }
@@ -3507,7 +3572,7 @@ export class VoxelEngine {
     try {
       if (this.onProgress) this.onProgress(0, "BUILDING TEXTURES...");
       await sleep(skipLoading ? 0 : 20);
-      await this.ensureBlockAtlas();
+      await Promise.all([this.ensureBlockAtlas(), this.ensureCatalogAtlas()]);
       this.disposeAssets();
       this.matCache = {};
       this.buildTextures();

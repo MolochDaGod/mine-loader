@@ -3,6 +3,14 @@
    node) when the key is missing or the image fails to load. */
 import { useState } from "react";
 import { gameIconUrl, isUiIcon } from "@/lib/uiIcons";
+import { blockIconUrl, isBlockIcon } from "@/lib/blockIcons";
+
+/** Resolve a UI-icon or block-icon key to its image URL, or null if unknown. */
+function iconUrl(name: string): string | null {
+  if (isUiIcon(name)) return gameIconUrl(name);
+  if (isBlockIcon(name)) return blockIconUrl(name);
+  return null;
+}
 
 interface GameIconProps {
   /** Icon key (filename stem, e.g. "inventory", "mission-log"). */
@@ -24,8 +32,9 @@ export function GameIcon({
   title,
 }: GameIconProps) {
   const [failed, setFailed] = useState(false);
+  const url = iconUrl(name);
 
-  if (failed || !isUiIcon(name)) {
+  if (failed || !url) {
     return (
       <span
         className={className}
@@ -40,7 +49,7 @@ export function GameIcon({
 
   return (
     <img
-      src={gameIconUrl(name)}
+      src={url}
       width={size}
       height={size}
       className={className}
