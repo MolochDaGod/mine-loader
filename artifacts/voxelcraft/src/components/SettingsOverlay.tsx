@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { CrosshairPicker } from "@/components/CrosshairPicker";
+import { ControlsPanel } from "@/components/ControlsPanel";
 
 type Props = {
   onClose: () => void;
@@ -38,6 +39,10 @@ export function SettingsOverlay({ onClose }: Props) {
 
         <div className="rounded-lg border border-card-border bg-background/40 p-4">
           <CrosshairPicker />
+        </div>
+
+        <div className="mt-4 rounded-lg border border-card-border bg-background/40 p-4">
+          <ControlsPanel />
         </div>
 
         <div className="mt-4 flex justify-center">

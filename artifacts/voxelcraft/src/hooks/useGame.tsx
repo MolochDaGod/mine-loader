@@ -39,6 +39,12 @@ import {
   type CrosshairPref,
 } from "@/lib/crosshairs";
 import {
+  normalizeBindings,
+  DEFAULT_BINDINGS,
+  type Bindings,
+  type GameAction,
+} from "@/lib/keybindings";
+import {
   clearAccount,
   loadAccount,
   loadSave,
@@ -63,6 +69,14 @@ interface GameContextValue {
   /** player's chosen Play-mode crosshair (color + base style), persisted */
   crosshair: CrosshairPref;
   setCrosshair: (next: CrosshairPref) => void;
+  /** player's remapped Play-mode controls (action → input token), persisted */
+  keybindings: Bindings;
+  /** rebind a single action to an input token. Persists synchronously. */
+  setBinding: (action: GameAction, token: string) => void;
+  /** replace the whole binding map (e.g. imported config). Persists synchronously. */
+  setBindings: (next: Bindings) => void;
+  /** restore the default control scheme. Persists synchronously. */
+  resetBindings: () => void;
   /** equipped armor by slot — reduces Play-mode damage; persisted */
   equipment: Partial<Record<ArmorSlot, InventoryItem>>;
   /** sum of equipped armor defense points */
@@ -148,6 +162,38 @@ export function GameProvider({ children }: { children: ReactNode }) {
       }
     },
     [account],
+  );
+
+  const keybindings = useMemo(
+    () => normalizeBindings(save.keybindings),
+    [save.keybindings],
+  );
+  // Synchronous-persist (mirrors setCrosshair): write the new binding map onto the
+  // save and storage immediately so a remap survives a refresh and is picked up by
+  // the engine on the next frame.
+  const writeBindings = useCallback(
+    (next: Bindings) => {
+      const merged = { ...saveRef.current, keybindings: next };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [persist],
+  );
+  const setBinding = useCallback(
+    (action: GameAction, token: string) => {
+      const cur = normalizeBindings(saveRef.current.keybindings);
+      writeBindings({ ...cur, [action]: token.toLowerCase() });
+    },
+    [writeBindings],
+  );
+  const setBindings = useCallback(
+    (next: Bindings) => writeBindings(normalizeBindings(next)),
+    [writeBindings],
+  );
+  const resetBindings = useCallback(
+    () => writeBindings({ ...DEFAULT_BINDINGS }),
+    [writeBindings],
   );
 
   const equipment = useMemo(
@@ -431,6 +477,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setHeldSlot,
       crosshair,
       setCrosshair,
+      keybindings,
+      setBinding,
+      setBindings,
+      resetBindings,
       equipment,
       totalDefense: totalDefenseVal,
       equipArmor,
@@ -452,7 +502,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

@@ -34,6 +34,7 @@ import {
   resolveCrosshair,
   type CrosshairColor,
 } from "@/lib/crosshairs";
+import { hotbarSlotForToken, inputLabel } from "@/lib/keybindings";
 import type {
   EditorTool,
   SceneObject,
@@ -76,6 +77,7 @@ export default function Game() {
     setPlayer,
     setInventory,
     crosshair,
+    keybindings,
     totalDefense,
     takeContainerLoot,
   } = useGame();
@@ -336,11 +338,21 @@ export default function Game() {
     setInventory((inv) => removeItem(inv, itemId, 1));
   };
 
-  // Hotbar selection via number keys (1-9) and mouse wheel while playing.
+  // Push the player's custom control scheme into the engine so its Play-mode
+  // input handlers route through the remapped tokens.
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    eng.setBindings(keybindings);
+  }, [mode, keybindings]);
+
+  // Hotbar selection via the bound hotbar keys (1-9 by default) and mouse wheel
+  // while playing. Slot selection follows the player's keybindings.
   useEffect(() => {
     if (mode !== "play") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key >= "1" && e.key <= "9") setHeldSlot(Number(e.key) - 1);
+      const slot = hotbarSlotForToken(e.key.toLowerCase(), keybindings);
+      if (slot !== null) setHeldSlot(slot);
     };
     const onWheel = (e: WheelEvent) => {
       setHeldSlot((s) => (s + (e.deltaY > 0 ? 1 : -1) + HOTBAR_SIZE) % HOTBAR_SIZE);
@@ -351,7 +363,7 @@ export default function Game() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("wheel", onWheel);
     };
-  }, [mode, setHeldSlot]);
+  }, [mode, setHeldSlot, keybindings]);
 
   useEffect(() => {
     return () => {
@@ -634,8 +646,16 @@ export default function Game() {
             </div>
           )}
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            WASD move · Mouse look · Click attack · RMB aim · F parry · Q dodge ·
-            R lock-on · V view · Space jump/swim · E interact
+            {inputLabel(keybindings.moveForward)}
+            {inputLabel(keybindings.moveLeft)}
+            {inputLabel(keybindings.moveBack)}
+            {inputLabel(keybindings.moveRight)} move · Mouse look ·{" "}
+            {inputLabel(keybindings.attack)} attack · {inputLabel(keybindings.aim)}{" "}
+            aim · {inputLabel(keybindings.parry)} parry ·{" "}
+            {inputLabel(keybindings.dodge)} dodge · {inputLabel(keybindings.lockon)}{" "}
+            lock-on · {inputLabel(keybindings.camera)} view ·{" "}
+            {inputLabel(keybindings.jump)} jump/swim ·{" "}
+            {inputLabel(keybindings.interact)} interact
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">

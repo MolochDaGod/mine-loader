@@ -9,6 +9,12 @@ import {
 } from "./items";
 import type { TrapSpec } from "./gameTypes";
 import {
+  DEFAULT_BINDINGS,
+  GAME_ACTIONS,
+  type Bindings,
+  type GameAction,
+} from "./keybindings";
+import {
   cloneScene,
   newId,
   type ColliderObject,
@@ -901,6 +907,13 @@ export class VoxelEngine {
 
   // play-mode first-person controller
   private playKeys: Record<string, boolean> = Object.create(null);
+  // Player-customizable Play-mode controls. `bindings` maps each action to an
+  // input token; `actionByToken` is the reverse lookup (token → actions) rebuilt
+  // whenever the bindings change, used by the keydown/mouse dispatchers.
+  private bindings: Bindings = { ...DEFAULT_BINDINGS };
+  private actionByToken: Map<string, GameAction[]> = this.buildActionByToken(
+    DEFAULT_BINDINGS,
+  );
   private playYaw = 0;
   private playPitch = 0;
   private playPos = new THREE.Vector3();
@@ -2973,19 +2986,10 @@ export class VoxelEngine {
     cv.addEventListener("mousedown", (e) => {
       if (this.mode === "play") {
         if (this.playPaused) return;
-        if (this.pointerLocked && !this.playDead) {
-          // right click = hold to aim (ADS zoom); left click fires a projectile
-          // while aiming, otherwise a melee swing
-          if (e.button === 2) this.adsActive = true;
-          else if (e.button === 0) {
-            // a held trap is deployed on the ground in front of the player;
-            // a ranged weapon (or any item while aiming) fires a bolt; melee
-            // weapons swing instead
-            if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
-            else if (this.heldRanged || this.adsActive) this.fireProjectile();
-            else this.performAttack();
-          }
-        }
+        // route the mouse button through the binding map (attack/aim by default;
+        // the firePress handlers apply their own pointerLock/playDead guards)
+        const actions = this.actionByToken.get(`mouse${e.button}`);
+        if (actions) for (const a of actions) this.firePress(a);
         return;
       }
       if (e.button === 0) orb.ldown = true;
@@ -3066,8 +3070,11 @@ export class VoxelEngine {
   private lt: Touch[] = [];
   private onMouseUp = (e: MouseEvent) => {
     this.orb.ldown = this.orb.rdown = false;
-    // releasing the right button ends ranged aim (ADS)
-    if (this.mode === "play" && e.button === 2) this.adsActive = false;
+    // route the released mouse button through the binding map (ends ADS aim, etc.)
+    if (this.mode === "play") {
+      const actions = this.actionByToken.get(`mouse${e.button}`);
+      if (actions) for (const a of actions) this.fireRelease(a);
+    }
   };
   private onMouseMove = (e: MouseEvent) => {
     if (this.mode === "play") return;
@@ -5630,46 +5637,92 @@ export class VoxelEngine {
       this.onSelect(this.findObject(this.selectedId));
   }
 
+  /* ---------- keybindings ---------- */
+  // token → actions reverse map for the current bindings (rebuilt on setBindings).
+  private buildActionByToken(b: Bindings): Map<string, GameAction[]> {
+    const m = new Map<string, GameAction[]>();
+    for (const a of GAME_ACTIONS) {
+      const t = b[a];
+      const list = m.get(t);
+      if (list) list.push(a);
+      else m.set(t, [a]);
+    }
+    return m;
+  }
+  /** Replace the Play-mode control scheme (called by React when the save's
+   *  keybindings change). Held-key state is left as-is; the new map takes effect
+   *  on the next input event / polled frame. */
+  setBindings(next: Bindings) {
+    this.bindings = { ...next };
+    this.actionByToken = this.buildActionByToken(this.bindings);
+  }
+  /** Is the key currently bound to `action` being held? (polled movement.) */
+  private held(action: GameAction): boolean {
+    return !!this.playKeys[this.bindings[action]];
+  }
+  // The primary attack input (LMB by default): deploy a held trap, fire a ranged
+  // weapon / while aiming, otherwise melee swing.
+  private doAttackInput() {
+    if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
+    else if (this.heldRanged || this.adsActive) this.fireProjectile();
+    else this.performAttack();
+  }
+  // Edge-triggered (press) dispatch for a bound action. Movement/sprint/jump/sink
+  // and hotbar actions are NOT handled here — movement is polled each frame and
+  // hotbar selection is handled in React.
+  private firePress(action: GameAction) {
+    switch (action) {
+      case "interact":
+        this.interact();
+        break;
+      case "camera":
+        this.toggleCamView();
+        break;
+      case "parachute":
+        this.toggleParachute();
+        break;
+      case "parry":
+        if (!this.playDead && !this.mountedBoat) this.tryParry();
+        break;
+      case "dodge":
+        if (!this.playDead && !this.mountedBoat) this.tryDodge();
+        break;
+      case "lockon":
+        if (!this.playDead && !this.mountedBoat) this.toggleLockOn();
+        break;
+      case "aim":
+        if (this.pointerLocked && !this.playDead) this.adsActive = true;
+        break;
+      case "attack":
+        if (this.pointerLocked && !this.playDead) this.doAttackInput();
+        break;
+      default:
+        break;
+    }
+  }
+  // Release dispatch — only press-and-hold actions (aim) need it.
+  private fireRelease(action: GameAction) {
+    if (action === "aim") this.adsActive = false;
+  }
+
   /* ---------- play update ---------- */
   private onKeyDown = (e: KeyboardEvent) => {
     if (this.mode !== "play" || this.playPaused) return;
-    const k = e.key.toLowerCase();
-    // Discrete combat actions — guarded by cooldowns so key auto-repeat can't
-    // refire them. (Held movement keys stay in playKeys, polled in updatePlay.)
-    if (k === "e") {
-      // interact: dismount, open the nearest chest, or board the nearest boat
-      this.interact();
-      return;
-    }
-    if (k === "v") {
-      // swap first/third-person camera
-      this.toggleCamView();
-      return;
-    }
-    if (k === "p") {
-      // deploy / cut away the parachute (only opens while falling)
-      this.toggleParachute();
-      return;
-    }
-    if (!this.playDead && !this.mountedBoat) {
-      if (k === "f") {
-        this.tryParry();
-        return;
-      }
-      if (k === "q") {
-        this.tryDodge();
-        return;
-      }
-      if (k === "r") {
-        this.toggleLockOn();
-        return;
-      }
-    }
-    this.playKeys[k] = true;
-    if (e.key === " ") e.preventDefault();
+    const token = e.key.toLowerCase();
+    const actions = this.actionByToken.get(token);
+    // Own bound keys in play mode (stop space scrolling, arrow nav, etc.)
+    if (actions && actions.length) e.preventDefault();
+    // Mark held for the polled movement model (whatever key is bound).
+    this.playKeys[token] = true;
+    // Auto-repeat must not refire edge-triggered actions (held movement is fine).
+    if (e.repeat) return;
+    if (actions) for (const a of actions) this.firePress(a);
   };
   private onKeyUp = (e: KeyboardEvent) => {
-    this.playKeys[e.key.toLowerCase()] = false;
+    const token = e.key.toLowerCase();
+    this.playKeys[token] = false;
+    const actions = this.actionByToken.get(token);
+    if (actions) for (const a of actions) this.fireRelease(a);
   };
   private onPointerLockChange = () => {
     this.pointerLocked = document.pointerLockElement === this.canvas;
@@ -5681,14 +5734,14 @@ export class VoxelEngine {
     // a blocking UI (forge bench) is open — freeze the sim/input but keep
     // rendering the frozen frame behind the modal.
     if (this.playPaused) return;
-    const speed = this.playKeys["shift"] ? 9 : 5;
+    const speed = this.held("sprint") ? 9 : 5;
     const fwd = new THREE.Vector3(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
     const right = new THREE.Vector3(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
     const move = new THREE.Vector3();
-    if (this.playKeys["w"]) move.add(fwd);
-    if (this.playKeys["s"]) move.sub(fwd);
-    if (this.playKeys["d"]) move.add(right);
-    if (this.playKeys["a"]) move.sub(right);
+    if (this.held("moveForward")) move.add(fwd);
+    if (this.held("moveBack")) move.sub(fwd);
+    if (this.held("moveRight")) move.add(right);
+    if (this.held("moveLeft")) move.sub(right);
     if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
     // tick combat timers / stamina / death-respawn first so the rest of the
     // frame (movement override, foe AI) sees fresh state
@@ -5754,8 +5807,8 @@ export class VoxelEngine {
       this.playVel.y += Math.min(Math.max(depth, 0), 2) * 9 * dt; // buoyant lift
       this.playVel.y -= 5 * dt; // mild residual gravity
       this.playVel.y *= 0.82; // vertical fluid drag
-      if (!this.playDead && this.playKeys[" "]) this.playVel.y = 4.5; // swim up
-      else if (!this.playDead && this.playKeys["c"])
+      if (!this.playDead && this.held("jump")) this.playVel.y = 4.5; // swim up
+      else if (!this.playDead && this.held("sink"))
         this.playVel.y = -4.5; // swim down
       this.playVel.y = Math.max(-5, Math.min(5, this.playVel.y));
       // lava burns the player while submerged
@@ -5777,7 +5830,7 @@ export class VoxelEngine {
           (PARACHUTE_FALL - this.playVel.y) * Math.min(1, dt * 2.2);
       } else {
         this.playVel.y -= 25 * dt;
-        if (!this.playDead && this.playKeys[" "] && this.playOnGround) {
+        if (!this.playDead && this.held("jump") && this.playOnGround) {
           this.playVel.y = 8.5;
           this.playOnGround = false;
         }
@@ -6108,11 +6161,11 @@ export class VoxelEngine {
   private updateBoat(dt: number, now: number) {
     const boat = this.mountedBoat;
     if (!boat) return;
-    if (this.playKeys["a"]) this.boatHeading += 1.4 * dt;
-    if (this.playKeys["d"]) this.boatHeading -= 1.4 * dt;
+    if (this.held("moveLeft")) this.boatHeading += 1.4 * dt;
+    if (this.held("moveRight")) this.boatHeading -= 1.4 * dt;
     const accel = 6;
-    if (this.playKeys["w"]) this.boatSpeed += accel * dt;
-    else if (this.playKeys["s"]) this.boatSpeed -= accel * dt;
+    if (this.held("moveForward")) this.boatSpeed += accel * dt;
+    else if (this.held("moveBack")) this.boatSpeed -= accel * dt;
     else this.boatSpeed *= 0.92; // coast to a stop
     this.boatSpeed = Math.max(-3, Math.min(6, this.boatSpeed));
     const nx = boat.position.x + Math.cos(this.boatHeading) * this.boatSpeed * dt;
@@ -7856,10 +7909,10 @@ export class VoxelEngine {
       -Math.sin(this.playYaw),
     );
     const dir = new THREE.Vector3();
-    if (this.playKeys["w"]) dir.add(fwd);
-    if (this.playKeys["s"]) dir.sub(fwd);
-    if (this.playKeys["d"]) dir.add(right);
-    if (this.playKeys["a"]) dir.sub(right);
+    if (this.held("moveForward")) dir.add(fwd);
+    if (this.held("moveBack")) dir.sub(fwd);
+    if (this.held("moveRight")) dir.add(right);
+    if (this.held("moveLeft")) dir.sub(right);
     if (dir.lengthSq() < 0.001) dir.copy(fwd).multiplyScalar(-1);
     dir.normalize();
     this.playDodgeDir.copy(dir);

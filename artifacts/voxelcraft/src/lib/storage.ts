@@ -2,6 +2,7 @@ import type { AccountState, GameSave, PlayerState, WorldState } from "./gameType
 import { STARTING_INVENTORY } from "./items";
 import { emptyScene } from "./editorTypes";
 import { DEFAULT_CROSSHAIR } from "./crosshairs";
+import { DEFAULT_BINDINGS } from "./keybindings";
 
 const ACCOUNT_KEY = "voxelrealms.account";
 const SAVE_PREFIX = "voxelrealms.save.";
@@ -77,6 +78,7 @@ export function newGameSave(name: string): GameSave {
     crosshair: { ...DEFAULT_CROSSHAIR },
     equipment: {},
     discovered: [],
+    keybindings: { ...DEFAULT_BINDINGS },
     savedAt: Date.now(),
   };
 }

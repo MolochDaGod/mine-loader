@@ -1,5 +1,6 @@
 import type { EngineConfig } from "./voxelEngine";
 import type { SceneDoc } from "./editorTypes";
+import type { Bindings } from "./keybindings";
 
 /** The four armor slots; equipping a piece in each contributes to defense. */
 export type ArmorSlot = "helmet" | "chest" | "legs" | "boots";
@@ -106,6 +107,9 @@ export interface GameSave {
   /** grid-crafting recipe ids the player has learned (experimented into or found
    *  as blueprints); drives the recipe book ??? gating. Optional for back-compat. */
   discovered?: string[];
+  /** player's remapped Play-mode controls (action → input token); optional for
+   *  back-compat — missing actions fall back to the default scheme. */
+  keybindings?: Bindings;
   savedAt: number;
 }
 
