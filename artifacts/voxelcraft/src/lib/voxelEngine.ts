@@ -271,6 +271,15 @@ export interface CoopHit {
   dmg: number;
 }
 
+/** Host-side: a player a foe can target. `id` is null for our own local player
+ *  and the peer's network id for a remote (co-op) player. */
+interface FoeTarget {
+  x: number;
+  y: number;
+  z: number;
+  id: string | null;
+}
+
 // Distinct tint for other players' avatars so they read as "not me".
 const REMOTE_TINT = 0x4aa3ff;
 type AttackStyle = "unarmed" | "sword" | "magic";
@@ -1158,6 +1167,10 @@ export class VoxelEngine {
   /** A hit this (peer) client landed on a foe — relayed to the host, the foe
    *  authority, which applies the damage and re-broadcasts the foe state. */
   onCoopHit?: (h: CoopHit) => void;
+  /** Host-only: a foe struck the peer `id` for `dmg` damage — relayed to that
+   *  peer, which applies it to its own local player (respecting its own armor /
+   *  dodge i-frames). The host stays the combat authority for foe AI. */
+  onCoopPlayerHit?: (id: string, dmg: number) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -6395,6 +6408,28 @@ export class VoxelEngine {
     this.damageFoe(f, h.dmg);
   }
 
+  /** Peer: the host reported that a foe struck us for `dmg`. Apply it to our own
+   *  local player — our local damagePlayer still honors our armor + dodge
+   *  i-frames, and our own death/respawn runs locally and is mirrored back to the
+   *  host via getLocalPlayerState (so the host stops targeting a dead peer). */
+  applyRemotePlayerHit(dmg: number): void {
+    if (this.disposed || !this.coopIsPeer || this.mode !== "play") return;
+    this.damagePlayer(dmg);
+  }
+
+  /** Host-only (foe authority): every player a foe may target — our own local
+   *  player plus each embodied, living peer. Used by updateFoes for proximity /
+   *  line-of-sight targeting and to route a strike's damage to whoever it hit. */
+  private collectFoeTargets(): FoeTarget[] {
+    const out: FoeTarget[] = [];
+    if (this.mode === "play" && !this.playDead)
+      out.push({ x: this.playPos.x, y: this.playPos.y, z: this.playPos.z, id: null });
+    for (const [id, s] of this.remoteStates) {
+      if (s.embodied && !s.dead) out.push({ x: s.x, y: s.y, z: s.z, id });
+    }
+    return out;
+  }
+
   /** Any client: render another player's relayed combat action — a swing clip on
    *  their avatar, or a bow pose + a visual (non-damaging) bolt for a shot. */
   applyRemoteAction(id: string, a: CoopAction): void {
@@ -6561,8 +6596,9 @@ export class VoxelEngine {
       this.applyRemoteFoeStates(dt);
       return;
     }
-    const px = this.playPos.x;
-    const pz = this.playPos.z;
+    // host is the foe authority: foes can target ANY connected player (our own
+    // local player + every embodied, living peer), picking the nearest each tick.
+    const targets = this.collectFoeTargets();
     let bossTelegraphing = false;
     for (const f of this.foes) {
       if (f.flashT > 0) f.flashT = Math.max(0, f.flashT - dt);
@@ -6605,13 +6641,28 @@ export class VoxelEngine {
           f.kbZ = 0;
         }
       }
+      // pick the nearest player as this foe's target (host's local player +
+      // embodied peers). Falls back to the foe's own spot when nobody is around
+      // (dist = ∞ keeps it from aggroing / striking).
+      let tgt: FoeTarget | null = null;
+      let bestD = Infinity;
+      for (const t of targets) {
+        const d = Math.hypot(t.x - f.holder.position.x, t.z - f.holder.position.z);
+        if (d < bestD) {
+          bestD = d;
+          tgt = t;
+        }
+      }
+      const px = tgt ? tgt.x : f.holder.position.x;
+      const pz = tgt ? tgt.z : f.holder.position.z;
+      const py = tgt ? tgt.y : f.holder.position.y;
       const dx = px - f.holder.position.x;
       const dz = pz - f.holder.position.z;
-      const dist = Math.hypot(dx, dz);
+      const dist = tgt ? Math.hypot(dx, dz) : Infinity;
       // vertical gap between the player and this foe — distance is horizontal, so
       // this gate stops foes (esp. Y-pinned underground ones) engaging/striking
       // the player through the floor/ceiling from far above or below.
-      const dy = Math.abs(this.playPos.y - f.holder.position.y);
+      const dy = Math.abs(py - f.holder.position.y);
       const inVertRange = dy < FOE_VERT_RANGE;
       const angle = Math.atan2(dz, dx);
       // awareness: only "see" the player within sight range and with a clear
@@ -6727,24 +6778,35 @@ export class VoxelEngine {
         if (!f.hitDone) {
           f.hitDone = true;
           if (f.aoe) {
-            // unblockable slam — only a dodge i-frame avoids it
-            if (dist <= f.aoeRadius && inVertRange && !this.isPlayerInvuln())
-              this.damagePlayer(f.dmg + 2);
-          } else if (
-            dist <= f.reach * 1.25 &&
-            inVertRange &&
-            !this.isPlayerInvuln()
-          ) {
-            if (this.playParryT > 0) {
-              // perfect parry: stagger the attacker, take no damage
-              f.state = "stagger";
-              f.stateT = 1.8;
-              f.stagger = 0;
-              if (f.animator) f.animator.playOnce("Hit");
-              else f.holder.rotation.x = -0.35;
-              continue;
+            // unblockable slam — only a dodge i-frame avoids it. Routed to
+            // whichever player it caught (peers apply it locally over the net).
+            if (tgt && dist <= f.aoeRadius && inVertRange) {
+              if (tgt.id === null) {
+                if (!this.isPlayerInvuln()) this.damagePlayer(f.dmg + 2);
+              } else {
+                this.onCoopPlayerHit?.(tgt.id, f.dmg + 2);
+              }
             }
-            this.damagePlayer(f.dmg);
+          } else if (tgt && dist <= f.reach * 1.25 && inVertRange) {
+            if (tgt.id === null) {
+              // our own local player: dodge i-frames + parry apply here
+              if (!this.isPlayerInvuln()) {
+                if (this.playParryT > 0) {
+                  // perfect parry: stagger the attacker, take no damage
+                  f.state = "stagger";
+                  f.stateT = 1.8;
+                  f.stagger = 0;
+                  if (f.animator) f.animator.playOnce("Hit");
+                  else f.holder.rotation.x = -0.35;
+                  continue;
+                }
+                this.damagePlayer(f.dmg);
+              }
+            } else {
+              // a peer: relay the hit; their client applies it (honoring their
+              // own armor / dodge i-frames) and runs their own death/respawn.
+              this.onCoopPlayerHit?.(tgt.id, f.dmg);
+            }
           }
         }
         f.stateT -= dt;

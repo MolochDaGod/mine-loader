@@ -65,6 +65,12 @@ export interface HitMsg {
   dmg: number;
 }
 
+/** Host→peer player-damage report: a foe (host-authoritative) struck this peer
+ *  for `dmg`. Targeted at one peer; that peer applies it to its own player. */
+export interface PlayerHitMsg {
+  dmg: number;
+}
+
 export type CoopStatus = "connecting" | "connected" | "error";
 
 export interface CoopHandlers {
@@ -88,6 +94,9 @@ export interface CoopHandlers {
   onAct?(id: string, a: ActionMsg): void;
   /** Peer→host hit report (only delivered to the host). */
   onHit?(h: HitMsg): void;
+  /** Host→peer player-damage report (only delivered to the targeted peer, from
+   *  the established host). */
+  onPlayerHit?(h: PlayerHitMsg): void;
   /** A relayed transient (non-persisted) terrain change (mining). */
   onTransient?(b: BlockMsg): void;
 }
@@ -146,6 +155,7 @@ export class CoopSession {
   private sendFoesFn: Sender<FoeSnapMsg[]>;
   private sendActFn: Sender<ActionMsg>;
   private sendHitFn: Sender<HitMsg>;
+  private sendPlayerHitFn: Sender<PlayerHitMsg>;
   private sendTblockFn: Sender<BlockMsg>;
 
   private handlers: CoopHandlers;
@@ -182,6 +192,7 @@ export class CoopSession {
     const foesAct = room.makeAction<FoeSnapMsg[]>("foes");
     const actAct = room.makeAction<ActionMsg>("act");
     const hitAct = room.makeAction<HitMsg>("hit");
+    const phitAct = room.makeAction<PlayerHitMsg>("phit");
     const tblockAct = room.makeAction<BlockMsg>("tblock");
 
     this.sendStateFn = stateAct.send;
@@ -193,6 +204,7 @@ export class CoopSession {
     this.sendFoesFn = foesAct.send;
     this.sendActFn = actAct.send;
     this.sendHitFn = hitAct.send;
+    this.sendPlayerHitFn = phitAct.send;
     this.sendTblockFn = tblockAct.send;
 
     stateAct.onMessage = (data, ctx) => {
@@ -250,6 +262,13 @@ export class CoopSession {
       if (this.left || !this.isHost) return;
       this.handlers.onHit?.(data);
     };
+    phitAct.onMessage = (data, ctx) => {
+      // player-damage reports are host-authoritative: only non-host peers apply
+      // them, and only from the established host (the world/foe authority).
+      if (this.left || this.isHost) return;
+      if (!this.hostId || this.hostId !== ctx.peerId) return;
+      this.handlers.onPlayerHit?.(data);
+    };
     tblockAct.onMessage = (data) => {
       if (this.left) return;
       this.handlers.onTransient?.(data);
@@ -298,6 +317,13 @@ export class CoopSession {
   sendHit(h: HitMsg): void {
     if (this.left || this.isHost || !this.hostId) return;
     void this.sendHitFn(h, { target: this.hostId }).catch(() => {});
+  }
+
+  /** Host→peer: report that a foe struck the peer `peerId` for `dmg`. Targeted at
+   *  that peer only; no-op for non-hosts (the host is the foe authority). */
+  sendPlayerHit(peerId: string, dmg: number): void {
+    if (this.left || !this.isHost) return;
+    void this.sendPlayerHitFn({ dmg }, { target: peerId }).catch(() => {});
   }
 
   /** Broadcast a transient (non-persisted) terrain change (mining) to all peers. */

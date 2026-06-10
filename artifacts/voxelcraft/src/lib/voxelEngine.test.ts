@@ -739,6 +739,7 @@ type CoopTestHooks = {
   foes: ReturnType<typeof fakeFoe>[];
   playPos: THREE.Vector3;
   playDead: boolean;
+  playHealth: number;
   applyMeleeHit: () => void;
   updateFoes: (dt: number) => void;
 };
@@ -809,6 +810,52 @@ describe("VoxelEngine co-op combat sync", () => {
     c.foes.push(foe);
     engine.applyRemoteHit({ i: 0, dmg: 30 });
     expect(foe.hp).toBe(70);
+  });
+
+  it("the host's foe strikes a connected peer and relays the damage to them", () => {
+    engine.setCoopRole(true, true); // host = foe authority
+    const c = coopHooks(engine);
+    // host's own player is out of the fight (dead) so the foe targets the peer
+    c.playDead = true;
+    c.playPos.set(40, 0, 40);
+    // a peer standing right on top of the foe (embodied + alive)
+    engine.setRemoteState("peerA", {
+      x: 5,
+      y: 0,
+      z: 5,
+      yaw: 0,
+      pitch: 0,
+      vx: 0,
+      vz: 0,
+      held: null,
+      inWater: false,
+      dead: false,
+      embodied: true,
+    });
+    const hits: { id: string; dmg: number }[] = [];
+    engine.onCoopPlayerHit = (id, dmg) => hits.push({ id, dmg });
+    const foe = fakeFoe(5, 5);
+    foe.state = "strike";
+    foe.stateT = 0.18;
+    foe.hitDone = false;
+    foe.reach = 2;
+    foe.dmg = 7;
+    c.foes.push(foe);
+    c.updateFoes(0.02);
+    // the foe's blow is routed to the peer it hit, not the host's local player
+    expect(hits.length).toBe(1);
+    expect(hits[0].id).toBe("peerA");
+    expect(hits[0].dmg).toBe(7);
+  });
+
+  it("a peer applies a relayed foe hit to its own local player", () => {
+    engine.setCoopRole(true, false); // peer
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playHealth = 100;
+    engine.setArmorDefense(0);
+    engine.applyRemotePlayerHit(20);
+    expect(c.playHealth).toBe(80);
   });
 
   it("the host snapshots only live foes for broadcast", () => {

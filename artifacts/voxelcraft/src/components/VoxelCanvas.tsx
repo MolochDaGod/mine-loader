@@ -43,6 +43,7 @@ interface Props {
   onCoopTransient?: (e: RemoteBlockEdit) => void;
   onCoopAction?: (a: CoopAction) => void;
   onCoopHit?: (h: CoopHit) => void;
+  onCoopPlayerHit?: (id: string, dmg: number) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -71,6 +72,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onCoopTransient,
     onCoopAction,
     onCoopHit,
+    onCoopPlayerHit,
   },
   ref,
 ) {
@@ -110,6 +112,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onCoopTransient = onCoopTransient;
     engine.onCoopAction = onCoopAction;
     engine.onCoopHit = onCoopHit;
+    engine.onCoopPlayerHit = onCoopPlayerHit;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;

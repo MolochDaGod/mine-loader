@@ -62,6 +62,9 @@ export interface UseCoopApi {
   /** Host-only: relay a live authored-scene edit to all peers (wired to the
    *  editor's onSceneChange). No-op when not hosting. */
   relayScene: (scene: SceneDoc) => void;
+  /** Host-only: relay a foe→peer-player hit to that peer (wired to
+   *  engine.onCoopPlayerHit). */
+  relayPlayerHit: (id: string, dmg: number) => void;
 }
 
 export function useCoop(opts: UseCoopOptions): UseCoopApi {
@@ -164,6 +167,9 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
             onHit: (h) => {
               optsRef.current.getEngine()?.applyRemoteHit(h);
             },
+            onPlayerHit: (h) => {
+              optsRef.current.getEngine()?.applyRemotePlayerHit(h.dmg);
+            },
             onTransient: (b) => {
               optsRef.current.getEngine()?.applyRemoteTransient(b);
             },
@@ -234,6 +240,10 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     sessionRef.current?.broadcastScene(scene);
   }, []);
 
+  const relayPlayerHit = useCallback((id: string, dmg: number) => {
+    sessionRef.current?.sendPlayerHit(id, dmg);
+  }, []);
+
   // push name changes to the live session
   useEffect(() => {
     sessionRef.current?.setName(opts.playerName);
@@ -263,5 +273,6 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     relayAction,
     relayHit,
     relayScene,
+    relayPlayerHit,
   };
 }

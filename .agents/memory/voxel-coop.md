@@ -70,6 +70,19 @@ self-host from each player's browser, no ngrok).
 - `setCoopRole(active, isHost)` toggles the peer/host gates; reset to `(false,false)`
   on leave and cleared in enterPlay/exitPlay/dispose.
 
+## Foe→player targeting (multi-player)
+- The host (foe authority) targets ANY connected player: its own local player plus
+  every **embodied + alive** peer (from the broadcast transforms). Each foe picks the
+  nearest player per tick. A foe's strike routes damage to whoever it hit.
+- Local-player hits apply on the host (its own armor / dodge i-frames / parry-stagger).
+  Peer hits are relayed host→peer via a **targeted** `phit` action (`onCoopPlayerHit`
+  → `applyRemotePlayerHit`); the PEER applies it with its own `damagePlayer`, so peer
+  armor + dodge i-frames work, but **peer parry does NOT stagger the foe** (host can't
+  see peer parry timing). Peer death/respawn run locally and mirror back via `dead` in
+  the transform, so the host stops targeting a dead peer until it respawns.
+- `phit` is host-authoritative the same way `foes` is: peers accept it only from the
+  locked `hostId`. Keep `PlayerHitMsg` (coop.ts) in lockstep with the engine callback.
+
 ## Still excluded (next follow-up)
-Foe→peer-player damage and foes aggroing peer players are OUT — foes only target the
-host's local player. PvP also still OUT.
+Peer parry staggering a foe is OUT (only the local host player's parry staggers). PvP
+also still OUT.

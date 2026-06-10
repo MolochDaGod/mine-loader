@@ -4,6 +4,7 @@ import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { loadEpicFight } from "./epicFightLoader";
 
 /* =====================================================
    MODEL LIBRARY
@@ -32,17 +33,21 @@ export type ModelKind = "character" | "prop" | "animal" | "tool";
 export interface ModelDef {
   key: string;
   kind: ModelKind;
-  format: "fbx" | "obj" | "glb" | "gltf";
+  format: "fbx" | "obj" | "glb" | "gltf" | "efjson";
   /** subfolder under /assets and the file name */
   dir: string;
   file: string;
   /** desired height in voxel blocks once placed in-world */
   targetHeight: number;
   /** force this texture (in the same dir) onto every material — used for
-   *  MagicaVoxel/Synty palette characters whose per-part PNGs are missing */
+   *  MagicaVoxel/Synty palette characters whose per-part PNGs are missing.
+   *  For `efjson` models this is the figure's (single) texture map. */
   paletteOverride?: string;
   /** extra yaw applied so the model faces a sensible default direction */
   yaw?: number;
+  /** Epic Fight `efjson` only: extra animation-only JSON files in the same dir,
+   *  each loaded as a named clip alongside the model's own embedded clip. */
+  animationFiles?: { name: string; file: string }[];
 }
 
 interface Template {
@@ -208,6 +213,18 @@ async function loadRaw(
   def: ModelDef,
 ): Promise<{ obj: THREE.Object3D; animations: THREE.AnimationClip[] }> {
   const dirUrl = `${ASSET_BASE}${def.dir}/`;
+  if (def.format === "efjson") {
+    const tex = def.paletteOverride ? loadPaletteTexture(def.dir, def.paletteOverride) : null;
+    const { object, animations } = await loadEpicFight(`${dirUrl}${def.file}`, {
+      clipName: def.key,
+      texture: tex,
+      animationUrls: (def.animationFiles ?? []).map((a) => ({
+        name: a.name,
+        url: `${dirUrl}${a.file}`,
+      })),
+    });
+    return { obj: object, animations };
+  }
   if (def.format === "glb" || def.format === "gltf") {
     const loader = new GLTFLoader();
     loader.setPath(dirUrl);
