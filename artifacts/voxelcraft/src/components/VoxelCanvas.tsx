@@ -50,6 +50,7 @@ interface Props {
     aoe: boolean,
   ) => void;
   onCoopPlayerParry?: (foeIdx: number) => void;
+  onCoopPvpHit?: (id: string, dmg: number) => void;
 }
 
 export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCanvas(
@@ -80,6 +81,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onCoopHit,
     onCoopPlayerHit,
     onCoopPlayerParry,
+    onCoopPvpHit,
   },
   ref,
 ) {
@@ -121,6 +123,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onCoopHit = onCoopHit;
     engine.onCoopPlayerHit = onCoopPlayerHit;
     engine.onCoopPlayerParry = onCoopPlayerParry;
+    engine.onCoopPvpHit = onCoopPvpHit;
     engine.cfg.chunkIdx = chunkIdx;
     engine.cfg.tod = tod;
     engine.cfg.autoRotate = autoRotate;

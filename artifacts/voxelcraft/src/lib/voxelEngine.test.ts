@@ -832,6 +832,7 @@ describe("VoxelEngine co-op combat sync", () => {
       inWater: false,
       dead: false,
       embodied: true,
+      party: null,
     });
     const hits: { id: string; foeIdx: number; dmg: number; aoe: boolean }[] = [];
     engine.onCoopPlayerHit = (id, foeIdx, dmg, aoe) =>
@@ -914,5 +915,95 @@ describe("VoxelEngine co-op combat sync", () => {
     expect(snaps.length).toBe(1);
     expect(snaps[0].i).toBe(0);
     expect(snaps[0].hp).toBe(50);
+  });
+});
+
+function remotePlayer(
+  x: number,
+  z: number,
+  party: string | null,
+): Parameters<VoxelEngine["setRemoteState"]>[1] {
+  return {
+    x,
+    y: 0,
+    z,
+    yaw: 0,
+    pitch: 0,
+    vx: 0,
+    vz: 0,
+    held: null,
+    inWater: false,
+    dead: false,
+    embodied: true,
+    party,
+  };
+}
+
+describe("VoxelEngine co-op PvP / party", () => {
+  let canvas: HTMLCanvasElement;
+  let sky: HTMLCanvasElement;
+  let engine: VoxelEngine;
+
+  beforeEach(() => {
+    canvas = document.createElement("canvas");
+    sky = document.createElement("canvas");
+    engine = new VoxelEngine(canvas, sky);
+    engine.setScene(emptyScene());
+    engine.setMode("play");
+    engine.setCoopRole(true, false); // any role works for symmetric PvP
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("a melee swing damages a non-party player and relays the hit", () => {
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playPos.set(5, 0, 5);
+    const hits: { id: string; dmg: number }[] = [];
+    engine.onCoopPvpHit = (id, dmg) => hits.push({ id, dmg });
+    // a player with no party, co-located → inside the melee cone
+    engine.setRemoteState("enemy", remotePlayer(5, 5, null));
+    c.applyMeleeHit();
+    expect(hits.length).toBe(1);
+    expect(hits[0].id).toBe("enemy");
+    expect(hits[0].dmg).toBeGreaterThan(0);
+  });
+
+  it("a melee swing never damages a same-party teammate", () => {
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playPos.set(5, 0, 5);
+    engine.setLocalParty("redteam");
+    const hits: { id: string; dmg: number }[] = [];
+    engine.onCoopPvpHit = (id, dmg) => hits.push({ id, dmg });
+    // a teammate sharing our party, co-located inside the cone → no damage
+    engine.setRemoteState("mate", remotePlayer(5, 5, "REDTEAM"));
+    c.applyMeleeHit();
+    expect(hits.length).toBe(0);
+  });
+
+  it("an enemy in a DIFFERENT party is still hit", () => {
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playPos.set(5, 0, 5);
+    engine.setLocalParty("redteam");
+    const hits: { id: string; dmg: number }[] = [];
+    engine.onCoopPvpHit = (id, dmg) => hits.push({ id, dmg });
+    engine.setRemoteState("blue", remotePlayer(5, 5, "BLUETEAM"));
+    c.applyMeleeHit();
+    expect(hits.length).toBe(1);
+    expect(hits[0].id).toBe("blue");
+  });
+
+  it("a relayed PvP hit damages our own local player", () => {
+    const c = coopHooks(engine);
+    c.playDead = false;
+    c.playHealth = 100;
+    engine.setArmorDefense(0);
+    engine.applyRemotePvpHit(25);
+    expect(c.playHealth).toBe(75);
   });
 });

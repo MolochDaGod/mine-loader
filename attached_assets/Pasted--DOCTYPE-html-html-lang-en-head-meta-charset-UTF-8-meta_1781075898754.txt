@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hotkey Config - Character Animator Mapper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        body { font-family: 'Inter', system_ui, sans-serif; }
+        .font-display { font-family: 'Space Grotesk', 'Inter', sans-serif; font-weight: 600; }
+        
+        .key {
+            background: linear-gradient(#374151, #1f2937);
+            border: 1px solid #4b5563;
+            box-shadow: 0 2px 0 #111827, inset 0 1px 0 #4b5563;
+            transition: all 0.05s ease;
+            font-size: 0.7rem;
+            min-height: 34px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+            border-radius: 6px;
+        }
+        
+        .key:active, .key.selected {
+            background: linear-gradient(#1e40af, #1e3a8a);
+            border-color: #3b82f6;
+            box-shadow: 0 1px 0 #111827;
+            transform: translateY(1px);
+        }
+
+        .mouse-btn {
+            transition: all 0.05s ease;
+            box-shadow: 0 2px 0 #111827, inset 0 1px 0 #4b5563;
+            border-radius: 16px;
+        }
+        
+        .mouse-btn:active, .mouse-btn.selected {
+            background: linear-gradient(#1e40af, #1e3a8a);
+            border-color: #3b82f6;
+            transform: translateY(1px);
+        }
+    </style>
+</head>
+<body class="bg-zinc-950 text-zinc-200">
+    <div class="max-w-[1200px] mx-auto p-6">
+        <div class="flex items-center justify-between mb-8">
+            <div>
+                <h1 class="text-3xl font-display tracking-tighter">Hotkey Configuration</h1>
+                <p class="text-zinc-400 mt-1">Character Animator Mapper • World Editor</p>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="resetAll()" class="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-2xl text-sm flex items-center gap-2">
+                    <i class="fa-solid fa-undo text-xs"></i>
+                    <span>Reset All</span>
+                </button>
+                <button onclick="exportConfig()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-2xl text-sm flex items-center gap-2">
+                    <i class="fa-solid fa-download text-xs"></i>
+                    <span>Export Config</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Full Keyboard + Mouse -->
+            <div class="lg:col-span-8 bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
+                <div class="mb-4">
+                    <div class="font-semibold text-sm mb-1">Keyboard</div>
+                    <div class="text-xs text-zinc-500">Click any key to select</div>
+                </div>
+
+                <!-- Row 1: ESC + F keys -->
+                <div class="grid grid-cols-15 gap-1 mb-1 text-xs">
+                    <div class="key col-span-1" onclick="selectKey('ESC')">ESC</div>
+                    <div class="col-span-1"></div>
+                    <div class="key col-span-1" onclick="selectKey('F1')">F1</div>
+                    <div class="key col-span-1" onclick="selectKey('F2')">F2</div>
+                    <div class="key col-span-1" onclick="selectKey('F3')">F3</div>
+                    <div class="key col-span-1" onclick="selectKey('F4')">F4</div>
+                    <div class="col-span-1"></div>
+                    <div class="key col-span-1" onclick="selectKey('F5')">F5</div>
+                    <div class="key col-span-1" onclick="selectKey('F6')">F6</div>
+                    <div class="key col-span-1" onclick="selectKey('F7')">F7</div>
+                    <div class="key col-span-1" onclick="selectKey('F8')">F8</div>
+                    <div class="col-span-1"></div>
+                    <div class="key col-span-1" onclick="selectKey('F9')">F9</div>
+                    <div class="key col-span-1" onclick="selectKey('F10')">F10</div>
+                    <div class="key col-span-1" onclick="selectKey('F11')">F11</div>
+                    <div class="key col-span-1" onclick="selectKey('F12')">F12</div>
+                </div>
+
+                <!-- Row 2 -->
+                <div class="grid grid-cols-15 gap-1 mb-1 text-xs">
+                    <div class="key col-span-1" onclick="selectKey('`')">`</div>
+                    <div class="key col-span-1" onclick="selectKey('1')">1</div>
+                    <div class="key col-span-1" onclick="selectKey('2')">2</div>
+                    <div class="key col-span-1" onclick="selectKey('3')">3</div>
+                    <div class="key col-span-1" onclick="selectKey('4')">4</div>
+                    <div class="key col-span-1" onclick="selectKey('5')">5</div>
+                    <div class="key col-span-1" onclick="selectKey('6')">6</div>
+                    <div class="key col-span-1" onclick="selectKey('7')">7</div>
+                    <div class="key col-span-1" onclick="selectKey('8')">8</div>
+                    <div class="key col-span-1" onclick="selectKey('9')">9</div>
+                    <div class="key col-span-1" onclick="selectKey('0')">0</div>
+                    <div class="key col-span-1" onclick="selectKey('-')">-</div>
+                    <div class="key col-span-1" onclick="selectKey('=')">=</div>
+                    <div class="key col-span-2" onclick="selectKey('BACKSPACE')">BACK</div>
+                </div>
+
+                <!-- Row 3 -->
+                <div class="grid grid-cols-15 gap-1 mb-1 text-xs">
+                    <div class="key col-span-2" onclick="selectKey('TAB')">TAB</div>
+                    <div class="key col-span-1" onclick="selectKey('Q')">Q</div>
+                    <div class="key col-span-1" onclick="selectKey('W')">W</div>
+                    <div class="key col-span-1" onclick="selectKey('E')">E</div>
+                    <div class="key col-span-1" onclick="selectKey('R')">R</div>
+                    <div class="key col-span-1" onclick="selectKey('T')">T</div>
+                    <div class="key col-span-1" onclick="selectKey('Y')">Y</div>
+                    <div class="key col-span-1" onclick="selectKey('U')">U</div>
+                    <div class="key col-span-1" onclick="selectKey('I')">I</div>
+                    <div class="key col-span-1" onclick="selectKey('O')">O</div>
+                    <div class="key col-span-1" onclick="selectKey('P')">P</div>
+                    <div class="key col-span-1" onclick="selectKey('[')">[</div>
+                    <div class="key col-span-1" onclick="selectKey(']')">]</div>
+                    <div class="key col-span-1" onclick="selectKey('\\')">\</div>
+                </div>
+
+                <!-- Row 4 -->
+                <div class="grid grid-cols-15 gap-1 mb-1 text-xs">
+                    <div class="key col-span-2" onclick="selectKey('CAPS')">CAPS</div>
+                    <div class="key col-span-1" onclick="selectKey('A')">A</div>
+                    <div class="key col-span-1" onclick="selectKey('S')">S</div>
+                    <div class="key col-span-1" onclick="selectKey('D')">D</div>
+                    <div class="key col-span-1" onclick="selectKey('F')">F</div>
+                    <div class="key col-span-1" onclick="selectKey('G')">G</div>
+                    <div class="key col-span-1" onclick="selectKey('H')">H</div>
+                    <div class="key col-span-1" onclick="selectKey('J')">J</div>
+                    <div class="key col-span-1" onclick="selectKey('K')">K</div>
+                    <div class="key col-span-1" onclick="selectKey('L')">L</div>
+                    <div class="key col-span-1" onclick="selectKey(';')">;</div>
+                    <div class="key col-span-1" onclick="selectKey('\'')">'</div>
+                    <div class="key col-span-3" onclick="selectKey('ENTER')">ENTER</div>
+                </div>
+
+                <!-- Row 5 -->
+                <div class="grid grid-cols-15 gap-1 mb-1 text-xs">
+                    <div class="key col-span-3" onclick="selectKey('LSHIFT')">SHIFT</div>
+                    <div class="key col-span-1" onclick="selectKey('Z')">Z</div>
+                    <div class="key col-span-1" onclick="selectKey('X')">X</div>
+                    <div class="key col-span-1" onclick="selectKey('C')">C</div>
+                    <div class="key col-span-1" onclick="selectKey('V')">V</div>
+                    <div class="key col-span-1" onclick="selectKey('B')">B</div>
+                    <div class="key col-span-1" onclick="selectKey('N')">N</div>
+                    <div class="key col-span-1" onclick="selectKey('M')">M</div>
+                    <div class="key col-span-1" onclick="selectKey(',')">,</div>
+                    <div class="key col-span-1" onclick="selectKey('.')">.</div>
+                    <div class="key col-span-1" onclick="selectKey('/')">/</div>
+                    <div class="key col-span-3" onclick="selectKey('RSHIFT')">SHIFT</div>
+                </div>
+
+                <!-- Row 6 -->
+                <div class="grid grid-cols-15 gap-1 text-xs">
+                    <div class="key col-span-2" onclick="selectKey('LCTRL')">CTRL</div>
+                    <div class="key col-span-1" onclick="selectKey('LWIN')">WIN</div>
+                    <div class="key col-span-1" onclick="selectKey('LALT')">ALT</div>
+                    <div class="key col-span-6" onclick="selectKey('SPACE')">SPACE</div>
+                    <div class="key col-span-1" onclick="selectKey('RALT')">ALT</div>
+                    <div class="key col-span-1" onclick="selectKey('MENU')">MENU</div>
+                    <div class="key col-span-2" onclick="selectKey('RCTRL')">CTRL</div>
+                </div>
+
+                <!-- Mouse Buttons -->
+                <div class="mt-6">
+                    <div class="font-semibold text-sm mb-2">Mouse Buttons</div>
+                    <div class="grid grid-cols-5 gap-3">
+                        <div onclick="selectMouseButton('LMB')" class="mouse-btn flex flex-col items-center justify-center gap-1 py-4 bg-zinc-800 border border-zinc-700 hover:border-zinc-600 cursor-pointer">
+                            <i class="fa-solid fa-mouse-pointer text-xl"></i>
+                            <div class="text-xs font-medium mt-1">LMB</div>
+                            <div class="text-[10px] text-zinc-500">Left Click</div>
+                        </div>
+                        <div onclick="selectMouseButton('RMB')" class="mouse-btn flex flex-col items-center justify-center gap-1 py-4 bg-zinc-800 border border-zinc-700 hover:border-zinc-600 cursor-pointer">
+                            <i class="fa-solid fa-hand-paper text-xl"></i>
+                            <div class="text-xs font-medium mt-1">RMB</div>
+                            <div class="text-[10px] text-zinc-500">Right Click</div>
+                        </div>
+                        <div onclick="selectMouseButton('MB3')" class="mouse-btn flex flex-col items-center justify-center gap-1 py-4 bg-zinc-800 border border-zinc-700 hover:border-zinc-600 cursor-pointer">
+                            <i class="fa-solid fa-dot-circle text-xl"></i>
+                            <div class="text-xs font-medium mt-1">MB3</div>
+                            <div class="text-[10px] text-zinc-500">Middle</div>
+                        </div>
+                        <div onclick="selectMouseButton('MB4')" class="mouse-btn flex flex-col items-center justify-center gap-1 py-4 bg-zinc-800 border border-zinc-700 hover:border-zinc-600 cursor-pointer">
+                            <i class="fa-solid fa-backward text-xl"></i>
+                            <div class="text-xs font-medium mt-1">MB4</div>
+                            <div class="text-[10px] text-zinc-500">Back</div>
+                        </div>
+                        <div onclick="selectMouseButton('MB5')" class="mouse-btn flex flex-col items-center justify-center gap-1 py-4 bg-zinc-800 border border-zinc-700 hover:border-zinc-600 cursor-pointer">
+                            <i class="fa-solid fa-forward text-xl"></i>
+                            <div class="text-xs font-medium mt-1">MB5</div>
+                            <div class="text-[10px] text-zinc-500">Forward</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel -->
+            <div class="lg:col-span-4 space-y-6">
+                <!-- Animations -->
+                <div class="bg-zinc-900 border border-zinc-800 rounded-3xl p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="font-semibold text-sm">Animations</div>
+                        <div class="text-xs px-2 py-0.5 bg-zinc-800 rounded-full text-zinc-400">Multi-select</div>
+                    </div>
+                    
+                    <div class="max-h-[260px] overflow-auto pr-1 space-y-1">
+                        <div class="anim-item flex items-center gap-3 px-3 py-2 hover:bg-zinc-800 rounded-2xl cursor-pointer" data-anim="idle">
+                            <input type="checkbox" class="accent-blue-600" onchange="toggleAnimation(this)">
+                            <div><div class="font-medium text-sm">Idle</div><div class="text-xs text-zinc-500">Default stance</div></div>
+                        </div>
+                        <div class="anim-item flex items-center gap-3 px-3 py-2 hover:bg-zinc-800 rounded-2xl cursor-pointer" data-anim="walk">
+                            <input type="checkbox" class="accent-blue-600" onchange="toggleAnimation(this)">
+                            <div><div class="font-medium text-sm">Walk</div><div class="text-xs text-zinc-500">Forward movement</div></div>
+                        </div>
+                        <div class="anim-item flex items-center gap-3 px-3 py-2 hover:bg-zinc-800 rounded-2xl cursor-pointer" data-anim="run">
+                            <input type="checkbox" class="accent-blue-600" onchange="toggleAnimation(this)">
+                            <div><div class="font-medium text-sm">Run</div><div class="text-xs text-zinc-500">Fast movement</div></div>
+                        </div>
+                        <div class="anim-item flex items-center gap-3 px-3 py-2 hover:bg-zinc-800 rounded-2xl cursor-pointer" data-anim="attack">
+                            <input type="checkbox" class="accent-blue-600" onchange="toggleAnimation(this)">
+                            <div><div class="font-medium text-sm">Attack</div><div class="text-xs text-zinc-500">Basic strike</div></div>
+                        </div>
+                        <div class="anim-item flex items-center gap-3 px-3 py-2 hover:bg-zinc-800 rounded-2xl cursor-pointer" data-anim="cast">
+                            <input type="checkbox" class="accent-blue-600" onchange="toggleAnimation(this)">
+                            <div><div class="font-medium text-sm">Cast Spell</div><div class="text-xs text-zinc-500">Magic animation</div></div>
+                        </div>
+                        <div class="anim-item flex items-center gap-3 px-3 py-2 hover:bg-zinc-800 rounded-2xl cursor-pointer" data-anim="death">
+                            <input type="checkbox" class="accent-blue-600" onchange="toggleAnimation(this)">
+                            <div><div class="font-medium text-sm">Death</div><div class="text-xs text-zinc-500">Defeat animation</div></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Current Selection -->
+                <div class="bg-zinc-900 border border-zinc-800 rounded-3xl p-5">
+                    <div class="font-semibold text-sm mb-3">Current Selection</div>
+                    <div id="current-selection" class="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 min-h-[52px]">
+                        <div class="text-zinc-500 text-sm">No input selected</div>
+                    </div>
+                    
+                    <button onclick="assignHotkey()" class="mt-4 w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-2xl flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-link text-xs"></i>
+                        <span>Assign to Selected</span>
+                    </button>
+                </div>
+            </div>
+            
+            <!-- Hotbar -->
+            <div class="lg:col-span-12 bg-zinc-900 border border-zinc-800 rounded-3xl p-6 mt-2">
+                <div class="font-semibold mb-4">Hotbar Skills</div>
+                <div class="grid grid-cols-2 sm:grid-cols-5 md:grid-cols-10 gap-3" id="hotbar-slots"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let selectedKey = null;
+        let selectedMouseButton = null;
+        let selectedAnimations = [];
+        
+        function initHotbar() {
+            const container = document.getElementById('hotbar-slots');
+            container.innerHTML = '';
+            for (let i = 1; i <= 10; i++) {
+                const slot = document.createElement('div');
+                slot.className = `hotbar-slot bg-zinc-800 border border-zinc-700 rounded-2xl p-3 flex flex-col items-center justify-center min-h-[82px] cursor-pointer hover:border-zinc-600`;
+                slot.innerHTML = `
+                    <div class="text-xs text-zinc-400 mb-1">Slot ${i}</div>
+                    <div id="hotbar-${i}" class="text-center"><div class="text-xs text-zinc-500">Empty</div></div>
+                `;
+                slot.onclick = () => selectHotbarSlot(i, slot);
+                container.appendChild(slot);
+            }
+        }
+        
+        function selectKey(key) {
+            document.querySelectorAll('.mouse-btn').forEach(el => el.classList.remove('selected'));
+            selectedMouseButton = null;
+            
+            document.querySelectorAll('.key').forEach(k => k.classList.remove('selected'));
+            const keys = document.querySelectorAll('.key');
+            const target = Array.from(keys).find(k => k.textContent.trim() === key);
+            if (target) target.classList.add('selected');
+            
+            selectedKey = key;
+            updateCurrentSelection();
+        }
+        
+        function selectMouseButton(button) {
+            document.querySelectorAll('.key').forEach(el => el.classList.remove('selected'));
+            selectedKey = null;
+            
+            const buttons = document.querySelectorAll('.mouse-btn');
+            buttons.forEach(btn => btn.classList.remove('selected'));
+            const target = Array.from(buttons).find(b => b.textContent.includes(button));
+            if (target) target.classList.add('selected');
+            
+            selectedMouseButton = button;
+            updateCurrentSelection();
+        }
+        
+        function toggleAnimation(checkbox) {
+            const item = checkbox.closest('.anim-item');
+            const animName = item.dataset.anim;
+            
+            if (checkbox.checked) {
+                if (!selectedAnimations.includes(animName)) selectedAnimations.push(animName);
+                item.classList.add('!bg-zinc-800');
+            } else {
+                selectedAnimations = selectedAnimations.filter(a => a !== animName);
+                item.classList.remove('!bg-zinc-800');
+            }
+            updateCurrentSelection();
+        }
+        
+        function updateCurrentSelection() {
+            const container = document.getElementById('current-selection');
+            let input = selectedKey || selectedMouseButton || '';
+            
+            if (!input && selectedAnimations.length === 0) {
+                container.innerHTML = `<div class="text-zinc-500 text-sm">No input selected</div>`;
+                return;
+            }
+            
+            let html = `<div class="font-medium">${input}</div>`;
+            if (selectedAnimations.length > 0) {
+                html += `<div class="text-xs text-emerald-400 mt-0.5">${selectedAnimations.length} animation(s) selected</div>`;
+            }
+            container.innerHTML = html;
+        }
+        
+        function assignHotkey() {
+            if (!selectedKey && !selectedMouseButton) {
+                alert("Please select a key or mouse button first.");
+                return;
+            }
+            if (selectedAnimations.length === 0) {
+                alert("Please select at least one animation.");
+                return;
+            }
+            
+            const input = selectedKey || selectedMouseButton;
+            alert(`Assigned ${input} to ${selectedAnimations.join(', ')}`);
+            
+            // Clear selection
+            document.querySelectorAll('.key, .mouse-btn').forEach(el => el.classList.remove('selected'));
+            selectedKey = null;
+            selectedMouseButton = null;
+            selectedAnimations = [];
+            document.querySelectorAll('.anim-item input').forEach(i => i.checked = false);
+            document.querySelectorAll('.anim-item').forEach(i => i.classList.remove('!bg-zinc-800'));
+            updateCurrentSelection();
+        }
+        
+        function selectHotbarSlot(slotNumber, element) {
+            if (!selectedKey && !selectedMouseButton) {
+                alert("Select a key or mouse button first");
+                return;
+            }
+            
+            const input = selectedKey || selectedMouseButton;
+            const contentDiv = document.getElementById(`hotbar-${slotNumber}`);
+            contentDiv.innerHTML = `<div class="font-medium text-emerald-400">${input}</div><div class="text-[10px] text-zinc-500 mt-0.5">Assigned</div>`;
+        }
+        
+        function resetAll() {
+            if (!confirm("Reset all assignments?")) return;
+            
+            document.querySelectorAll('.key, .mouse-btn').forEach(el => el.classList.remove('selected'));
+            selectedKey = null;
+            selectedMouseButton = null;
+            selectedAnimations = [];
+            
+            document.querySelectorAll('.anim-item input').forEach(i => i.checked = false);
+            document.querySelectorAll('.anim-item').forEach(i => i.classList.remove('!bg-zinc-800'));
+            
+            document.getElementById('current-selection').innerHTML = `<div class="text-zinc-500 text-sm">No input selected</div>`;
+            
+            document.querySelectorAll('#hotbar-slots > div').forEach((slot, i) => {
+                const c = document.getElementById(`hotbar-${i+1}`);
+                if (c) c.innerHTML = `<div class="text-xs text-zinc-500">Empty</div>`;
+            });
+        }
+        
+        function exportConfig() {
+            alert("Configuration exported (demo)");
+        }
+        
+        function init() {
+            initHotbar();
+            document.querySelectorAll('.anim-item').forEach(item => {
+                item.addEventListener('click', (e) => {
+                    if (e.target.tagName !== 'INPUT') {
+                        const cb = item.querySelector('input');
+                        cb.checked = !cb.checked;
+                        toggleAnimation(cb);
+                    }
+                });
+            });
+        }
+        
+        window.onload = init;
+    </script>
+</body>
+</html>

@@ -68,6 +68,14 @@ export interface UseCoopApi {
   /** Peer-only: relay a successful parry of a foe to the host (wired to
    *  engine.onCoopPlayerParry). */
   relayPlayerParry: (foeIdx: number) => void;
+  /** Relay a player→player PvP hit to the victim (wired to engine.onCoopPvpHit). */
+  relayPvpHit: (id: string, dmg: number) => void;
+  /** The local player's party tag (uppercased, or "" for none). Players sharing
+   *  a non-empty party can't damage each other; everyone else is open to PvP. */
+  party: string;
+  /** Set the local party tag (blank clears it). Mirrored into the engine and
+   *  broadcast to peers via the player transform. */
+  setParty: (p: string) => void;
 }
 
 export function useCoop(opts: UseCoopOptions): UseCoopApi {
@@ -79,6 +87,7 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
   const [code, setCode] = useState<string | null>(null);
   const [peers, setPeers] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [party, setPartyState] = useState("");
 
   // keep the latest option closures in a ref so the long-lived session handlers
   // (and the relayBlock callback set once on the engine) always see fresh values
@@ -178,6 +187,9 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
             onPlayerParry: (h) => {
               optsRef.current.getEngine()?.applyRemotePlayerParry(h.i);
             },
+            onPvpHit: (h) => {
+              optsRef.current.getEngine()?.applyRemotePvpHit(h.dmg);
+            },
             onTransient: (b) => {
               optsRef.current.getEngine()?.applyRemoteTransient(b);
             },
@@ -198,7 +210,10 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
       setStatus("connecting");
       // mark our co-op role so the engine knows whether to run foe AI (host) or
       // render the host's foe snapshots (peer).
-      optsRef.current.getEngine()?.setCoopRole(true, asHost);
+      const eng0 = optsRef.current.getEngine();
+      eng0?.setCoopRole(true, asHost);
+      // re-apply the chosen party tag to the (possibly freshly-mounted) engine
+      eng0?.setLocalParty(partyRef.current || null);
 
       // broadcast our transform — and, as host, the foe snapshots — at a fixed rate
       intervalRef.current = setInterval(() => {
@@ -259,6 +274,21 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     sessionRef.current?.sendPlayerParry(foeIdx);
   }, []);
 
+  const relayPvpHit = useCallback((id: string, dmg: number) => {
+    sessionRef.current?.sendPvpHit(id, dmg);
+  }, []);
+
+  // latest party tag, so session start (which closes over a snapshot) can
+  // re-apply it to a freshly-created engine.
+  const partyRef = useRef("");
+  partyRef.current = party;
+
+  const setParty = useCallback((p: string) => {
+    const tag = p.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+    setPartyState(tag);
+    optsRef.current.getEngine()?.setLocalParty(tag || null);
+  }, []);
+
   // push name changes to the live session
   useEffect(() => {
     sessionRef.current?.setName(opts.playerName);
@@ -290,5 +320,8 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
     relayScene,
     relayPlayerHit,
     relayPlayerParry,
+    relayPvpHit,
+    party,
+    setParty,
   };
 }

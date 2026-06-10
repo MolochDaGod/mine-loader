@@ -221,6 +221,9 @@ export interface RemotePlayerState {
   dead: boolean;
   /** true only while that peer is in Play mode (has a body in the world). */
   embodied: boolean;
+  /** Party tag. Players sharing a non-empty party are friendly (no PvP damage);
+   *  empty/null = no party = open to PvP. Mirrors coop's PeerTransform.party. */
+  party: string | null;
 }
 
 /** Persistent block edit shared over the co-op network. */
@@ -1029,6 +1032,10 @@ export class VoxelEngine {
   // local hits are reported to the host instead of applied directly.
   private coopActive = false;
   private coopHost = false;
+  // local player's party tag (uppercased, or null for none). Players sharing a
+  // non-empty party are friendly — PvP melee/projectile/explosion damage between
+  // them is suppressed. Mirrored into getLocalPlayerState so peers learn it.
+  private localParty: string | null = null;
   // latest host-broadcast foe snapshots, keyed by foe index (see applyRemoteFoes).
   private remoteFoeStates = new Map<number, FoeSnapshot>();
   // visual-only bolts spawned from other players' shoot actions — no damage
@@ -1181,6 +1188,10 @@ export class VoxelEngine {
    *  host (the foe authority), which staggers that foe and re-broadcasts its
    *  state, mirroring the local player's parry-stagger. */
   onCoopPlayerParry?: (foeIdx: number) => void;
+  /** A PvP hit this client landed on another player `id` (melee / projectile /
+   *  explosion) — relayed to that player, who applies it to its own local
+   *  player. Only fired for players NOT in our party (friendlies are skipped). */
+  onCoopPvpHit?: (id: string, dmg: number) => void;
 
   constructor(canvas: HTMLCanvasElement, skyCanvas: HTMLCanvasElement) {
     this.cfg = { ...DEFAULTS };
@@ -4965,7 +4976,21 @@ export class VoxelEngine {
       inWater: this.playInWater,
       dead: this.playDead,
       embodied: this.mode === "play",
+      party: this.localParty,
     };
+  }
+
+  /** Set the local player's party tag (uppercased; blank → no party). Players
+   *  sharing a non-empty party are friendly and can't damage each other. */
+  setLocalParty(p: string | null): void {
+    const tag = (p ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+    this.localParty = tag.length ? tag : null;
+  }
+
+  /** True when `party` matches our own non-empty party (i.e. a friendly). A null
+   *  or empty party is never friendly — solo players are open to PvP. */
+  private samePartyAs(party: string | null): boolean {
+    return !!this.localParty && this.localParty === party;
   }
 
   /** Current world parameters (for the host's shared-world snapshot). */
@@ -6450,6 +6475,42 @@ export class VoxelEngine {
     else f.holder.rotation.x = -0.35;
   }
 
+  /** Any client: another player landed a PvP hit on us for `dmg`. Apply it to
+   *  our own local player (our own armor / dodge i-frames / death + respawn). No
+   *  host/peer role gate — PvP is symmetric, unlike the host-authoritative
+   *  foe→player relay. The attacker already filtered out party friendlies. */
+  applyRemotePvpHit(dmg: number): void {
+    if (this.disposed || !this.coopActive || this.mode !== "play") return;
+    this.damagePlayer(dmg);
+  }
+
+  /** Co-op PvP: deal a player-sourced hit (melee cone / projectile / explosion)
+   *  to every embodied, living remote player that is NOT in our party and whose
+   *  body position passes `test`. Relays the damage to each (they apply it
+   *  locally) and plays a local impact spark. No-op outside an active co-op
+   *  session. Returns true if at least one player was struck. */
+  private hitRemotePlayers(
+    dmg: number,
+    test: (x: number, y: number, z: number) => boolean,
+  ): boolean {
+    if (!this.coopActive || dmg <= 0) return false;
+    let landed = false;
+    for (const [id, s] of this.remoteStates) {
+      if (!s.embodied || s.dead) continue;
+      if (this.samePartyAs(s.party)) continue; // friendly — never hurt teammates
+      // prefer the smoothed avatar position (honest to what we see) when built
+      const r = this.remoteAvatars.get(id);
+      const x = r ? r.holder.position.x : s.x;
+      const y = r ? r.holder.position.y : s.y;
+      const z = r ? r.holder.position.z : s.z;
+      if (!test(x, y, z)) continue;
+      this.onCoopPvpHit?.(id, dmg);
+      this.spawnHitFx(x, y + 1.0, z, Math.max(0.18, Math.min(1, dmg / 30)));
+      landed = true;
+    }
+    return landed;
+  }
+
   /** Host-only (foe authority): every player a foe may target — our own local
    *  player plus each embodied, living peer. Used by updateFoes for proximity /
    *  line-of-sight targeting and to route a strike's damage to whoever it hit. */
@@ -7009,6 +7070,22 @@ export class VoxelEngine {
       }
       landed = true;
     }
+    // co-op PvP: the same cleave cone also strikes non-party players (their
+    // client applies the damage). Party friendlies are filtered out inside.
+    if (this.coopActive) {
+      const pvpLanded = this.hitRemotePlayers(dmg, (x, _y, z) => {
+        const dx = x - this.playPos.x;
+        const dz = z - this.playPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > ATTACK_REACH) return false;
+        if (dist > 0.001) {
+          const dot = (dx / dist) * fwd.x + (dz / dist) * fwd.z;
+          if (dot < ATTACK_ARC) return false;
+        }
+        return true;
+      });
+      landed = landed || pvpLanded;
+    }
     // one impact sound per connecting swing, meatier for heavier weapons
     if (landed) this.playHitSfx(Math.min(1, dmg / 30));
   }
@@ -7098,6 +7175,21 @@ export class VoxelEngine {
           this.playHitSfx(Math.min(1, p.dmg / 30));
           hit = true;
           break;
+        }
+      }
+      // co-op PvP: a bolt can also strike a non-party player's body. The
+      // shooter's client is authoritative for its own shots — it relays the hit
+      // to the victim (party friendlies are filtered out inside hitRemotePlayers).
+      if (!hit && this.coopActive) {
+        const pvpHit = this.hitRemotePlayers(p.dmg, (x, y, z) => {
+          const dx = x - p.mesh.position.x;
+          const dy = y + 1.0 - p.mesh.position.y;
+          const dz = z - p.mesh.position.z;
+          return dx * dx + dy * dy + dz * dz < 1.1 * 1.1;
+        });
+        if (pvpHit) {
+          this.playHitSfx(Math.min(1, p.dmg / 30));
+          hit = true;
         }
       }
       if (!hit) {
@@ -7489,6 +7581,14 @@ export class VoxelEngine {
             if (f.state === "dead") continue;
             if (this.foeNearTrap(f, t, spec.radius)) this.damageFoe(f, spec.damage);
           }
+          // co-op PvP: the burning patch also scorches non-party players standing
+          // in it (party friendlies are filtered out inside hitRemotePlayers).
+          if (this.coopActive)
+            this.hitRemotePlayers(spec.damage, (x, _y, z) => {
+              const dx = x - t.x;
+              const dz = z - t.z;
+              return dx * dx + dz * dz <= spec.radius * spec.radius;
+            });
         }
         if (t.burnT <= 0) {
           this.scene.remove(t.mesh);
@@ -7502,6 +7602,8 @@ export class VoxelEngine {
       }
       // armed: look for a foe within the trigger radius
       let triggered = false;
+      // co-op PvP: a non-party player stepping onto the trap arms it too
+      const pvpNear = this.coopActive && this.pvpNearTrap(t, spec.radius);
       for (const f of this.foes) {
         if (f.state === "dead") continue;
         if (!this.foeNearTrap(f, t, spec.radius)) continue;
@@ -7523,7 +7625,16 @@ export class VoxelEngine {
         }
         break;
       }
+      if (pvpNear) triggered = true;
       if (triggered) {
+        // co-op PvP: a sprung trap also damages every non-party player in radius
+        // (the bomb's AOE / spike / snare hit). Friendlies are filtered out.
+        if (this.coopActive)
+          this.hitRemotePlayers(spec.damage, (x, _y, z) => {
+            const dx = x - t.x;
+            const dz = z - t.z;
+            return dx * dx + dz * dz <= spec.radius * spec.radius;
+          });
         // visible burst + flash + sound at the trap, by type
         this.spawnTrapFx(spec.type, t.x, t.y, t.z);
         if (spec.type === "fire") {
@@ -7550,6 +7661,23 @@ export class VoxelEngine {
     const dx = f.holder.position.x - t.x;
     const dz = f.holder.position.z - t.z;
     return dx * dx + dz * dz <= radius * radius;
+  }
+
+  /** Co-op PvP: true when any embodied, living, non-party player is within
+   *  `radius` (xz) of trap `t` — used to spring a trap on an enemy player. */
+  private pvpNearTrap(t: { x: number; z: number }, radius: number): boolean {
+    if (!this.coopActive) return false;
+    for (const [id, s] of this.remoteStates) {
+      if (!s.embodied || s.dead) continue;
+      if (this.samePartyAs(s.party)) continue;
+      const r = this.remoteAvatars.get(id);
+      const x = r ? r.holder.position.x : s.x;
+      const z = r ? r.holder.position.z : s.z;
+      const dx = x - t.x;
+      const dz = z - t.z;
+      if (dx * dx + dz * dz <= radius * radius) return true;
+    }
+    return false;
   }
 
   /** Remove every placed trap (detach meshes; shared geo/mats kept for reuse). */

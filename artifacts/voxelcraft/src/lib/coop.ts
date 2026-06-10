@@ -16,6 +16,9 @@ export interface PeerTransform {
   inWater: boolean;
   dead: boolean;
   embodied: boolean;
+  /** Party id (uppercased tag). Players sharing a non-empty party are friendly
+   *  — they can't damage each other. Empty/null = no party = open to PvP. */
+  party: string | null;
 }
 
 export interface WorldSnapshot {
@@ -80,6 +83,15 @@ export interface PlayerParryMsg {
   i: number;
 }
 
+/** Player→player PvP hit: the attacker (any client) landed a melee/projectile/
+ *  explosion on the targeted player for `dmg`. Targeted at the victim, who
+ *  applies it to its own player (own armor / dodge i-frames). NOT host-gated —
+ *  the attacker is the authority on its own swing; party friendlies are filtered
+ *  out before this is ever sent. */
+export interface PvpHitMsg {
+  dmg: number;
+}
+
 export type CoopStatus = "connecting" | "connected" | "error";
 
 export interface CoopHandlers {
@@ -108,6 +120,8 @@ export interface CoopHandlers {
   onPlayerHit?(h: PlayerHitMsg): void;
   /** Peer→host parry report (only delivered to the host). */
   onPlayerParry?(h: PlayerParryMsg): void;
+  /** Player→player PvP hit (delivered to the targeted victim from any peer). */
+  onPvpHit?(h: PvpHitMsg): void;
   /** A relayed transient (non-persisted) terrain change (mining). */
   onTransient?(b: BlockMsg): void;
 }
@@ -168,6 +182,7 @@ export class CoopSession {
   private sendHitFn: Sender<HitMsg>;
   private sendPlayerHitFn: Sender<PlayerHitMsg>;
   private sendPlayerParryFn: Sender<PlayerParryMsg>;
+  private sendPvpHitFn: Sender<PvpHitMsg>;
   private sendTblockFn: Sender<BlockMsg>;
 
   private handlers: CoopHandlers;
@@ -206,6 +221,7 @@ export class CoopSession {
     const hitAct = room.makeAction<HitMsg>("hit");
     const phitAct = room.makeAction<PlayerHitMsg>("phit");
     const pparryAct = room.makeAction<PlayerParryMsg>("pparry");
+    const pvpAct = room.makeAction<PvpHitMsg>("pvp");
     const tblockAct = room.makeAction<BlockMsg>("tblock");
 
     this.sendStateFn = stateAct.send;
@@ -219,6 +235,7 @@ export class CoopSession {
     this.sendHitFn = hitAct.send;
     this.sendPlayerHitFn = phitAct.send;
     this.sendPlayerParryFn = pparryAct.send;
+    this.sendPvpHitFn = pvpAct.send;
     this.sendTblockFn = tblockAct.send;
 
     stateAct.onMessage = (data, ctx) => {
@@ -289,6 +306,13 @@ export class CoopSession {
       if (this.left || !this.isHost) return;
       this.handlers.onPlayerParry?.(data);
     };
+    pvpAct.onMessage = (data) => {
+      // PvP hits are NOT host-authoritative: any peer may strike any other peer.
+      // The attacker already filtered out party friendlies; the victim applies
+      // the damage to its own player (its own armor / dodge i-frames).
+      if (this.left) return;
+      this.handlers.onPvpHit?.(data);
+    };
     tblockAct.onMessage = (data) => {
       if (this.left) return;
       this.handlers.onTransient?.(data);
@@ -354,6 +378,15 @@ export class CoopSession {
   sendPlayerParry(i: number): void {
     if (this.left || this.isHost || !this.hostId) return;
     void this.sendPlayerParryFn({ i }, { target: this.hostId }).catch(() => {});
+  }
+
+  /** Any client → another player: report a PvP hit on `peerId` for `dmg`.
+   *  Targeted at the victim only (not broadcast); the victim applies it to its
+   *  own player. No-op before joining. Party filtering happens at the call site
+   *  so a friendly hit is never relayed. */
+  sendPvpHit(peerId: string, dmg: number): void {
+    if (this.left) return;
+    void this.sendPvpHitFn({ dmg }, { target: peerId }).catch(() => {});
   }
 
   /** Broadcast a transient (non-persisted) terrain change (mining) to all peers. */

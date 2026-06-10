@@ -91,5 +91,29 @@ self-host from each player's browser, no ngrok).
   locked `hostId`. `pparry` mirrors `hit` (peer→host, host-only, targeted at `hostId`).
   Keep `PlayerHitMsg`/`PlayerParryMsg` (coop.ts) in lockstep with the engine callbacks.
 
-## Still excluded (next follow-up)
-PvP (player-vs-player damage) is still OUT — foes are the only damage source.
+## Player-vs-player (party-gated PvP)
+- PvP is **symmetric and NOT host-authoritative** (unlike foe→player `phit`): any peer
+  may damage any other peer. The attacker's client is the authority on its own swing —
+  it detects the hit locally and relays a targeted `pvp`/`PvpHitMsg{dmg}` to the victim,
+  who applies it with its **own** `damagePlayer` (own armor / dodge i-frames / death).
+  No host/peer role gate on send or receive — only `if (this.left) return`.
+- **Party rule:** two players are friendly iff they share the same NON-empty party tag.
+  Null/empty party = no team = open to PvP vs everyone (including other solo players).
+  Friendlies are filtered at the ATTACKER's side (`samePartyAs`) so a friendly hit is
+  never even relayed. The local tag lives in the engine (`localParty`, set via
+  `setLocalParty`) and rides along in the player transform (`PeerTransform.party` ↔
+  `RemotePlayerState.party`) so every peer knows everyone's team.
+- All three player-sourced damage paths route through ONE helper `hitRemotePlayers(dmg,
+  test)` (skips !embodied/dead/same-party, prefers smoothed avatar pos): melee cone
+  (aimForward + ATTACK_REACH/ARC), projectiles (radius ~1.1, before terrain test —
+  only the REAL `updateProjectiles`, never the cosmetic `updateCoopProjectiles`), and
+  traps (bomb AOE / fire DoT / spike-snare via `pvpNearTrap` arming + in-radius damage).
+- UI: party tag input in `CoopPanel` (live/in-room section) → `useCoop.setParty`. Tag is
+  uppercased/alnum/≤12. Party persists across leave (a player preference, not reset).
+
+## Implemented (formerly excluded)
+- PvP (player-vs-player damage) is IN via the party system above.
+- Peer parry staggering a foe is IN: a peer reports a perfect parry of a foe to the
+  host (the foe authority) via the `pparry` channel / `onCoopPlayerParry` →
+  `applyRemotePlayerParry`, which staggers the foe and re-broadcasts its state,
+  mirroring the local player's parry-stagger.

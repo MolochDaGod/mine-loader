@@ -454,6 +454,7 @@ export default function Game() {
         onCoopHit={coop.relayHit}
         onCoopPlayerHit={coop.relayPlayerHit}
         onCoopPlayerParry={coop.relayPlayerParry}
+        onCoopPvpHit={coop.relayPvpHit}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty

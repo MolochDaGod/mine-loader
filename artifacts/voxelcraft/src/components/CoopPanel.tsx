@@ -147,6 +147,28 @@ export function CoopPanel({ coop, onClose }: Props) {
               </div>
             </div>
 
+            {/* party / PvP */}
+            <div className="rounded-lg border border-card-border bg-background/40 p-3">
+              <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] uppercase text-muted-foreground">
+                <span>⚔️</span>
+                <span>Party (friendly fire off)</span>
+              </div>
+              <input
+                value={coop.party}
+                onChange={(e) => coop.setParty(e.target.value)}
+                placeholder="NO PARTY — PVP ON"
+                maxLength={12}
+                autoCapitalize="characters"
+                spellCheck={false}
+                className="w-full rounded-lg border border-card-border bg-background/60 px-3 py-2 text-center font-mono text-sm font-black uppercase tracking-[0.2em] text-foreground outline-none placeholder:tracking-normal placeholder:text-muted-foreground focus:border-primary"
+              />
+              <p className="mt-1.5 font-mono text-[10px] leading-relaxed text-muted-foreground">
+                {coop.party
+                  ? `In party “${coop.party}” — teammates with the same tag can't hurt you. Everyone else is fair game.`
+                  : "No party: you can damage — and be damaged by — every other player. Share a tag to team up."}
+              </p>
+            </div>
+
             {/* peers */}
             <div>
               <div className="mb-1.5 font-mono text-[10px] uppercase text-muted-foreground">
