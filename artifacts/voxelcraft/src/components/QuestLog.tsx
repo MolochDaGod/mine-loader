@@ -1,6 +1,7 @@
 import { useGame } from "@/hooks/useGame";
 import { getNpc } from "@/lib/npcs";
 import { Button } from "@/components/ui/button";
+import { GameIcon } from "@/components/GameIcon";
 
 export function QuestLog() {
   const { quests, completeQuest } = useGame();
@@ -8,7 +9,7 @@ export function QuestLog() {
   if (quests.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-        <span className="text-3xl">📜</span>
+        <GameIcon name="mission-log" fallback="📜" size={48} />
         <p className="text-sm">No active quests.</p>
         <p className="text-xs">Talk to the villagers and accept a quest to get started.</p>
       </div>

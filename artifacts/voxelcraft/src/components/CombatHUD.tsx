@@ -1,4 +1,5 @@
 import type { CombatState } from "@/lib/voxelEngine";
+import { GameIcon } from "@/components/GameIcon";
 
 /**
  * Play-mode combat overlay: stamina bar + parry/dodge readiness pips, the boss
@@ -79,8 +80,9 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
             </span>
           )}
           {combat.defense > 0 && (
-            <span className="rounded bg-sky-700/80 px-1.5 py-0.5 text-white">
-              🛡️ {combat.defense}
+            <span className="flex items-center gap-1 rounded bg-sky-700/80 px-1.5 py-0.5 text-white">
+              <GameIcon name="defend" fallback="🛡️" size={14} />
+              {combat.defense}
             </span>
           )}
           {combat.ranged && (
@@ -93,9 +95,15 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
                     : "bg-black/40 text-white/50"
               }`}
             >
-              {combat.ammo <= 0
-                ? "OUT OF BOLTS"
-                : `➳ ${combat.ammo}${combat.rangedReady ? "" : " …"}`}
+              {combat.ammo <= 0 ? (
+                "OUT OF BOLTS"
+              ) : (
+                <span className="flex items-center gap-1">
+                  <GameIcon name="projectile-launcher" fallback="➳" size={14} />
+                  {combat.ammo}
+                  {combat.rangedReady ? "" : " …"}
+                </span>
+              )}
             </span>
           )}
         </div>

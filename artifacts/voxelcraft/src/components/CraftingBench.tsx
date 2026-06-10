@@ -15,6 +15,7 @@ import {
   type GridRecipe,
 } from "@/lib/gridCraft";
 import type { ArmorSlot, InventoryItem } from "@/lib/gameTypes";
+import { GameIcon } from "@/components/GameIcon";
 
 type Props = {
   onClose: () => void;
@@ -23,11 +24,11 @@ type Props = {
   initialCategory?: string;
 };
 
-const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string }[] = [
-  { slot: "helmet", label: "Helmet", icon: "⛑️" },
-  { slot: "chest", label: "Chest", icon: "🦺" },
-  { slot: "legs", label: "Legs", icon: "👖" },
-  { slot: "boots", label: "Boots", icon: "🥾" },
+const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string; iconKey: string }[] = [
+  { slot: "helmet", label: "Helmet", icon: "⛑️", iconKey: "safety-helmet" },
+  { slot: "chest", label: "Chest", icon: "🦺", iconKey: "safety-gear" },
+  { slot: "legs", label: "Legs", icon: "👖", iconKey: "" },
+  { slot: "boots", label: "Boots", icon: "🥾", iconKey: "" },
 ];
 
 /** Resolve a display emoji for a cell/ingredient id from the material + tool
@@ -166,7 +167,7 @@ export function CraftingBench({ onClose }: Props) {
         {/* header */}
         <div className="flex items-center justify-between gap-4 border-b border-card-border p-4 sm:p-5">
           <div className="flex items-center gap-2.5">
-            <span className="text-2xl">⚒️</span>
+            <GameIcon name="item-creator" fallback="⚒️" size={28} />
             <div className="leading-tight">
               <h2 className="font-mono text-lg font-black uppercase tracking-tight sm:text-xl">
                 Crafting Bench
@@ -343,15 +344,16 @@ export function CraftingBench({ onClose }: Props) {
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {ARMOR_SLOTS.map(({ slot, label, icon }) => {
+                {ARMOR_SLOTS.map(({ slot, label, icon, iconKey }) => {
                   const piece = equipment[slot];
                   return (
                     <div
                       key={slot}
                       className="flex flex-col items-center gap-1 rounded-md border border-card-border bg-card/70 p-2 text-center"
                     >
-                      <span className="font-mono text-[9px] uppercase text-muted-foreground">
-                        {icon} {label}
+                      <span className="flex items-center justify-center gap-1 font-mono text-[9px] uppercase text-muted-foreground">
+                        <GameIcon name={iconKey} fallback={icon} size={14} />
+                        {label}
                       </span>
                       {piece ? (
                         <>

@@ -19,16 +19,17 @@ import {
 } from "@/lib/worldShare";
 import { NPC_DEFS } from "@/lib/npcs";
 import { Button } from "@/components/ui/button";
+import { GameIcon } from "@/components/GameIcon";
 
-const TOOLS: { id: EditorTool; label: string; icon: string }[] = [
-  { id: "select", label: "Select", icon: "🖱️" },
-  { id: "placeBlock", label: "Place Block", icon: "🧱" },
-  { id: "removeBlock", label: "Remove Block", icon: "⛏️" },
-  { id: "placeProp", label: "Prop", icon: "🌳" },
-  { id: "placeNpc", label: "NPC", icon: "🧍" },
-  { id: "collider", label: "Collider", icon: "🟦" },
-  { id: "trigger", label: "Trigger", icon: "🟧" },
-  { id: "path", label: "Path", icon: "➰" },
+const TOOLS: { id: EditorTool; label: string; icon: string; iconKey: string }[] = [
+  { id: "select", label: "Select", icon: "🖱️", iconKey: "" },
+  { id: "placeBlock", label: "Place Block", icon: "🧱", iconKey: "building-kit" },
+  { id: "removeBlock", label: "Remove Block", icon: "⛏️", iconKey: "wooden-pickaxe" },
+  { id: "placeProp", label: "Prop", icon: "🌳", iconKey: "asset-manager" },
+  { id: "placeNpc", label: "NPC", icon: "🧍", iconKey: "rally" },
+  { id: "collider", label: "Collider", icon: "🟦", iconKey: "" },
+  { id: "trigger", label: "Trigger", icon: "🟧", iconKey: "custom-hotkey" },
+  { id: "path", label: "Path", icon: "➰", iconKey: "move" },
 ];
 
 function prettyKey(k: string): string {
@@ -159,7 +160,12 @@ export function EditorUI({
                   : "hover:bg-muted"
               }`}
             >
-              <span className="text-base leading-none">{t.icon}</span>
+              <GameIcon
+                name={t.iconKey}
+                fallback={t.icon}
+                size={20}
+                className="leading-none"
+              />
               <span className="leading-tight">{t.label}</span>
             </button>
           ))}
@@ -258,34 +264,47 @@ export function EditorUI({
             variant="secondary"
             onClick={() => engine.setSpawnHere()}
             title="Set the Play-mode spawn point at the camera target"
+            className="flex items-center justify-center gap-1"
           >
-            ⚑ Spawn
+            <GameIcon name="rally" fallback="⚑" size={16} />
+            Spawn
           </Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={exportScene}
             title="Download this world as a file"
+            className="flex items-center justify-center gap-1"
           >
-            ⬇ Export
+            <GameIcon name="survey-map" fallback="⬇" size={16} />
+            Export
           </Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={() => fileRef.current?.click()}
             title="Load a world from a file"
+            className="flex items-center justify-center gap-1"
           >
-            ⬆ Import
+            <GameIcon name="load-cart" fallback="⬆" size={16} />
+            Import
           </Button>
         </div>
         <Button
           size="sm"
-          className="mt-1 w-full"
+          className="mt-1 flex w-full items-center justify-center gap-1"
           onClick={shareLink}
           disabled={share.isPending}
           title="Create a link others can open to load this world"
         >
-          {share.isPending ? "Creating link…" : "🔗 Share Link"}
+          {share.isPending ? (
+            "Creating link…"
+          ) : (
+            <>
+              <GameIcon name="world-sync" fallback="🔗" size={16} />
+              Share Link
+            </>
+          )}
         </Button>
         {shareUrl && (
           <div className="mt-2 flex items-center gap-1 rounded-md border border-card-border bg-background p-1.5">

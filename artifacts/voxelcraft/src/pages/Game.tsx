@@ -15,6 +15,7 @@ import { CraftingBench } from "@/components/CraftingBench";
 import { ContainerPanel } from "@/components/ContainerPanel";
 import { blueprintRecipeId } from "@/lib/gridCraft";
 import { CombatHUD } from "@/components/CombatHUD";
+import { GameIcon } from "@/components/GameIcon";
 import { CoopPanel } from "@/components/CoopPanel";
 import { useCoop } from "@/hooks/useCoop";
 import type { WorldSnapshot } from "@/lib/coop";
@@ -42,11 +43,11 @@ import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: "world", label: "World", icon: "🌍" },
-  { id: "chat", label: "Villagers", icon: "💬" },
-  { id: "inventory", label: "Inventory", icon: "🎒" },
-  { id: "quests", label: "Quests", icon: "📜" },
+const TABS: { id: Tab; label: string; icon: string; iconKey: string }[] = [
+  { id: "world", label: "World", icon: "🌍", iconKey: "explore" },
+  { id: "chat", label: "Villagers", icon: "💬", iconKey: "trade" },
+  { id: "inventory", label: "Inventory", icon: "🎒", iconKey: "inventory" },
+  { id: "quests", label: "Quests", icon: "📜", iconKey: "mission-log" },
 ];
 
 function todClock(tod: number) {
@@ -476,10 +477,10 @@ export default function Game() {
           <div className="flex gap-2">
             {(
               [
-                { id: "view", label: "View", icon: "👁️" },
-                { id: "editor", label: "Edit", icon: "🛠️" },
-                { id: "play", label: "Play", icon: "🎮" },
-              ] as { id: EngineMode; label: string; icon: string }[]
+                { id: "view", label: "View", icon: "👁️", iconKey: "camera" },
+                { id: "editor", label: "Edit", icon: "🛠️", iconKey: "world-editor" },
+                { id: "play", label: "Play", icon: "🎮", iconKey: "combat-pad" },
+              ] as { id: EngineMode; label: string; icon: string; iconKey: string }[]
             ).map((m) => (
               <button
                 key={m.id}
@@ -490,8 +491,13 @@ export default function Game() {
                     : "bg-card text-foreground hover:bg-muted"
                 }`}
               >
-                <span className="mr-1">{m.icon}</span>
-                <span className="hidden sm:inline">{m.label}</span>
+                <GameIcon
+                  name={m.iconKey}
+                  fallback={m.icon}
+                  size={16}
+                  className="mr-1 inline-block align-middle"
+                />
+                <span className="hidden sm:inline align-middle">{m.label}</span>
               </button>
             ))}
           </div>
@@ -505,7 +511,7 @@ export default function Game() {
             title="Crafting bench"
             className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
           >
-            ⚒️
+            <GameIcon name="item-creator" fallback="⚒️" size={22} />
           </button>
           <button
             onClick={() => setSettingsOpen(true)}
@@ -513,7 +519,7 @@ export default function Game() {
             title="Settings"
             className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
           >
-            ⚙️
+            <GameIcon name="hud-settings" fallback="⚙️" size={22} />
           </button>
           <button
             onClick={() => setHelpOpen(true)}
@@ -529,7 +535,7 @@ export default function Game() {
             title="Codex / Definitions"
             className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
           >
-            📖
+            <GameIcon name="clip-library" fallback="📖" size={22} />
           </button>
           <button
             onClick={() => setCoopOpen(true)}
@@ -543,7 +549,7 @@ export default function Game() {
                   : "bg-card text-foreground"
             }`}
           >
-            🌐
+            <GameIcon name="co-op-party" fallback="🌐" size={22} />
             {coop.status !== "offline" && (
               <span
                 className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-0.5 text-[9px] font-black ${
@@ -695,8 +701,13 @@ export default function Game() {
                         : "bg-card text-foreground hover:bg-muted"
                     }`}
                   >
-                    <span className="mr-1">{t.icon}</span>
-                    <span className="hidden sm:inline">{t.label}</span>
+                    <GameIcon
+                      name={t.iconKey}
+                      fallback={t.icon}
+                      size={18}
+                      className="mr-1 inline-block align-middle"
+                    />
+                    <span className="hidden sm:inline align-middle">{t.label}</span>
                     {t.id === "quests" && activeQuests > 0 && (
                       <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-black text-accent-foreground">
                         {activeQuests}
