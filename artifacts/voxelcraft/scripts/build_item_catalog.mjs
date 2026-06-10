@@ -1,0 +1,225 @@
+// One-off offline pipeline: ingest the attached "VoxelForge" icon catalog
+// (550 icons across 22 packs, shipped as a zip with a voxel-icons.csv manifest)
+// into the game as a browseable item catalog. Mirrors build_block_icons.mjs in
+// spirit (sharp-based, run once, outputs committed).
+//
+// Source: attached_assets/icons*.zip  (contains icons/<pack>/<slug>.png + voxel-icons.csv)
+//
+// Outputs:
+//   public/assets/item-icons/<pack>/<slug>.png  — 128px palette icons (downscaled)
+//   src/lib/itemCatalogData.ts                  — generated ITEM_CATALOG + PACK_META
+//
+// Usage (from repo root):  node artifacts/voxelcraft/scripts/build_item_catalog.mjs
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { execSync } from "node:child_process";
+import sharp from "sharp";
+
+const REPO = process.cwd();
+const ASSETS = path.join(REPO, "attached_assets");
+const OUT_ICONS = path.join(REPO, "artifacts/voxelcraft/public/assets/item-icons");
+const DATA_PATH = path.join(REPO, "artifacts/voxelcraft/src/lib/itemCatalogData.ts");
+const ICON_OUT = 128; // browseable catalog icon size
+
+// ---- locate + extract the icons zip --------------------------------------
+const zip = fs
+  .readdirSync(ASSETS)
+  .filter((f) => /^icons.*\.zip$/i.test(f))
+  .sort()
+  .pop();
+if (!zip) throw new Error("No icons*.zip found in attached_assets/");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "itemcat-"));
+execSync(`unzip -o -q "${path.join(ASSETS, zip)}" -d "${tmp}"`);
+const SRC = path.join(tmp, "icons");
+const CSV = path.join(SRC, "voxel-icons.csv");
+if (!fs.existsSync(CSV)) throw new Error(`voxel-icons.csv missing in ${SRC}`);
+console.log(`Extracted ${zip} → ${SRC}`);
+
+// ---- minimal RFC-4180 CSV parser -----------------------------------------
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else inQuotes = false;
+      } else field += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ",") {
+      row.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  if (field !== "" || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+const rows = parseCsv(fs.readFileSync(CSV, "utf8"));
+const header = rows.shift().map((h) => h.trim());
+const col = (name) => header.indexOf(name);
+const ci = {
+  name: col("name"),
+  category: col("category"),
+  slot: col("slot"),
+  use: col("use"),
+  set: col("set"),
+  tier: col("tier"),
+  craftRole: col("craft_role"),
+  crafting: col("crafting"),
+  resourceInfo: col("resource_info"),
+  miningInfo: col("mining_info"),
+  theme: col("theme"),
+  pack: col("pack"),
+  slug: col("slug"),
+};
+
+// ---- build entries + copy/downscale icons --------------------------------
+fs.rmSync(OUT_ICONS, { recursive: true, force: true });
+fs.mkdirSync(OUT_ICONS, { recursive: true });
+
+const dash = (s) => (s && s !== "—" ? s : "");
+const items = [];
+const packMeta = new Map(); // pack -> { label, count }
+let copied = 0;
+let missing = 0;
+
+for (const r of rows) {
+  const pack = r[ci.pack]?.trim();
+  const slug = r[ci.slug]?.trim();
+  if (!pack || !slug) continue;
+  const srcPng = path.join(SRC, pack, `${slug}.png`);
+  if (!fs.existsSync(srcPng)) {
+    missing++;
+    continue;
+  }
+  const outDir = path.join(OUT_ICONS, pack);
+  fs.mkdirSync(outDir, { recursive: true });
+  await sharp(srcPng)
+    .resize(ICON_OUT, ICON_OUT, { fit: "inside" })
+    .png({ palette: true, quality: 90, compressionLevel: 9 })
+    .toFile(path.join(outDir, `${slug}.png`));
+  copied++;
+
+  const theme = r[ci.theme]?.trim() || pack;
+  if (!packMeta.has(pack)) packMeta.set(pack, { label: theme, count: 0 });
+  packMeta.get(pack).count++;
+
+  items.push({
+    id: `${pack}/${slug}`,
+    pack,
+    slug,
+    name: r[ci.name]?.trim() ?? slug,
+    category: r[ci.category]?.trim() ?? "",
+    slot: dash(r[ci.slot]?.trim()),
+    tier: dash(r[ci.tier]?.trim()),
+    set: dash(r[ci.set]?.trim()),
+    use: dash(r[ci.use]?.trim()),
+    craftRole: dash(r[ci.craftRole]?.trim()),
+    crafting: dash(r[ci.crafting]?.trim()),
+    resourceInfo: dash(r[ci.resourceInfo]?.trim()),
+    miningInfo: dash(r[ci.miningInfo]?.trim()),
+    theme,
+  });
+}
+
+console.log(`Icons copied: ${copied}  (missing src: ${missing})`);
+
+// ---- emit generated TS ----------------------------------------------------
+const packs = [...packMeta.entries()].map(([id, m]) => ({
+  id,
+  label: m.label,
+  count: m.count,
+}));
+const esc = (s) => JSON.stringify(s ?? "");
+const lines = [];
+lines.push(
+  "// AUTO-GENERATED by artifacts/voxelcraft/scripts/build_item_catalog.mjs — do not edit.",
+  "// Run `node artifacts/voxelcraft/scripts/build_item_catalog.mjs` to regenerate.",
+  "",
+  "export interface CatalogItem {",
+  "  /** Stable id: `<pack>/<slug>`. */",
+  "  id: string;",
+  "  pack: string;",
+  "  slug: string;",
+  "  name: string;",
+  "  /** Item kind, e.g. block / weapon / station / item / gear / structure / ui-action / projectile-fx. */",
+  "  category: string;",
+  "  /** Equipment slot where applicable: hand/chest/head/feet/weapon/tool. */",
+  "  slot: string;",
+  "  /** Set tier: common/rare/epic/legendary or T1–T6 (sci-fi line). */",
+  "  tier: string;",
+  "  /** Material/line the piece belongs to (e.g. Crystal, Field-Ops, Tactical). */",
+  "  set: string;",
+  "  /** Gameplay reason to craft/use it. */",
+  "  use: string;",
+  "  /** How it is obtained/used (set piece / craftable recipe / crafting station / …). */",
+  "  craftRole: string;",
+  "  /** Crafting notes. */",
+  "  crafting: string;",
+  "  /** Resource/build cost notes. */",
+  "  resourceInfo: string;",
+  "  /** Mining notes. */",
+  "  miningInfo: string;",
+  "  /** Source pack theme/display label. */",
+  "  theme: string;",
+  "}",
+  "",
+  "export interface CatalogPack {",
+  "  id: string;",
+  "  label: string;",
+  "  count: number;",
+  "}",
+  "",
+  `/** The ${packs.length} source packs (icon-grid sheets) in first-seen order. */`,
+  "export const PACK_META: CatalogPack[] = [",
+  ...packs.map(
+    (p) => `  { id: ${esc(p.id)}, label: ${esc(p.label)}, count: ${p.count} },`,
+  ),
+  "];",
+  "",
+  `/** All ${items.length} catalog items, in CSV order. */`,
+  "export const ITEM_CATALOG: CatalogItem[] = [",
+  ...items.map(
+    (it) =>
+      "  { " +
+      [
+        `id: ${esc(it.id)}`,
+        `pack: ${esc(it.pack)}`,
+        `slug: ${esc(it.slug)}`,
+        `name: ${esc(it.name)}`,
+        `category: ${esc(it.category)}`,
+        `slot: ${esc(it.slot)}`,
+        `tier: ${esc(it.tier)}`,
+        `set: ${esc(it.set)}`,
+        `use: ${esc(it.use)}`,
+        `craftRole: ${esc(it.craftRole)}`,
+        `crafting: ${esc(it.crafting)}`,
+        `resourceInfo: ${esc(it.resourceInfo)}`,
+        `miningInfo: ${esc(it.miningInfo)}`,
+        `theme: ${esc(it.theme)}`,
+      ].join(", ") +
+      " },",
+  ),
+  "];",
+  "",
+);
+fs.writeFileSync(DATA_PATH, lines.join("\n"));
+console.log(`Wrote ${DATA_PATH} (${items.length} items, ${packs.length} packs)`);
+
+fs.rmSync(tmp, { recursive: true, force: true });

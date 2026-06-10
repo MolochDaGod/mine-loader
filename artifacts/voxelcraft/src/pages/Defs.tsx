@@ -7,16 +7,22 @@ import {
 } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ItemCatalog } from "@/components/ItemCatalog";
+import { ITEM_CATALOG } from "@/lib/itemCatalog";
+
+type CodexView = "mechanics" | "catalog";
 
 /**
- * In-game "Definitions / Codex" reference. Reads the full game-definitions
- * catalog from the API (GET /api/definitions) and renders a browsable reference
- * for every system — map generation, blocks, items, physics, movement, game
- * modes, rules, textures, animation, effects, and entities.
+ * In-game "Definitions / Codex" reference. Two views:
+ *  - Mechanics: the full game-definitions catalog from the API (GET /api/definitions)
+ *    — map generation, blocks, items, physics, movement, modes, rules, etc.
+ *  - Catalog: the 550 ingested item icons (22 packs) with their metadata,
+ *    browseable/filterable (client-side, see ItemCatalog).
  */
 export default function Defs() {
   const [, navigate] = useLocation();
   const { data, isLoading, isError, refetch } = useGetDefinitions();
+  const [view, setView] = useState<CodexView>("mechanics");
   const [activeCat, setActiveCat] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -64,11 +70,36 @@ export default function Defs() {
             </p>
           </div>
         </div>
+        <div className="flex items-center gap-1 rounded-lg bg-background/40 p-0.5">
+          <button
+            onClick={() => setView("mechanics")}
+            className={`btn-pop px-3 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide ${
+              view === "mechanics"
+                ? "btn-pop-active bg-primary text-primary-foreground"
+                : "text-foreground hover:bg-muted"
+            }`}
+          >
+            📖 Mechanics
+          </button>
+          <button
+            onClick={() => setView("catalog")}
+            className={`btn-pop px-3 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide ${
+              view === "catalog"
+                ? "btn-pop-active bg-primary text-primary-foreground"
+                : "text-foreground hover:bg-muted"
+            }`}
+          >
+            🧰 Catalog
+            <span className="ml-1 opacity-60">({ITEM_CATALOG.length})</span>
+          </button>
+        </div>
         <div className="ml-auto flex items-center gap-2">
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search definitions…"
+            placeholder={
+              view === "catalog" ? "Search catalog…" : "Search definitions…"
+            }
             className="h-9 w-44 font-mono text-xs sm:w-64"
           />
           <Button
@@ -82,6 +113,11 @@ export default function Defs() {
         </div>
       </header>
 
+      {view === "catalog" ? (
+        <div className="relative z-10 flex flex-1 flex-col p-4">
+          <ItemCatalog query={query} />
+        </div>
+      ) : (
       <div className="relative z-10 flex flex-1 flex-col gap-4 p-4 lg:flex-row">
         {/* Category rail */}
         <aside className="lg:w-60 lg:shrink-0">
@@ -220,6 +256,7 @@ export default function Defs() {
           )}
         </main>
       </div>
+      )}
     </div>
   );
 }
