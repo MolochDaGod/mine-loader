@@ -19,3 +19,4 @@
 
 export * from "./worlds";
 export * from "./players";
+export * from "./persistentWorld";

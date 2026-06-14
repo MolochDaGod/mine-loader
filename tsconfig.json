@@ -13,6 +13,9 @@
       "path": "./lib/api-zod"
     },
     {
+      "path": "./lib/world-protocol"
+    },
+    {
       "path": "./lib/integrations-anthropic-ai"
     }
   ]

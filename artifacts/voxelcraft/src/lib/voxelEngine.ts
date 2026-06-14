@@ -928,6 +928,15 @@ export class VoxelEngine {
   private playPitch = 0;
   private playPos = new THREE.Vector3();
   private playVel = new THREE.Vector3();
+  // A server-persisted transform to restore on the next enterPlay (shared
+  // persistent world): consumed once so the player spawns where they left off.
+  private pendingPlaySpawn: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+  } | null = null;
   private playOnGround = false;
   private playInWater = false;
   // damage-over-time accumulator while standing/swimming in lava
@@ -5078,6 +5087,27 @@ export class VoxelEngine {
     };
   }
 
+  /** Restore a server-persisted player transform (shared persistent world). If a
+   *  Play session is already running, it applies immediately; otherwise it's
+   *  consumed by the next enterPlay so the player spawns where they left off. */
+  restorePlayerTransform(pos: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+  }): void {
+    if (this.mode === "play") {
+      this.playPos.set(pos.x, pos.y, pos.z);
+      this.playVel.set(0, 0, 0);
+      this.playYaw = pos.yaw;
+      this.playPitch = pos.pitch;
+      this.pendingPlaySpawn = null;
+    } else {
+      this.pendingPlaySpawn = { ...pos };
+    }
+  }
+
   /** Set the local player's party tag (uppercased; blank → no party). Players
    *  sharing a non-empty party are friendly and can't damage each other. */
   setLocalParty(p: string | null): void {
@@ -5612,16 +5642,24 @@ export class VoxelEngine {
     if (this.movers.length > 0) this.playDirty = true;
     else if (this.scene_?.npcs.some((n) => n.behavior === "patrol"))
       this.playDirty = true;
+    // A server-restored transform (shared persistent world) wins over the
+    // scene spawn for this one entry; consumed so later entries use the spawn.
+    const ov = this.pendingPlaySpawn;
+    this.pendingPlaySpawn = null;
     const sp = this.scene_?.spawn;
     const cx = this.genCHUNK / 2,
       cz = this.genCHUNK / 2;
-    const x = sp ? sp.x : cx;
-    const z = sp ? sp.z : cz;
-    const y = sp ? sp.y : this.surfaceY(Math.floor(x), Math.floor(z)) + 2;
+    const x = ov ? ov.x : sp ? sp.x : cx;
+    const z = ov ? ov.z : sp ? sp.z : cz;
+    const y = ov
+      ? ov.y
+      : sp
+        ? sp.y
+        : this.surfaceY(Math.floor(x), Math.floor(z)) + 2;
     this.playPos.set(x, y, z);
     this.playVel.set(0, 0, 0);
-    this.playYaw = 0;
-    this.playPitch = 0;
+    this.playYaw = ov ? ov.yaw : 0;
+    this.playPitch = ov ? ov.pitch : 0;
     this.playOnGround = false;
     this.lastPlayTime = performance.now();
     this.heldBob = 0;

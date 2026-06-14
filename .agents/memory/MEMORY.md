@@ -4,6 +4,7 @@
 - [Deployment hardening & physics direction](voxel-deployment-hardening.md) — keep custom physics (NO Rapier, user decision); context-loss→reload not rebuild; API error-handler baseline; deferred rework scope.
 - [Voxel save transactions](voxel-save-transactions.md) — never mix functional setInventory with from-ref object writes (discoverRecipe) in one event; fold multi-mutations into one saveRef helper.
 - [Voxel co-op multiplayer](voxel-coop.md) — serverless WebRTC P2P (Trystero); host-authority world handshake, left-gate handlers, detach-only avatars, no-server choice.
+- [Persistent world server](voxel-persistent-world.md) — server-authoritative shared world (WS+Postgres) coexists with P2P co-op (relays routed to BOTH); stale-build WS 404 tell.
 - [Blockbench bbmodel conversion](voxel-bbmodel-conversion.md) — no runtime bbmodel loader; convert offline to GLB via .local/convert_bbmodel.mjs, then register as a normal PROPS/CHARACTERS GLB.
 - [Voxel forge + playPaused](voxel-forge-pause.md) — pausing Play needs guards in ALL input/sim paths (kbd+mouse+pointerup+updatePlay) + reset in enterPlay/exitPlay; VITE_ASSET_BASE_URL routes all asset fetches.
 - [Vitest React.act failure](vitest-node-env.md) — env sets NODE_ENV=production globally → React prod build has no `act`; pin `NODE_ENV=test` in each artifact's test script.

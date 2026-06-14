@@ -17,8 +17,13 @@ import { blueprintRecipeId } from "@/lib/gridCraft";
 import { CombatHUD } from "@/components/CombatHUD";
 import { GameIcon } from "@/components/GameIcon";
 import { CoopPanel } from "@/components/CoopPanel";
+import { WorldServerPanel } from "@/components/WorldServerPanel";
 import { useCoop } from "@/hooks/useCoop";
+import { useWorldServer } from "@/hooks/useWorldServer";
 import type { WorldSnapshot } from "@/lib/coop";
+import type { ProgressData, SceneBlob } from "@workspace/world-protocol";
+import type { InventoryItem, PlayerState } from "@/lib/gameTypes";
+import { normalizeScene } from "@/lib/editorTypes";
 import {
   HOTBAR_SIZE,
   isRangedItem,
@@ -104,6 +109,7 @@ export default function Game() {
   // when the bench is opened by pressing E at a forge, open it on the Forged tab
   const [benchFromForge, setBenchFromForge] = useState(false);
   const [coopOpen, setCoopOpen] = useState(false);
+  const [worldOpen, setWorldOpen] = useState(false);
   // Open chest container window: its remaining take-able stacks + dungeon flag.
   const [container, setContainer] = useState<{
     stacks: LootStack[];
@@ -197,6 +203,92 @@ export default function Game() {
       if (!eng) return;
       eng.applyRemoteScene(s);
     },
+  });
+
+  // Build the local player's progress payload to persist server-side (shared
+  // persistent world). Position comes from the engine's live local state.
+  const buildWorldProgress = (): {
+    data: SceneBlob;
+    pos: ProgressData["pos"];
+  } | null => {
+    const eng = canvasRef.current?.engine;
+    const s = eng?.getLocalPlayerState();
+    return {
+      data: {
+        inventory,
+        player: {
+          level: player.level,
+          xp: player.xp,
+          xpToNext: player.xpToNext,
+          health: player.health,
+          maxHealth: player.maxHealth,
+          hunger: player.hunger,
+          maxHunger: player.maxHunger,
+        },
+        quests,
+      },
+      pos: s ? { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch } : null,
+    };
+  };
+
+  // Restore server-persisted progress on first join to the shared world.
+  const applyWorldProgress = (progress: ProgressData) => {
+    const data = progress.data as {
+      inventory?: InventoryItem[];
+      player?: Partial<PlayerState>;
+    };
+    if (Array.isArray(data.inventory)) {
+      setInventory(() => data.inventory!.map((it) => ({ ...it })));
+      lastAmmoRef.current = countBolts(data.inventory);
+    }
+    if (data.player) {
+      setPlayer((p) => ({ ...p, ...data.player }));
+      if (typeof data.player.health === "number") {
+        lastHealthRef.current = Math.round(data.player.health);
+      }
+    }
+    // Restore the player's last position so they re-spawn where they left off
+    // (applies now if already in Play, else consumed by the next enterPlay).
+    if (progress.pos) {
+      canvasRef.current?.engine?.restorePlayerTransform(progress.pos);
+    }
+  };
+
+  // Server-authoritative persistent world (the one always-on shared realm).
+  // Mirrors the co-op relay wiring but talks to the api-server over WS instead
+  // of P2P; only one of the two paths is active at a time (each relay is a
+  // no-op when its session is inactive), so both can be wired side by side.
+  const worldNet = useWorldServer({
+    getEngine: () => canvasRef.current?.engine ?? null,
+    getToken: () => account?.sessionToken ?? null,
+    playerName: account?.guest ? "Guest" : (account?.username ?? "Player"),
+    onAdoptWorld: (snap, isUpdate) => {
+      const s = normalizeScene(snap.scene);
+      liveScene.current = s;
+      flushWorld(
+        { seed: snap.seed, chunkIdx: snap.chunkIdx, tod: snap.tod },
+        s,
+      );
+      const eng = canvasRef.current?.engine;
+      if (!eng) return;
+      setLoading(true);
+      setProgress({
+        pct: 0,
+        msg: isUpdate ? "SHARED WORLD UPDATED..." : "JOINING SHARED WORLD...",
+      });
+      eng.cfg.chunkIdx = snap.chunkIdx;
+      eng.setScene(s);
+      eng.setTimeOfDay(snap.tod);
+      eng.generate(snap.seed).catch(() => setLoading(false));
+      showToast(
+        isUpdate ? "🔄 Shared world updated" : "🌍 Joined the shared world",
+      );
+    },
+    onAdoptScene: (s) => {
+      canvasRef.current?.engine?.applyRemoteScene(normalizeScene(s));
+    },
+    onRestoreProgress: applyWorldProgress,
+    getProgress: buildWorldProgress,
   });
 
   // Loot from mining a block — fold each stack into the inventory. Bolts also
@@ -401,6 +493,16 @@ export default function Game() {
   // want to push (and make joiners regenerate) once the host settles.
   const changeTimeOfDay = (tod: number) => {
     canvasRef.current?.engine?.setTimeOfDay(tod);
+    // Persistent shared world: relay the clock to the server (debounced) so
+    // every connected player's sky re-syncs and the server persists it.
+    if (worldNet.connected) {
+      if (todBroadcastTimer.current) clearTimeout(todBroadcastTimer.current);
+      todBroadcastTimer.current = setTimeout(() => {
+        todBroadcastTimer.current = null;
+        worldNet.relayMeta(tod);
+      }, 400);
+      return;
+    }
     if (!coop.isHost) return;
     if (todBroadcastTimer.current) clearTimeout(todBroadcastTimer.current);
     todBroadcastTimer.current = setTimeout(() => {
@@ -442,6 +544,7 @@ export default function Game() {
           if (sig !== lastSceneSig.current) {
             lastSceneSig.current = sig;
             coop.relayScene(s);
+            worldNet.relayScene(s);
           }
         }}
         onSelect={(o) => setSelected(o)}
@@ -461,13 +564,34 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
-        onBlockEdit={coop.relayBlock}
-        onCoopTransient={coop.relayTransient}
-        onCoopAction={coop.relayAction}
-        onCoopHit={coop.relayHit}
-        onCoopPlayerHit={coop.relayPlayerHit}
-        onCoopPlayerParry={coop.relayPlayerParry}
-        onCoopPvpHit={coop.relayPvpHit}
+        onBlockEdit={(e) => {
+          coop.relayBlock(e);
+          worldNet.relayBlock(e);
+        }}
+        onCoopTransient={(e) => {
+          coop.relayTransient(e);
+          worldNet.relayTransient(e);
+        }}
+        onCoopAction={(a) => {
+          coop.relayAction(a);
+          worldNet.relayAction(a);
+        }}
+        onCoopHit={(h) => {
+          coop.relayHit(h);
+          worldNet.relayHit(h);
+        }}
+        onCoopPlayerHit={(id, foeIdx, dmg, aoe) => {
+          coop.relayPlayerHit(id, foeIdx, dmg, aoe);
+          worldNet.relayPlayerHit(id, foeIdx, dmg, aoe);
+        }}
+        onCoopPlayerParry={(foeIdx) => {
+          coop.relayPlayerParry(foeIdx);
+          worldNet.relayPlayerParry(foeIdx);
+        }}
+        onCoopPvpHit={(id, dmg) => {
+          coop.relayPvpHit(id, dmg);
+          worldNet.relayPvpHit(id, dmg);
+        }}
       />
 
       {/* Top bar — z-30 so it stays above the side panel (z-20), whose empty
@@ -571,6 +695,31 @@ export default function Game() {
                 }`}
               >
                 {coop.peers.length + 1}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => setWorldOpen(true)}
+            aria-label="Shared world"
+            title="Shared persistent world"
+            className={`btn-pop relative flex h-9 w-9 items-center justify-center text-base hover:bg-muted ${
+              worldNet.status === "connected"
+                ? "bg-emerald-500/20 text-emerald-300"
+                : worldNet.status !== "offline"
+                  ? "bg-amber-500/20 text-amber-300"
+                  : "bg-card text-foreground"
+            }`}
+          >
+            <GameIcon name="globe" fallback="🌍" size={22} />
+            {worldNet.status !== "offline" && (
+              <span
+                className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-0.5 text-[9px] font-black ${
+                  worldNet.status === "connected"
+                    ? "bg-emerald-400 text-black"
+                    : "bg-amber-400 text-black"
+                }`}
+              >
+                {worldNet.peers.length + 1}
               </span>
             )}
           </button>
@@ -823,6 +972,13 @@ export default function Game() {
 
       {/* Co-op multiplayer panel (host / join / room code / peers) */}
       {coopOpen && <CoopPanel coop={coop} onClose={() => setCoopOpen(false)} />}
+      {worldOpen && (
+        <WorldServerPanel
+          world={worldNet}
+          canJoin={!!account?.sessionToken}
+          onClose={() => setWorldOpen(false)}
+        />
+      )}
     </div>
   );
 }
