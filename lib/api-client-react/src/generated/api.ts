@@ -21,10 +21,15 @@ import type {
 
 import type {
   ApiErrorResponse,
+  CreateWorldInput,
   DefinitionCategoriesResponse,
   DefinitionCategoryResponse,
   DefinitionsResponse,
   HealthStatus,
+  InviteReply,
+  JoinWorldInput,
+  LobbyWorld,
+  LobbyWorldsResponse,
   NpcChatInput,
   NpcChatReply,
   PlayerProfile,
@@ -422,6 +427,299 @@ export function useGetSharedWorld<TData = Awaited<ReturnType<typeof getSharedWor
 
 
 
+
+export const getGetLobbyWorldsUrl = () => {
+
+
+
+
+  return `/api/lobby/worlds`
+}
+
+/**
+ * Returns the always-on public world plus every private world the authenticated player owns or has joined, each with its live player count.
+ * @summary List worlds visible to the player
+ */
+export const getLobbyWorlds = async ( options?: RequestInit): Promise<LobbyWorldsResponse> => {
+
+  return customFetch<LobbyWorldsResponse>(getGetLobbyWorldsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetLobbyWorldsQueryKey = () => {
+    return [
+    `/api/lobby/worlds`
+    ] as const;
+    }
+
+
+export const getGetLobbyWorldsQueryOptions = <TData = Awaited<ReturnType<typeof getLobbyWorlds>>, TError = ErrorType<ApiErrorResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getLobbyWorlds>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLobbyWorldsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLobbyWorlds>>> = ({ signal }) => getLobbyWorlds({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLobbyWorlds>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetLobbyWorldsQueryResult = NonNullable<Awaited<ReturnType<typeof getLobbyWorlds>>>
+export type GetLobbyWorldsQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary List worlds visible to the player
+ */
+
+export function useGetLobbyWorlds<TData = Awaited<ReturnType<typeof getLobbyWorlds>>, TError = ErrorType<ApiErrorResponse>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getLobbyWorlds>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetLobbyWorldsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getCreateLobbyWorldUrl = () => {
+
+
+
+
+  return `/api/lobby/worlds`
+}
+
+/**
+ * Creates a new private world owned by the authenticated player
+ * @summary Create a private world
+ */
+export const createLobbyWorld = async (createWorldInput: CreateWorldInput, options?: RequestInit): Promise<LobbyWorld> => {
+
+  return customFetch<LobbyWorld>(getCreateLobbyWorldUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      createWorldInput,)
+  }
+);}
+
+
+
+
+export const getCreateLobbyWorldMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createLobbyWorld>>, TError,{data: BodyType<CreateWorldInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createLobbyWorld>>, TError,{data: BodyType<CreateWorldInput>}, TContext> => {
+
+const mutationKey = ['createLobbyWorld'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createLobbyWorld>>, {data: BodyType<CreateWorldInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createLobbyWorld(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateLobbyWorldMutationResult = NonNullable<Awaited<ReturnType<typeof createLobbyWorld>>>
+    export type CreateLobbyWorldMutationBody = BodyType<CreateWorldInput>
+    export type CreateLobbyWorldMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Create a private world
+ */
+export const useCreateLobbyWorld = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createLobbyWorld>>, TError,{data: BodyType<CreateWorldInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createLobbyWorld>>,
+        TError,
+        {data: BodyType<CreateWorldInput>},
+        TContext
+      > => {
+      return useMutation(getCreateLobbyWorldMutationOptions(options));
+    }
+
+export const getRotateLobbyInviteUrl = (id: string,) => {
+
+
+
+
+  return `/api/lobby/worlds/${id}/invite`
+}
+
+/**
+ * Issues a fresh invite code for a private world. Only the world's owner may call this; the previous code stops working.
+ * @summary Generate or rotate a world's invite code
+ */
+export const rotateLobbyInvite = async (id: string, options?: RequestInit): Promise<InviteReply> => {
+
+  return customFetch<InviteReply>(getRotateLobbyInviteUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getRotateLobbyInviteMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateLobbyInvite>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof rotateLobbyInvite>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['rotateLobbyInvite'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rotateLobbyInvite>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  rotateLobbyInvite(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RotateLobbyInviteMutationResult = NonNullable<Awaited<ReturnType<typeof rotateLobbyInvite>>>
+
+    export type RotateLobbyInviteMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Generate or rotate a world's invite code
+ */
+export const useRotateLobbyInvite = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateLobbyInvite>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof rotateLobbyInvite>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getRotateLobbyInviteMutationOptions(options));
+    }
+
+export const getJoinLobbyWorldUrl = () => {
+
+
+
+
+  return `/api/lobby/join`
+}
+
+/**
+ * Adds the authenticated player as a member of the private world the invite code belongs to, then returns it. Idempotent for an existing member.
+ * @summary Join a private world by invite code
+ */
+export const joinLobbyWorld = async (joinWorldInput: JoinWorldInput, options?: RequestInit): Promise<LobbyWorld> => {
+
+  return customFetch<LobbyWorld>(getJoinLobbyWorldUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      joinWorldInput,)
+  }
+);}
+
+
+
+
+export const getJoinLobbyWorldMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof joinLobbyWorld>>, TError,{data: BodyType<JoinWorldInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof joinLobbyWorld>>, TError,{data: BodyType<JoinWorldInput>}, TContext> => {
+
+const mutationKey = ['joinLobbyWorld'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof joinLobbyWorld>>, {data: BodyType<JoinWorldInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  joinLobbyWorld(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type JoinLobbyWorldMutationResult = NonNullable<Awaited<ReturnType<typeof joinLobbyWorld>>>
+    export type JoinLobbyWorldMutationBody = BodyType<JoinWorldInput>
+    export type JoinLobbyWorldMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Join a private world by invite code
+ */
+export const useJoinLobbyWorld = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof joinLobbyWorld>>, TError,{data: BodyType<JoinWorldInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof joinLobbyWorld>>,
+        TError,
+        {data: BodyType<JoinWorldInput>},
+        TContext
+      > => {
+      return useMutation(getJoinLobbyWorldMutationOptions(options));
+    }
 
 export const getGetDefinitionsUrl = () => {
 

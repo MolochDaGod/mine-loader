@@ -85,6 +85,7 @@ export default function Game() {
     keybindings,
     totalDefense,
     takeContainerLoot,
+    currentWorld,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -122,6 +123,9 @@ export default function Game() {
   };
   // The latest scene from the engine — persisted to the game save on exit.
   const liveScene = useRef(scene);
+  // One-shot guard so we auto-join the lobby-selected world exactly once, after
+  // the local engine is ready (the welcome handler then adopts the server world).
+  const autoJoinedRef = useRef(false);
   // Signature of the last authored content we relayed to co-op peers, so we only
   // re-broadcast the scene when props/npcs/colliders/triggers/paths/spawn change
   // (block edits relay live via onBlockEdit and would otherwise force a needless
@@ -261,6 +265,7 @@ export default function Game() {
   const worldNet = useWorldServer({
     getEngine: () => canvasRef.current?.engine ?? null,
     getToken: () => account?.sessionToken ?? null,
+    getWorldId: () => currentWorld?.id ?? null,
     playerName: account?.guest ? "Guest" : (account?.username ?? "Player"),
     onAdoptWorld: (snap, isUpdate) => {
       const s = normalizeScene(snap.scene);
@@ -524,7 +529,21 @@ export default function Game() {
         wireframe={false}
         scene={scene}
         onProgress={(pct, msg) => setProgress({ pct, msg })}
-        onReady={() => setLoading(false)}
+        onReady={() => {
+          setLoading(false);
+          // Auto-join the world chosen in the lobby (public or a private/friend
+          // world) once the local engine is ready — the server welcome then
+          // adopts the authoritative world on top. Guests have no currentWorld.
+          if (
+            !autoJoinedRef.current &&
+            account?.sessionToken &&
+            currentWorld &&
+            worldNet.status === "offline"
+          ) {
+            autoJoinedRef.current = true;
+            worldNet.join();
+          }
+        }}
         onSceneChange={(s) => {
           liveScene.current = s;
           setSceneRev((r) => r + 1);

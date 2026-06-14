@@ -7,6 +7,7 @@
  */
 
 export * from './apiErrorResponse';
+export * from './createWorldInput';
 export * from './definitionCategoriesResponse';
 export * from './definitionCategoryMeta';
 export * from './definitionCategoryResponse';
@@ -14,6 +15,10 @@ export * from './definitionEntry';
 export * from './definitionProperty';
 export * from './definitionsResponse';
 export * from './healthStatus';
+export * from './inviteReply';
+export * from './joinWorldInput';
+export * from './lobbyWorld';
+export * from './lobbyWorldsResponse';
 export * from './npcChatInput';
 export * from './npcChatMessage';
 export * from './npcChatMessageRole';

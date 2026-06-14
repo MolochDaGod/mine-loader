@@ -4,6 +4,7 @@ import npcRouter from "./npc";
 import worldsRouter from "./worlds";
 import definitionsRouter from "./definitions";
 import meRouter from "./me";
+import lobbyRouter from "./lobby";
 
 const router: IRouter = Router();
 
@@ -12,5 +13,6 @@ router.use(npcRouter);
 router.use(worldsRouter);
 router.use(definitionsRouter);
 router.use(meRouter);
+router.use(lobbyRouter);
 
 export default router;

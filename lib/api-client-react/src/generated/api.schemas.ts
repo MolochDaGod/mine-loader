@@ -61,6 +61,37 @@ export interface SharedWorldReply {
   data: SharedWorldReplyData;
 }
 
+export interface LobbyWorld {
+  id: string;
+  name: string;
+  isPublic: boolean;
+  isOwner: boolean;
+  role?: string | null;
+  playerCount: number;
+  inviteCode?: string | null;
+}
+
+export interface LobbyWorldsResponse {
+  worlds: LobbyWorld[];
+}
+
+export interface CreateWorldInput {
+  /**
+     * @minLength 1
+     * @maxLength 40
+     */
+  name: string;
+}
+
+export interface InviteReply {
+  inviteCode: string;
+}
+
+export interface JoinWorldInput {
+  /** @minLength 1 */
+  code: string;
+}
+
 export interface DefinitionProperty {
   label: string;
   value: string;

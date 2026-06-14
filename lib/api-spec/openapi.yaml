@@ -18,6 +18,8 @@ tags:
     description: Game definitions / codex reference
   - name: auth
     description: Authenticated player identity
+  - name: lobby
+    description: World lobby (public + private worlds, invites)
 paths:
   /me:
     get:
@@ -124,6 +126,129 @@ paths:
                 $ref: "#/components/schemas/SharedWorldReply"
         "404":
           description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /lobby/worlds:
+    get:
+      operationId: getLobbyWorlds
+      tags: [lobby]
+      summary: List worlds visible to the player
+      description: >-
+        Returns the always-on public world plus every private world the
+        authenticated player owns or has joined, each with its live player count.
+      responses:
+        "200":
+          description: The player's visible worlds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LobbyWorldsResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+    post:
+      operationId: createLobbyWorld
+      tags: [lobby]
+      summary: Create a private world
+      description: Creates a new private world owned by the authenticated player
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorldInput"
+      responses:
+        "200":
+          description: The created world
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LobbyWorld"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /lobby/worlds/{id}/invite:
+    post:
+      operationId: rotateLobbyInvite
+      tags: [lobby]
+      summary: Generate or rotate a world's invite code
+      description: >-
+        Issues a fresh invite code for a private world. Only the world's owner may
+        call this; the previous code stops working.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The new invite code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteReply"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: Not the world owner
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /lobby/join:
+    post:
+      operationId: joinLobbyWorld
+      tags: [lobby]
+      summary: Join a private world by invite code
+      description: >-
+        Adds the authenticated player as a member of the private world the invite
+        code belongs to, then returns it. Idempotent for an existing member.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinWorldInput"
+      responses:
+        "200":
+          description: The joined world
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LobbyWorld"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Unknown invite code
           content:
             application/json:
               schema:
@@ -246,6 +371,55 @@ components:
         data:
           type: object
           additionalProperties: true
+    LobbyWorld:
+      type: object
+      required: [id, name, isPublic, isOwner, playerCount]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        isPublic:
+          type: boolean
+        isOwner:
+          type: boolean
+        role:
+          type: string
+          nullable: true
+        playerCount:
+          type: integer
+        inviteCode:
+          type: string
+          nullable: true
+    LobbyWorldsResponse:
+      type: object
+      required: [worlds]
+      properties:
+        worlds:
+          type: array
+          items:
+            $ref: "#/components/schemas/LobbyWorld"
+    CreateWorldInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+    InviteReply:
+      type: object
+      required: [inviteCode]
+      properties:
+        inviteCode:
+          type: string
+    JoinWorldInput:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
     DefinitionProperty:
       type: object
       required: [label, value]

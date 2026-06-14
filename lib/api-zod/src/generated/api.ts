@@ -85,6 +85,81 @@ export const GetSharedWorldResponse = zod.object({
 
 
 /**
+ * Returns the always-on public world plus every private world the authenticated player owns or has joined, each with its live player count.
+ * @summary List worlds visible to the player
+ */
+export const GetLobbyWorldsResponse = zod.object({
+  "worlds": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "isPublic": zod.boolean(),
+  "isOwner": zod.boolean(),
+  "role": zod.string().nullish(),
+  "playerCount": zod.number(),
+  "inviteCode": zod.string().nullish()
+}))
+})
+
+
+/**
+ * Creates a new private world owned by the authenticated player
+ * @summary Create a private world
+ */
+export const createLobbyWorldBodyNameMax = 40;
+
+
+
+export const CreateLobbyWorldBody = zod.object({
+  "name": zod.string().min(1).max(createLobbyWorldBodyNameMax)
+})
+
+export const CreateLobbyWorldResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "isPublic": zod.boolean(),
+  "isOwner": zod.boolean(),
+  "role": zod.string().nullish(),
+  "playerCount": zod.number(),
+  "inviteCode": zod.string().nullish()
+})
+
+
+/**
+ * Issues a fresh invite code for a private world. Only the world's owner may call this; the previous code stops working.
+ * @summary Generate or rotate a world's invite code
+ */
+export const RotateLobbyInviteParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const RotateLobbyInviteResponse = zod.object({
+  "inviteCode": zod.string()
+})
+
+
+/**
+ * Adds the authenticated player as a member of the private world the invite code belongs to, then returns it. Idempotent for an existing member.
+ * @summary Join a private world by invite code
+ */
+
+
+
+export const JoinLobbyWorldBody = zod.object({
+  "code": zod.string().min(1)
+})
+
+export const JoinLobbyWorldResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "isPublic": zod.boolean(),
+  "isOwner": zod.boolean(),
+  "role": zod.string().nullish(),
+  "playerCount": zod.number(),
+  "inviteCode": zod.string().nullish()
+})
+
+
+/**
  * Returns the full game definitions catalog plus category metadata
  * @summary All game definitions
  */

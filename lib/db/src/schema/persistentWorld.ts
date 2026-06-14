@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   integer,
+  boolean,
   doublePrecision,
   jsonb,
   timestamp,
@@ -28,6 +29,16 @@ export const persistentWorldsTable = pgTable("persistent_worlds", {
   tod: doublePrecision("tod").notNull(),
   /** Authored scene JSON (props/npcs/colliders/triggers/paths/spawn). */
   scene: jsonb("scene").notNull(),
+  /**
+   * The Grudge player id that owns this world, or NULL for the always-on shared
+   * public world (which is server-owned, not player-owned). Owners can rotate the
+   * invite code; only owners + members may join a non-public world.
+   */
+  ownerId: text("owner_id"),
+  /** When true the world is visible to / joinable by every signed-in player. */
+  isPublic: boolean("is_public").notNull().default(false),
+  /** Opaque code that lets a player join a private world (owner can rotate it). */
+  inviteCode: text("invite_code").unique(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -88,3 +99,25 @@ export const playerWorldProgressTable = pgTable(
 
 export type PlayerWorldProgress =
   typeof playerWorldProgressTable.$inferSelect;
+
+/**
+ * Membership of a (private/friend) persistent world. The always-on public world
+ * needs no rows here — it's open to everyone. A private world gets one row for
+ * its owner (`role: "owner"`) at creation, plus a row per player who joins via
+ * an invite code (`role: "member"`). Server-side access checks consult this table
+ * (plus `is_public` / `owner_id`) both on the lobby `join` endpoint AND on the
+ * realtime WebSocket handshake, so an unauthorised id can never enter a room.
+ */
+export const worldMembersTable = pgTable(
+  "world_members",
+  {
+    worldId: text("world_id").notNull(),
+    playerId: text("player_id").notNull(),
+    /** "owner" | "member" — only owner+member exist in this milestone. */
+    role: text("role").notNull().default("member"),
+    joinedAt: timestamp("joined_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.worldId, t.playerId] })],
+);
+
+export type WorldMember = typeof worldMembersTable.$inferSelect;

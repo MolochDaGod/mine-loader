@@ -37,6 +37,8 @@ export interface UseWorldServerOptions {
   getEngine: () => VoxelEngine | null;
   /** Resolve the Grudge session token (null when signed out / offline guest). */
   getToken: () => string | null;
+  /** Resolve the room id to join (null/undefined → the default public world). */
+  getWorldId?: () => string | null;
   playerName: string;
   /** Adopt the server's authoritative world (regenerate terrain + scene). */
   onAdoptWorld: (snap: WorldSnapshot, isUpdate: boolean) => void;
@@ -137,6 +139,7 @@ export function useWorldServer(
 
     const session = new WorldNetSession({
       getToken: () => optsRef.current.getToken(),
+      worldId: optsRef.current.getWorldId?.() ?? undefined,
       handlers: {
         onStatus: (s) => setStatus(s),
         onWelcome: (snap, isUpdate, authority, progress, _selfId, peerList) => {

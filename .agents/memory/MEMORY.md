@@ -13,3 +13,4 @@
 - [Voxel pixel tools](voxel-pixel-tools.md) — held tools are extruded-pixel GLBs baked offline (build_pixel_tools.mjs) from our own 16x16 art; textured GLBs can't be headless-loaded.
 - [Epic Fight JSON loader](epic-fight-json.md) — efjson format: row-major-vs-attributes transforms, joints=skin-index order, bone-local TRS, 4-bone cap, axis/facing reasoned-not-verified.
 - [Grudge ID auth](voxel-grudge-auth.md) — auth is hosted Grudge ID (user chose this over Clerk); two token assumptions are unverified — suspect them first on auth bugs.
+- [Lobby & multi-world](voxel-lobby-worlds.md) — public/private worlds; membership gated in BOTH lobby HTTP API AND the WS handshake; invite links use hash routing.

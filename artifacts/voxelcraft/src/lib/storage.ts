@@ -6,6 +6,28 @@ import { DEFAULT_BINDINGS } from "./keybindings";
 
 const ACCOUNT_KEY = "voxelrealms.account";
 const SAVE_PREFIX = "voxelrealms.save.";
+const CURRENT_WORLD_KEY = "voxelrealms.currentWorld";
+
+/** The lobby world the player last chose to enter (drives the realtime join). */
+export interface CurrentWorld {
+  id: string;
+  name: string;
+  isPublic: boolean;
+}
+
+export function loadCurrentWorld(): CurrentWorld | null {
+  try {
+    const raw = localStorage.getItem(CURRENT_WORLD_KEY);
+    return raw ? (JSON.parse(raw) as CurrentWorld) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCurrentWorld(world: CurrentWorld | null) {
+  if (world) localStorage.setItem(CURRENT_WORLD_KEY, JSON.stringify(world));
+  else localStorage.removeItem(CURRENT_WORLD_KEY);
+}
 
 export function loadAccount(): AccountState | null {
   try {

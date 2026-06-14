@@ -18,6 +18,8 @@ import {
   flushScene,
   flushMeta,
   flushProgress,
+  ensurePublicWorld,
+  canAccessWorld,
 } from "./persistence";
 
 /** WebSocket path the realtime persistent-world server listens on (behind the
@@ -34,10 +36,21 @@ const MSG_PER_SEC = 120;
 
 interface RoomEntry {
   room: WorldRoom;
+  /** Timestamp (ms) the room last became empty, or null while it has players.
+   *  Drives idle eviction; set on load (rooms start empty) and on the last
+   *  disconnect, cleared when a player joins. */
+  lastEmptyAt: number | null;
 }
 
-/** Lazily-loaded rooms by id. The first milestone only ever loads `main`, but
- *  the map keeps the door open for multiple rooms later. */
+/** How long a non-public room may sit empty before it's flushed and unloaded
+ *  from memory (it reloads on demand from Postgres on the next join). */
+const ROOM_IDLE_MS = 60_000;
+/** How often the idle-room sweep runs. */
+const ROOM_SWEEP_MS = 30_000;
+
+/** Lazily-loaded rooms by id. Rooms are loaded on demand on first join and
+ *  unloaded when they've sat empty past {@link ROOM_IDLE_MS} (except the
+ *  always-on public world, which stays resident). */
 const rooms = new Map<string, RoomEntry>();
 const roomLoads = new Map<string, Promise<RoomEntry>>();
 
@@ -50,13 +63,57 @@ async function getRoom(worldId: string): Promise<RoomEntry> {
   const load = (async () => {
     const state = await loadOrCreateWorld(worldId);
     const edits = await loadBlockEdits(worldId);
-    const entry: RoomEntry = { room: new WorldRoom(worldId, state, edits) };
+    const entry: RoomEntry = {
+      room: new WorldRoom(worldId, state, edits),
+      lastEmptyAt: Date.now(),
+    };
     rooms.set(worldId, entry);
     roomLoads.delete(worldId);
     return entry;
   })();
   roomLoads.set(worldId, load);
   return load;
+}
+
+/** Flush dirty state, then unload rooms that have sat empty past the idle
+ *  window. The public world is never evicted. Re-checks emptiness/dirtiness
+ *  after the (async) flush so a room a player just rejoined — or one whose
+ *  flush failed and re-queued — is kept resident. */
+async function sweepIdleRooms(): Promise<void> {
+  const now = Date.now();
+  const candidates: string[] = [];
+  for (const [worldId, entry] of rooms) {
+    if (worldId === MAIN_WORLD_ID) continue;
+    if (
+      entry.room.playerCount() === 0 &&
+      entry.lastEmptyAt !== null &&
+      now - entry.lastEmptyAt > ROOM_IDLE_MS
+    ) {
+      candidates.push(worldId);
+    }
+  }
+  if (candidates.length === 0) return;
+
+  await flushAll();
+
+  for (const worldId of candidates) {
+    const entry = rooms.get(worldId);
+    if (
+      entry &&
+      entry.room.playerCount() === 0 &&
+      entry.lastEmptyAt !== null &&
+      Date.now() - entry.lastEmptyAt > ROOM_IDLE_MS &&
+      !entry.room.hasPendingState()
+    ) {
+      rooms.delete(worldId);
+      logger.info({ worldId }, "Idle world room unloaded");
+    }
+  }
+}
+
+/** Live count of players currently connected to a room (0 if not loaded). */
+export function getRoomPlayerCount(worldId: string): number {
+  return rooms.get(worldId)?.room.playerCount() ?? 0;
 }
 
 /** Upsert the verified Grudge identity into `players` (identity only). */
@@ -168,6 +225,12 @@ export function attachWorldServer(server: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   const sockState = new WeakMap<WebSocket, SocketState>();
 
+  // Ensure the always-on shared world row exists and is public, so any signed-in
+  // player can join it without a membership row.
+  void ensurePublicWorld(MAIN_WORLD_ID, "Main World").catch((err) => {
+    logger.error({ err }, "Failed to ensure public world");
+  });
+
   server.on("upgrade", (req, socket, head) => {
     let pathname = "";
     let token: string | null = null;
@@ -185,20 +248,29 @@ export function attachWorldServer(server: HttpServer): void {
       // Not ours — leave it for any other upgrade handler, or drop it.
       return;
     }
-    // Single-world milestone: only the one shared world may be joined. The
-    // `world` param plumbing stays so multiple rooms can be enabled later, but
-    // we refuse arbitrary ids now so authenticated users can't spin up unlimited
-    // rooms/DB rows.
-    if (worldId !== MAIN_WORLD_ID) {
-      socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
-      socket.destroy();
-      return;
-    }
 
     void (async () => {
       const user = await verifyGrudgeSession(token);
       if (!user) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      // Enforce membership on the realtime handshake (mirrors the lobby `join`
+      // check): the public world is open to any signed-in player; a private
+      // world only admits its owner + members. A non-existent world id is
+      // refused, so authenticated users still can't conjure arbitrary rooms.
+      let allowed = false;
+      try {
+        allowed = await canAccessWorld(worldId, user.id);
+      } catch (err) {
+        logger.error({ err, worldId }, "World access check failed");
+        socket.write("HTTP/1.1 500 Internal Server Error\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (!allowed) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
         socket.destroy();
         return;
       }
@@ -253,6 +325,8 @@ export function attachWorldServer(server: HttpServer): void {
 
         if (ws.readyState !== WebSocket.OPEN) return;
         room.addPlayer(conn, progress);
+        // Room is occupied again — cancel any pending idle eviction.
+        entry.lastEmptyAt = null;
 
         ws.on("message", (raw) => {
           const st = sockState.get(ws);
@@ -275,6 +349,8 @@ export function attachWorldServer(server: HttpServer): void {
 
         ws.on("close", () => {
           room.removePlayer(connId);
+          // If that was the last player, start the idle-eviction clock.
+          if (room.playerCount() === 0) entry.lastEmptyAt = Date.now();
           // Persist this player's latest progress immediately on disconnect so
           // recent inventory/stats/position aren't stranded until the next
           // periodic flush (or lost if the process restarts in between).
@@ -322,9 +398,16 @@ export function attachWorldServer(server: HttpServer): void {
     void flushAll();
   }, FLUSH_INTERVAL_MS);
 
+  const sweepTimer = setInterval(() => {
+    void sweepIdleRooms().catch((err) => {
+      logger.error({ err }, "Idle room sweep failed");
+    });
+  }, ROOM_SWEEP_MS);
+
   const shutdown = () => {
     clearInterval(heartbeat);
     clearInterval(flushTimer);
+    clearInterval(sweepTimer);
     // Wait for any in-flight flush to settle, then run one final guaranteed pass
     // so last-moment dirty state is persisted before connections are dropped.
     void Promise.resolve(flushInFlight)

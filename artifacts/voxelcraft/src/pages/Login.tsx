@@ -67,7 +67,9 @@ export default function Login() {
   const completeSignIn = (session: GrudgeSession) => {
     loginWithGrudge(session, shared ?? undefined);
     void provisionPlayer(session);
-    navigate("/play");
+    // A ?w= share link drops the player straight into that world; otherwise
+    // signed-in players land on the lobby to pick a world.
+    navigate(shared ? "/play" : "/lobby");
   };
 
   // Handle the redirect (popup-blocked) handoff: if the page came back with a

@@ -1,0 +1,310 @@
+import { useState } from "react";
+import { useLocation } from "wouter";
+import {
+  useGetLobbyWorlds,
+  useCreateLobbyWorld,
+  useRotateLobbyInvite,
+  useJoinLobbyWorld,
+} from "@workspace/api-client-react";
+import type { LobbyWorld } from "@workspace/api-client-react";
+import { useGame } from "@/hooks/useGame";
+import { Button } from "@/components/ui/button";
+import grudgeLogo from "@/assets/grudge-logo.png";
+
+/** Build a shareable invite URL (hash route) for a code. */
+function inviteUrl(code: string): string {
+  const { origin, pathname } = window.location;
+  return `${origin}${pathname}#/join/${encodeURIComponent(code)}`;
+}
+
+export default function Lobby() {
+  const { account, setCurrentWorld } = useGame();
+  const [, navigate] = useLocation();
+  const [newName, setNewName] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+  const [copied, setCopied] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const worldsQuery = useGetLobbyWorlds({
+    query: {
+      enabled: !!account?.sessionToken,
+      queryKey: ["lobby", "worlds"],
+    },
+  });
+  const createWorld = useCreateLobbyWorld();
+  const rotateInvite = useRotateLobbyInvite();
+  const joinWorld = useJoinLobbyWorld();
+
+  // Not signed in (or offline guest): the lobby is a signed-in feature.
+  if (!account?.sessionToken) {
+    return (
+      <Shell>
+        <p className="text-center font-mono text-sm text-muted-foreground">
+          Sign in with your Grudge ID to browse worlds.
+        </p>
+        <Button className="mt-4 w-full" onClick={() => navigate("/")}>
+          Back to sign in
+        </Button>
+      </Shell>
+    );
+  }
+
+  const enterWorld = (w: LobbyWorld) => {
+    setCurrentWorld({ id: w.id, name: w.name, isPublic: w.isPublic });
+    navigate("/play");
+  };
+
+  const handleCreate = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    setActionError(null);
+    try {
+      const world = await createWorld.mutateAsync({ data: { name } });
+      setNewName("");
+      await worldsQuery.refetch();
+      enterWorld(world);
+    } catch {
+      setActionError("Couldn't create that world. Try again.");
+    }
+  };
+
+  const handleJoinByCode = async () => {
+    const code = joinCode.trim();
+    if (!code) return;
+    setActionError(null);
+    try {
+      const world = await joinWorld.mutateAsync({ data: { code } });
+      setJoinCode("");
+      await worldsQuery.refetch();
+      enterWorld(world);
+    } catch {
+      setActionError("That invite code is invalid or has expired.");
+    }
+  };
+
+  const handleInvite = async (w: LobbyWorld) => {
+    setActionError(null);
+    try {
+      const reply = await rotateInvite.mutateAsync({ id: w.id });
+      const url = inviteUrl(reply.inviteCode);
+      try {
+        await navigator.clipboard.writeText(url);
+        setCopied(w.id);
+        setTimeout(() => setCopied((c) => (c === w.id ? null : c)), 2500);
+      } catch {
+        // Clipboard blocked — surface the URL so they can copy it manually.
+        setActionError(url);
+      }
+      await worldsQuery.refetch();
+    } catch {
+      setActionError("Couldn't generate an invite link. Try again.");
+    }
+  };
+
+  const worlds = worldsQuery.data?.worlds ?? [];
+  const publicWorlds = worlds.filter((w) => w.isPublic);
+  const privateWorlds = worlds.filter((w) => !w.isPublic);
+
+  return (
+    <Shell>
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="font-mono text-sm font-bold uppercase tracking-widest text-accent">
+          Choose a World
+        </h2>
+        <button
+          onClick={() => navigate("/")}
+          className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
+        >
+          ← Sign out
+        </button>
+      </div>
+
+      {worldsQuery.isLoading && (
+        <p className="py-6 text-center font-mono text-xs text-muted-foreground">
+          Loading worlds…
+        </p>
+      )}
+      {worldsQuery.isError && (
+        <p className="py-6 text-center font-mono text-xs text-destructive">
+          Couldn't load worlds. Refresh to try again.
+        </p>
+      )}
+
+      {actionError && (
+        <div className="mb-3 break-all rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-center font-mono text-[11px] text-destructive">
+          {actionError}
+        </div>
+      )}
+
+      {publicWorlds.length > 0 && (
+        <Section title="Public">
+          {publicWorlds.map((w) => (
+            <WorldRow
+              key={w.id}
+              world={w}
+              copied={copied === w.id}
+              busy={rotateInvite.isPending}
+              onEnter={() => enterWorld(w)}
+              onInvite={() => handleInvite(w)}
+            />
+          ))}
+        </Section>
+      )}
+
+      <Section title="Your Worlds">
+        {privateWorlds.length === 0 && !worldsQuery.isLoading && (
+          <p className="px-1 py-2 font-mono text-[11px] text-muted-foreground">
+            No private worlds yet. Create one below.
+          </p>
+        )}
+        {privateWorlds.map((w) => (
+          <WorldRow
+            key={w.id}
+            world={w}
+            copied={copied === w.id}
+            busy={rotateInvite.isPending}
+            onEnter={() => enterWorld(w)}
+            onInvite={() => handleInvite(w)}
+          />
+        ))}
+      </Section>
+
+      <div className="mt-5 border-t border-card-border pt-4">
+        <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          New private world
+        </label>
+        <div className="flex gap-2">
+          <input
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleCreate();
+            }}
+            maxLength={40}
+            placeholder="World name"
+            className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+          />
+          <Button
+            onClick={handleCreate}
+            disabled={!newName.trim() || createWorld.isPending}
+          >
+            {createWorld.isPending ? "Creating…" : "Create"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-4">
+        <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          Join with an invite code
+        </label>
+        <div className="flex gap-2">
+          <input
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleJoinByCode();
+            }}
+            placeholder="Paste invite code"
+            className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+          />
+          <Button
+            onClick={handleJoinByCode}
+            disabled={!joinCode.trim() || joinWorld.isPending}
+          >
+            {joinWorld.isPending ? "Joining…" : "Join"}
+          </Button>
+        </div>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#1a2a4a] via-[#2a3a2a] to-[#1a1a1a] p-4">
+      <div className="pointer-events-none absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.05)_1px,transparent_1px)] [background-size:32px_32px]" />
+      <div className="relative w-full max-w-lg rounded-xl border-2 border-card-border bg-card/90 p-8 shadow-2xl backdrop-blur">
+        <div className="mb-6 text-center">
+          <div className="mb-1 text-4xl">🧊</div>
+          <h1 className="font-mono text-2xl font-black uppercase tracking-tight text-foreground">
+            Voxel Realms
+          </h1>
+        </div>
+        {children}
+        <div className="mt-6 flex flex-col items-center gap-1.5 border-t border-card-border pt-5">
+          <img
+            src={grudgeLogo}
+            alt="Grudge Studio"
+            className="h-10 w-10 object-contain drop-shadow-[0_2px_8px_rgba(212,175,55,0.35)]"
+          />
+          <span className="font-mono text-[10px] uppercase tracking-[0.35em] text-muted-foreground">
+            A <span className="font-bold text-amber-400">Grudge Studio</span> Game
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mb-4">
+      <h3 className="mb-2 font-mono text-[10px] uppercase tracking-[0.25em] text-muted-foreground">
+        {title}
+      </h3>
+      <div className="space-y-2">{children}</div>
+    </div>
+  );
+}
+
+function WorldRow({
+  world,
+  copied,
+  busy,
+  onEnter,
+  onInvite,
+}: {
+  world: LobbyWorld;
+  copied: boolean;
+  busy: boolean;
+  onEnter: () => void;
+  onInvite: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate font-mono text-sm font-bold text-foreground">
+            {world.isPublic ? "🌍" : "🔒"} {world.name}
+          </span>
+          {world.isOwner && (
+            <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-amber-400">
+              Owner
+            </span>
+          )}
+        </div>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {world.playerCount} online
+        </span>
+      </div>
+      {world.isOwner && (
+        <button
+          onClick={onInvite}
+          disabled={busy}
+          className="rounded-md border border-card-border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent disabled:opacity-50"
+        >
+          {copied ? "Copied!" : "Invite"}
+        </button>
+      )}
+      <Button size="sm" onClick={onEnter}>
+        Enter
+      </Button>
+    </div>
+  );
+}

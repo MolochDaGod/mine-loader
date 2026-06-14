@@ -95,6 +95,18 @@ export class WorldRoom {
     return this.players.size;
   }
 
+  /** True if the room still holds un-persisted state. Used by the idle-room
+   *  evictor to refuse unloading a room whose dirty queues haven't drained
+   *  (e.g. a flush is still pending or last flush failed and re-queued). */
+  hasPendingState(): boolean {
+    return (
+      this.dirtyBlocks.size > 0 ||
+      this.sceneDirty ||
+      this.metaDirty ||
+      this.pendingProgress.size > 0
+    );
+  }
+
   /** The full snapshot a joining client adopts: world params + authored scene
    *  with the live terrain edits merged back into `scene.blockEdits`. */
   snapshot(): WorldSnapshot {

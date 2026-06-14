@@ -1,9 +1,11 @@
-import { and, eq, sql } from "drizzle-orm";
+import { randomBytes, randomUUID } from "node:crypto";
+import { and, eq, or, sql } from "drizzle-orm";
 import {
   db,
   persistentWorldsTable,
   worldBlockEditsTable,
   playerWorldProgressTable,
+  worldMembersTable,
 } from "@workspace/db";
 import type { ProgressData, SceneBlob } from "@workspace/world-protocol";
 import type { WorldState, PendingProgress } from "./room";
@@ -11,6 +13,41 @@ import type { WorldState, PendingProgress } from "./room";
 /** How many block-edit rows to upsert per statement (stays well under the
  *  Postgres bound parameter limit). */
 const BLOCK_CHUNK = 1000;
+
+/** A lobby world as seen by a given player (what world rows + role look like to
+ *  them, before live player counts are mixed in by the route). */
+export interface VisibleWorld {
+  id: string;
+  name: string;
+  isPublic: boolean;
+  isOwner: boolean;
+  /** "owner" | "member" | null (null for a public world the player hasn't joined). */
+  role: string | null;
+  /** Only ever surfaced to the world's owner. */
+  inviteCode: string | null;
+}
+
+/** Generate a short, URL-safe invite code for a private world. */
+function makeInviteCode(): string {
+  return randomBytes(9).toString("base64url");
+}
+
+/** Map a world row + the player's membership row into a VisibleWorld. */
+function toVisibleWorld(
+  world: typeof persistentWorldsTable.$inferSelect,
+  playerId: string,
+  role: string | null,
+): VisibleWorld {
+  const isOwner = world.ownerId === playerId;
+  return {
+    id: world.id,
+    name: world.name,
+    isPublic: world.isPublic,
+    isOwner,
+    role: isOwner ? "owner" : role,
+    inviteCode: isOwner ? world.inviteCode : null,
+  };
+}
 
 /** Load the persistent world row, creating it with a fresh random seed on first
  *  boot. Returns the world params + authored scene the room is built from. */
@@ -151,6 +188,172 @@ export async function flushMeta(
       updatedAt: new Date(),
     })
     .where(eq(persistentWorldsTable.id, worldId));
+}
+
+/**
+ * Ensure the always-on shared world row exists and is marked public. Called once
+ * at boot so the public world is joinable by every signed-in player without an
+ * explicit membership row. Idempotent: creates the row with a fresh seed on the
+ * very first boot, otherwise just (re)asserts `is_public`.
+ */
+export async function ensurePublicWorld(
+  worldId: string,
+  name: string,
+): Promise<void> {
+  await db
+    .insert(persistentWorldsTable)
+    .values({
+      id: worldId,
+      name,
+      seed: Math.floor(Math.random() * 1_000_000_000),
+      chunkIdx: 0,
+      tod: 12,
+      scene: {},
+      isPublic: true,
+    })
+    .onConflictDoUpdate({
+      target: persistentWorldsTable.id,
+      set: { isPublic: true },
+    });
+}
+
+/**
+ * Create a new private world owned by `ownerId`, seeded fresh, with an invite
+ * code and an owner membership row. Returns it as a VisibleWorld for the owner.
+ */
+export async function createPrivateWorld(
+  ownerId: string,
+  name: string,
+): Promise<VisibleWorld> {
+  const id = randomUUID();
+  const inviteCode = makeInviteCode();
+  const [row] = await db
+    .insert(persistentWorldsTable)
+    .values({
+      id,
+      name,
+      seed: Math.floor(Math.random() * 1_000_000_000),
+      chunkIdx: 0,
+      tod: 12,
+      scene: {},
+      ownerId,
+      isPublic: false,
+      inviteCode,
+    })
+    .returning();
+  await db
+    .insert(worldMembersTable)
+    .values({ worldId: id, playerId: ownerId, role: "owner" })
+    .onConflictDoNothing();
+  return toVisibleWorld(row, ownerId, "owner");
+}
+
+/** Rotate (regenerate) a world's invite code. Returns the new code, or null if
+ *  the caller doesn't own the world. */
+export async function rotateInviteCode(
+  worldId: string,
+  ownerId: string,
+): Promise<string | null> {
+  const code = makeInviteCode();
+  const rows = await db
+    .update(persistentWorldsTable)
+    .set({ inviteCode: code, updatedAt: new Date() })
+    .where(
+      and(
+        eq(persistentWorldsTable.id, worldId),
+        eq(persistentWorldsTable.ownerId, ownerId),
+      ),
+    )
+    .returning({ id: persistentWorldsTable.id });
+  return rows.length ? code : null;
+}
+
+/** Look up a private world by its invite code (null if none matches). */
+export async function getWorldByInviteCode(
+  code: string,
+): Promise<typeof persistentWorldsTable.$inferSelect | null> {
+  const [row] = await db
+    .select()
+    .from(persistentWorldsTable)
+    .where(eq(persistentWorldsTable.inviteCode, code))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Add a player as a member of a world (no-op if already a member/owner). */
+export async function addMember(
+  worldId: string,
+  playerId: string,
+  role = "member",
+): Promise<void> {
+  await db
+    .insert(worldMembersTable)
+    .values({ worldId, playerId, role })
+    .onConflictDoNothing();
+}
+
+/**
+ * Whether `playerId` may enter `worldId`. True for any public world, the world's
+ * owner, or a player with a membership row. Used on BOTH the lobby join endpoint
+ * and the realtime WS handshake. A non-existent world is never accessible.
+ */
+export async function canAccessWorld(
+  worldId: string,
+  playerId: string,
+): Promise<boolean> {
+  const [world] = await db
+    .select({
+      isPublic: persistentWorldsTable.isPublic,
+      ownerId: persistentWorldsTable.ownerId,
+    })
+    .from(persistentWorldsTable)
+    .where(eq(persistentWorldsTable.id, worldId))
+    .limit(1);
+  if (!world) return false;
+  if (world.isPublic) return true;
+  if (world.ownerId === playerId) return true;
+  const [member] = await db
+    .select({ playerId: worldMembersTable.playerId })
+    .from(worldMembersTable)
+    .where(
+      and(
+        eq(worldMembersTable.worldId, worldId),
+        eq(worldMembersTable.playerId, playerId),
+      ),
+    )
+    .limit(1);
+  return !!member;
+}
+
+/**
+ * Every world visible to `playerId`: all public worlds, plus any world they own
+ * or are a member of. A left join against the player's own membership row keeps
+ * the result one row per world (and carries their role).
+ */
+export async function listVisibleWorlds(
+  playerId: string,
+): Promise<VisibleWorld[]> {
+  const rows = await db
+    .select({
+      world: persistentWorldsTable,
+      role: worldMembersTable.role,
+    })
+    .from(persistentWorldsTable)
+    .leftJoin(
+      worldMembersTable,
+      and(
+        eq(worldMembersTable.worldId, persistentWorldsTable.id),
+        eq(worldMembersTable.playerId, playerId),
+      ),
+    )
+    .where(
+      or(
+        eq(persistentWorldsTable.isPublic, true),
+        eq(persistentWorldsTable.ownerId, playerId),
+        eq(worldMembersTable.playerId, playerId),
+      ),
+    );
+  return rows.map((r) => toVisibleWorld(r.world, playerId, r.role));
 }
 
 /** Upsert per-player progress rows for a world. */

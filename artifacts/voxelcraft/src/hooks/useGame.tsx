@@ -47,12 +47,15 @@ import {
 import {
   clearAccount,
   loadAccount,
+  loadCurrentWorld,
   loadSave,
   loadSaveByKey,
   newGameSave,
   saveAccount,
+  writeCurrentWorld,
   writeSave,
   writeSaveByKey,
+  type CurrentWorld,
 } from "@/lib/storage";
 import { emptyScene, normalizeScene, type SceneDoc } from "@/lib/editorTypes";
 import type { WorldFile } from "@/lib/worldShare";
@@ -118,6 +121,11 @@ interface GameContextValue {
    *  bag. Returns the number of bolts added so the caller can re-sync the engine's
    *  live ammo authority. Persists synchronously in one transaction. */
   takeContainerLoot: (stacks: LootStack[]) => number;
+  /** The lobby world the player is set to enter (drives the realtime join).
+   *  null for offline guests / before a world is chosen. Persisted. */
+  currentWorld: CurrentWorld | null;
+  /** Choose the active lobby world (persists to localStorage). */
+  setCurrentWorld: (world: CurrentWorld | null) => void;
   login: (username: string, guest: boolean, initialWorld?: WorldFile) => void;
   /** Sign in with a verified Grudge ID session: keys the save by the stable
    *  Grudge user id, migrating a legacy name-keyed save on first login. */
@@ -148,6 +156,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
     return { ...base, scene: normalizeScene(base.scene) };
   });
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(save.savedAt ?? null);
+  const [currentWorld, setCurrentWorldState] = useState<CurrentWorld | null>(
+    () => loadCurrentWorld(),
+  );
   const [heldSlot, setHeldSlot] = useState(0);
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -392,6 +403,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const setCurrentWorld = useCallback((world: CurrentWorld | null) => {
+    writeCurrentWorld(world);
+    setCurrentWorldState(world);
+  }, []);
+
   const login = useCallback(
     (username: string, guest: boolean, initialWorld?: WorldFile) => {
       const acct: AccountState = {
@@ -460,6 +476,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }
     clearGrudgeSession();
     clearAccount();
+    writeCurrentWorld(null);
+    setCurrentWorldState(null);
     setAccount(null);
   }, [account]);
 
@@ -571,6 +589,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       discoverRecipe,
       craftGrid,
       takeContainerLoot,
+      currentWorld,
+      setCurrentWorld,
       login,
       loginWithGrudge,
       logout,
@@ -584,7 +604,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
