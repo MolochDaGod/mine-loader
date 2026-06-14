@@ -5356,19 +5356,77 @@ export class VoxelEngine {
     tex.needsUpdate = true;
   }
 
-  /** World-space point under the screen-center crosshair: the camera's own
-   *  forward ray (which already includes the over-the-shoulder offset), so aim
-   *  is honest to what the player sees regardless of camera view. */
+  /** A far point along the camera's forward (crosshair) ray. Used as the aim
+   *  fallback when the crosshair ray hits nothing solid in range. */
   private aimPoint(dist = 60): THREE.Vector3 {
     const d = new THREE.Vector3();
     this.camera.getWorldDirection(d);
     return this.camera.position.clone().addScaledVector(d, dist);
   }
 
+  /** TRUE world-space point under the screen-center crosshair. Marches the
+   *  camera's own forward ray (origin = camera position, so it passes exactly
+   *  through the reticle) against terrain voxels and foes and returns the first
+   *  real hit — falling back to a far point when nothing is struck. Firing the
+   *  projectile from the muzzle toward THIS point makes the shot converge on
+   *  whatever the crosshair covers at ANY distance, eliminating the
+   *  third-person camera-to-muzzle parallax (the classic over-the-shoulder
+   *  aiming error). First-person is unaffected since the camera sits at the eye. */
+  private crosshairTarget(maxDist = 240): THREE.Vector3 {
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+    dir.normalize();
+    const ox = this.camera.position.x,
+      oy = this.camera.position.y,
+      oz = this.camera.position.z;
+    // nearest solid terrain cell along the ray (voxel DDA)
+    let bestT = maxDist;
+    const step = 0.2;
+    let px = NaN,
+      py = NaN,
+      pz = NaN;
+    for (let t = 0; t <= maxDist; t += step) {
+      const x = Math.floor(ox + dir.x * t);
+      const y = Math.floor(oy + dir.y * t);
+      const z = Math.floor(oz + dir.z * t);
+      if (x === px && y === py && z === pz) continue;
+      px = x;
+      py = y;
+      pz = z;
+      if (this.solidAtCell(x, y, z)) {
+        bestT = t;
+        break;
+      }
+    }
+    // nearest foe along the ray (ray-sphere), only if in front of any terrain hit
+    for (let fi = 0; fi < this.foes.length; fi++) {
+      const f = this.foes[fi];
+      if (f.state === "dead") continue;
+      const cx = f.holder.position.x - ox;
+      const cy = f.holder.position.y + 1.0 - oy;
+      const cz = f.holder.position.z - oz;
+      const proj = cx * dir.x + cy * dir.y + cz * dir.z; // along-ray distance to closest approach
+      if (proj <= 0 || proj > bestT) continue;
+      const r = f.isBoss ? 2.4 : 1.1;
+      const ex = cx - dir.x * proj,
+        ey = cy - dir.y * proj,
+        ez = cz - dir.z * proj;
+      if (ex * ex + ey * ey + ez * ez <= r * r) bestT = proj;
+    }
+    return new THREE.Vector3(
+      ox + dir.x * bestT,
+      oy + dir.y * bestT,
+      oz + dir.z * bestT,
+    );
+  }
+
   /** Normalized horizontal heading from the player toward the crosshair point —
-   *  used for the melee cone + "can hit" feedback so they track the reticle. */
+   *  used for the melee cone + "can hit" feedback so they track the reticle.
+   *  Uses a short crosshair march (these consumers are all short-range, and
+   *  this path runs every frame from computeAiming() so the cost stays low). */
   private aimForward(): THREE.Vector3 {
-    const p = this.aimPoint();
+    const p = this.crosshairTarget(40);
     const d = new THREE.Vector3(p.x - this.playPos.x, 0, p.z - this.playPos.z);
     if (d.lengthSq() < 1e-6)
       return new THREE.Vector3(
@@ -7167,9 +7225,10 @@ export class VoxelEngine {
   }
 
   /** Cast a short ray from the eye along the crosshair and return the first
-   *  solid terrain cell within `reach`, or null. Honest to the camera aim in
-   *  both first- and third-person (originates from the player eye, not the
-   *  orbiting camera, so reach is measured from the player). */
+   *  solid terrain cell within `reach`, or null. Cast from the camera through
+   *  the screen-center crosshair so the targeted block is exactly under the
+   *  reticle in both first- and third-person, while reach is still measured
+   *  from the player eye so the over-the-shoulder offset can't extend it. */
   private raycastVoxel(
     reach: number,
   ): { x: number; y: number; z: number } | null {
@@ -7178,14 +7237,24 @@ export class VoxelEngine {
     this.camera.getWorldDirection(dir);
     if (dir.lengthSq() < 1e-6) return null;
     dir.normalize();
-    const ox = this.playPos.x,
-      oy = this.playPos.y + PLAYER_EYE,
-      oz = this.playPos.z;
+    // Cast from the CAMERA through the screen-center crosshair so the block we
+    // break is exactly the one under the reticle — in third-person the camera
+    // sits behind/beside the player, so a ray from the eye would target the
+    // wrong cell. Reach is still measured from the player eye so the
+    // over-the-shoulder offset never extends our actual dig range.
+    const ox = this.camera.position.x,
+      oy = this.camera.position.y,
+      oz = this.camera.position.z;
+    const ex = this.playPos.x,
+      ey = this.playPos.y + PLAYER_EYE,
+      ez = this.playPos.z;
+    const maxT = reach + this.camDistCur + 2;
+    const reachSq = reach * reach;
     const step = 0.1;
     let px = NaN,
       py = NaN,
       pz = NaN;
-    for (let t = 0; t <= reach; t += step) {
+    for (let t = 0; t <= maxT; t += step) {
       const x = Math.floor(ox + dir.x * t);
       const y = Math.floor(oy + dir.y * t);
       const z = Math.floor(oz + dir.z * t);
@@ -7193,7 +7262,14 @@ export class VoxelEngine {
       px = x;
       py = y;
       pz = z;
-      if (this.solidAtCell(x, y, z)) return { x, y, z };
+      if (this.solidAtCell(x, y, z)) {
+        // only mineable if the crosshair block is within the player's reach
+        const ddx = x + 0.5 - ex,
+          ddy = y + 0.5 - ey,
+          ddz = z + 0.5 - ez;
+        if (ddx * ddx + ddy * ddy + ddz * ddz <= reachSq) return { x, y, z };
+        return null;
+      }
     }
     return null;
   }
@@ -7289,7 +7365,10 @@ export class VoxelEngine {
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
     const eye = this.playPos.clone();
     eye.y += PLAYER_EYE;
-    const dir = this.aimPoint().sub(eye).normalize();
+    // Aim from the muzzle (eye) toward the TRUE point under the crosshair so the
+    // bolt converges on what the reticle covers — true in both first- and
+    // third-person regardless of the over-the-shoulder camera offset.
+    const dir = this.crosshairTarget().sub(eye).normalize();
     const mesh = new THREE.Mesh(this.projGeo, this.projMat);
     mesh.position.copy(eye).addScaledVector(dir, 0.8);
     mesh.renderOrder = 998;
