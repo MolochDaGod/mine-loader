@@ -13,6 +13,15 @@ A Minecraft-style voxel world explorer ("Puter Edition"): a procedural THREE.js 
 - Required env: `DATABASE_URL` (scaffold); NPC chat uses the Replit Anthropic AI integration (no key needed)
 - Apps run via Replit workflows, not root `pnpm dev`. Restart with the `web` / `API Server` workflows.
 
+## Deployment & Ops (always-on Reserved VM)
+
+- **Deployment target MUST be a Reserved VM, NOT autoscale.** The api-server holds the authoritative persistent world in memory (`world/server.ts`), so autoscale (sleeps when idle, runs multiple stateless instances) would split/lose world state. The VM target is selected by the user in the Publish UI (it is not settable from code — no `.replit`/artifact.toml field for it in a task agent).
+- **Composite deployment**: `router = "application"` serves the static `voxelcraft` frontend (`serve = "static"`, `dist/public`) and runs the `api-server` node process (`node dist/index.mjs`, reads `PORT`). The api-server hosts both the Express `/api` routes and the persistent-world WebSocket (`/api/world`) on the same port via `http.createServer` + `attachWorldServer`.
+- **Production DB schema is applied automatically by the Publish flow** (it diffs the *development* DB against production and applies the diff). So the **dev DB must be in sync first** — run `pnpm --filter @workspace/db run push` (or `push-force`) before publishing. Do NOT add db-push to any deploy/build hook or startup DDL (unsafe; see the database skill).
+- **Health/logs/restart-safety** (operational basics already in code): startup health check at `/api/healthz`; structured pino logs (`req.log`); graceful `SIGTERM`/`SIGINT` shutdown waits for the in-flight flush, runs one final `flushAll()`, then drops connections — so world state survives a redeploy/restart and is reloaded from Postgres on next boot.
+- **Auth note**: this game uses **Grudge ID** (hosted SSO), not Clerk — there is no Clerk config to provision. The Grudge session token is the production credential (see Architecture decisions / `grudgeAuth.ts`).
+- **Custom domain `metaverse.grudge-studio.com`** (user manual step): in Publish → Settings → Custom domain, add the domain; Replit then shows the exact records to create at the registrar (typically a `CNAME`/`A` record for the host plus a `TXT` verification record — values are generated per-domain, so use the ones the UI shows). DNS is the player's manual action; wait for the UI to report the domain verified before treating it as live. Entry URL once live: `https://metaverse.grudge-studio.com/#/lobby` (hash routing).
+
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9

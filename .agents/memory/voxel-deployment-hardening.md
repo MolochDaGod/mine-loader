@@ -21,6 +21,20 @@ api-server must keep a JSON 404 handler + a global Express error-handler AFTER t
 router so errors never leak HTML stack traces. Rate limiting is in-memory (fine for the
 current single-instance autoscale deploy; revisit only if it scales to multiple instances).
 
+## Always-on Reserved VM (decision + constraints)
+The persistent world is authoritative IN-MEMORY in the api-server, so the live
+deploy MUST be a Reserved VM (single, always-on), NOT autoscale (sleeps + many
+instances would split/lose world state).
+**Constraints learned:** a task agent CANNOT switch the deployment target — there
+is no `deployConfig()` callback, direct `.replit` edits are blocked, and no
+artifact.toml field for it. Selecting Reserved VM, publishing, adding the custom
+domain, and creating DNS records are all user Publish-UI / registrar actions.
+**Prod schema:** applied automatically by Publish (diffs the DEV db vs prod), so
+the dev DB must be synced first (`pnpm --filter @workspace/db run push`); never
+add db-push to a deploy/build hook or startup DDL. Watch for dev-DB drift: a
+missing column (e.g. persistent_worlds.owner_id) makes `ensurePublicWorld` throw
+at boot — push the schema to dev, then re-publish to propagate to prod.
+
 ## Planned larger rework (deferred, user-requested follow-up)
 User wants a future ground-up rework planned separately (do review/fixes first, then rework).
 Belongs in Plan mode as project tasks. Likely scope: split the ~8.5k-line voxelEngine.ts into
