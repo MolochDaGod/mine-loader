@@ -114,6 +114,18 @@ export interface GameSave {
 }
 
 export interface AccountState {
+  /** Display name shown in-game. */
   username: string;
+  /** True for the local-only "Play offline" path (no Grudge identity). */
   guest: boolean;
+  /** Grudge user id — the stable identity; absent for offline guests. */
+  id?: string;
+  /** Human-facing GRUDGE-… identifier (informational). */
+  grudgeId?: string | null;
+  /** Grudge session bearer token; sent to our API to identify the player. */
+  sessionToken?: string;
+  /** localStorage save key. Defaults to `username` for offline accounts; for
+   *  Grudge accounts it's keyed by the stable user id so the save follows the
+   *  player even if they rename their display name. */
+  saveKey?: string;
 }

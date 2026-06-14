@@ -1,22 +1,29 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { getSharedWorld } from "@workspace/api-client-react";
+import { getMe, getSharedWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import { parseWorldFile, type WorldFile } from "@/lib/worldShare";
+import {
+  consumeRedirectHandoff,
+  signInWithGrudge,
+  GrudgeAuthError,
+  type GrudgeSession,
+} from "@/lib/grudgeAuth";
 import { Button } from "@/components/ui/button";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
 export default function Login() {
-  const { login } = useGame();
+  const { login, loginWithGrudge } = useGame();
   const [, navigate] = useLocation();
-  const [name, setName] = useState("");
   const [shared, setShared] = useState<WorldFile | null>(null);
   const [shareState, setShareState] = useState<"idle" | "loading" | "error">(
     "idle",
   );
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   // If the page was opened with a ?w=<code> share link, fetch that world so we
-  // can drop the player straight into it once they pick a name / play as guest.
+  // can drop the player straight into it once they sign in.
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get("w");
     if (!code) return;
@@ -41,12 +48,74 @@ export default function Login() {
     };
   }, []);
 
-  const enter = (guest: boolean) => {
-    const username = guest
-      ? `Guest_${Math.floor(Math.random() * 9000 + 1000)}`
-      : name.trim();
-    if (!username) return;
-    login(username, guest, shared ?? undefined);
+  // Provision the server-side player profile (best effort): once we hold a
+  // Grudge session token, hit our own /api/me so the players row is upserted.
+  // The token is attached as a bearer by useGame, but state propagation is async
+  // so we pass it explicitly here.
+  const provisionPlayer = async (session: GrudgeSession) => {
+    if (!session.sessionToken) return;
+    try {
+      await getMe({
+        headers: { Authorization: `Bearer ${session.sessionToken}` },
+      });
+    } catch (err) {
+      // Non-fatal: the client identity is still valid for offline-style play.
+      console.warn("Could not reach the player profile service", err);
+    }
+  };
+
+  const completeSignIn = (session: GrudgeSession) => {
+    loginWithGrudge(session, shared ?? undefined);
+    void provisionPlayer(session);
+    navigate("/play");
+  };
+
+  // Handle the redirect (popup-blocked) handoff: if the page came back with a
+  // ?grudge_token=, exchange it and sign the player in.
+  useEffect(() => {
+    let cancelled = false;
+    consumeRedirectHandoff()
+      .then((session) => {
+        if (!cancelled && session) completeSignIn(session);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setAuthError(
+            err instanceof Error ? err.message : "Sign-in failed. Try again.",
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleGrudgeSignIn = async () => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      const session = await signInWithGrudge();
+      completeSignIn(session);
+    } catch (err) {
+      if (err instanceof GrudgeAuthError && err.code === "popup_blocked") {
+        // The tab is already redirecting to Grudge ID — leave the spinner up.
+        return;
+      }
+      if (err instanceof GrudgeAuthError && err.code === "cancelled") {
+        setAuthError(null);
+      } else {
+        setAuthError(
+          err instanceof Error ? err.message : "Sign-in failed. Try again.",
+        );
+      }
+      setSigningIn(false);
+    }
+  };
+
+  const playOffline = () => {
+    const username = `Guest_${Math.floor(Math.random() * 9000 + 1000)}`;
+    login(username, true, shared ?? undefined);
     navigate("/play");
   };
 
@@ -77,30 +146,31 @@ export default function Login() {
         )}
         {shared && (
           <div className="mb-4 rounded-md border border-accent/50 bg-accent/10 px-3 py-2 text-center font-mono text-xs text-accent">
-            🔗 You've been invited to <b>{shared.name}</b> — enter to explore it.
+            🔗 You've been invited to <b>{shared.name}</b> — sign in to explore it.
+          </div>
+        )}
+        {authError && (
+          <div className="mb-4 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-center font-mono text-xs text-destructive">
+            {authError}
           </div>
         )}
 
         <div className="space-y-3">
-          <div>
-            <label className="mb-1 block font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              Player Name
-            </label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && enter(false)}
-              placeholder="Enter your name..."
-              maxLength={20}
-              className="w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm outline-none focus:border-ring"
-            />
-          </div>
-
-          <Button className="w-full" size="lg" onClick={() => enter(false)} disabled={!name.trim()}>
-            {shared ? "▶ Enter Shared World" : "▶ Enter World"}
+          <Button
+            className="w-full"
+            size="lg"
+            onClick={handleGrudgeSignIn}
+            disabled={signingIn}
+          >
+            {signingIn ? "Signing in…" : "🛡 Sign in with Grudge ID"}
           </Button>
-          <Button variant="secondary" className="w-full" onClick={() => enter(true)}>
-            Play as Guest
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={playOffline}
+            disabled={signingIn}
+          >
+            Play offline
           </Button>
           <button
             onClick={() => navigate("/defs")}
@@ -111,9 +181,8 @@ export default function Login() {
         </div>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          {shared
-            ? "Opening a shared world replaces your current world for this name."
-            : "Your world auto-saves to this browser. Sign in with the same name to continue your adventure."}
+          Sign in with your Grudge ID to keep your world and identity across
+          devices. Playing offline saves only to this browser.
         </p>
 
         <div className="mt-6 flex flex-col items-center gap-1.5 border-t border-card-border pt-5">

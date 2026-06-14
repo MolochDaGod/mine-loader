@@ -9,6 +9,18 @@ import * as zod from 'zod';
 
 
 /**
+ * Returns the server-side profile of the player identified by the bearer Grudge session token. Upserts the profile on first authenticated call.
+ * @summary Current authenticated player
+ */
+export const GetMeResponse = zod.object({
+  "id": zod.string(),
+  "grudgeId": zod.string().nullish(),
+  "username": zod.string().nullish(),
+  "displayName": zod.string()
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */

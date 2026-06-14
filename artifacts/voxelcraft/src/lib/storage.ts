@@ -41,6 +41,24 @@ export function writeSave(username: string, save: GameSave) {
   localStorage.setItem(saveKey(username), JSON.stringify(save));
 }
 
+/**
+ * Load/write a save by an explicit storage id (verbatim, not lowercased). Used
+ * for Grudge accounts whose save is keyed by the stable user id (`grudge:<id>`)
+ * so a case-sensitive id never collides under lowercasing.
+ */
+export function loadSaveByKey(id: string): GameSave | null {
+  try {
+    const raw = localStorage.getItem(SAVE_PREFIX + id);
+    return raw ? (JSON.parse(raw) as GameSave) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSaveByKey(id: string, save: GameSave) {
+  localStorage.setItem(SAVE_PREFIX + id, JSON.stringify(save));
+}
+
 export function defaultPlayer(name: string): PlayerState {
   return {
     name,

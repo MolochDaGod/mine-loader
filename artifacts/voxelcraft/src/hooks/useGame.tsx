@@ -48,12 +48,26 @@ import {
   clearAccount,
   loadAccount,
   loadSave,
+  loadSaveByKey,
   newGameSave,
   saveAccount,
   writeSave,
+  writeSaveByKey,
 } from "@/lib/storage";
 import { emptyScene, normalizeScene, type SceneDoc } from "@/lib/editorTypes";
 import type { WorldFile } from "@/lib/worldShare";
+import {
+  clearGrudgeSession,
+  grudgeLogout,
+  type GrudgeSession,
+} from "@/lib/grudgeAuth";
+import { setAuthTokenGetter } from "@workspace/api-client-react";
+
+/** The localStorage save id for an account: Grudge accounts key by stable id
+ *  (`grudge:<id>`), offline accounts reproduce the legacy lowercased username. */
+function saveIdOf(account: AccountState): string {
+  return account.saveKey ?? account.username.toLowerCase();
+}
 
 interface GameContextValue {
   account: AccountState | null;
@@ -105,6 +119,9 @@ interface GameContextValue {
    *  live ammo authority. Persists synchronously in one transaction. */
   takeContainerLoot: (stacks: LootStack[]) => number;
   login: (username: string, guest: boolean, initialWorld?: WorldFile) => void;
+  /** Sign in with a verified Grudge ID session: keys the save by the stable
+   *  Grudge user id, migrating a legacy name-keyed save on first login. */
+  loginWithGrudge: (session: GrudgeSession, initialWorld?: WorldFile) => void;
   logout: () => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
   setWorld: (updater: (w: WorldState) => WorldState) => void;
@@ -126,7 +143,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [save, setSave] = useState<GameSave>(() => {
     const acct = loadAccount();
     const base = acct
-      ? (loadSave(acct.username) ?? newGameSave(acct.username))
+      ? (loadSaveByKey(saveIdOf(acct)) ?? newGameSave(acct.username))
       : newGameSave("Steve");
     return { ...base, scene: normalizeScene(base.scene) };
   });
@@ -146,7 +163,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setSave(merged);
       if (account) {
         const stamped = { ...merged, savedAt: Date.now() };
-        writeSave(account.username, stamped);
+        writeSaveByKey(saveIdOf(account), stamped);
         setLastSavedAt(stamped.savedAt);
       }
     },
@@ -157,7 +174,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     (next: GameSave) => {
       if (account) {
         const stamped = { ...next, savedAt: Date.now() };
-        writeSave(account.username, stamped);
+        writeSaveByKey(saveIdOf(account), stamped);
         setLastSavedAt(stamped.savedAt);
       }
     },
@@ -356,15 +373,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
-  const login = useCallback(
-    (username: string, guest: boolean, initialWorld?: WorldFile) => {
-      const acct: AccountState = { username, guest };
-      saveAccount(acct);
-      setAccount(acct);
-      const existing = loadSave(username);
-      const next = existing ?? newGameSave(username);
-      next.player.name = username;
-      next.scene = normalizeScene(next.scene);
+  // Apply a (possibly shared) initial world onto a save, in place.
+  const applyInitialWorld = useCallback(
+    (next: GameSave, initialWorld?: WorldFile) => {
       // Opening a shared world overrides the world params + authored scene so
       // the player drops straight into the creator's world.
       if (initialWorld) {
@@ -377,15 +388,77 @@ export function GameProvider({ children }: { children: ReactNode }) {
         };
         next.scene = normalizeScene(initialWorld.scene);
       }
-      setSave(next);
-      writeSave(username, { ...next, savedAt: Date.now() });
-      setLastSavedAt(Date.now());
     },
     [],
   );
 
+  const login = useCallback(
+    (username: string, guest: boolean, initialWorld?: WorldFile) => {
+      const acct: AccountState = {
+        username,
+        guest,
+        saveKey: username.toLowerCase(),
+      };
+      saveAccount(acct);
+      setAccount(acct);
+      const existing = loadSaveByKey(saveIdOf(acct));
+      const next = existing ?? newGameSave(username);
+      next.player.name = username;
+      next.scene = normalizeScene(next.scene);
+      applyInitialWorld(next, initialWorld);
+      saveRef.current = next;
+      setSave(next);
+      writeSaveByKey(saveIdOf(acct), { ...next, savedAt: Date.now() });
+      setLastSavedAt(Date.now());
+    },
+    [applyInitialWorld],
+  );
+
+  const loginWithGrudge = useCallback(
+    (session: GrudgeSession, initialWorld?: WorldFile) => {
+      const { user, sessionToken } = session;
+      const displayName = user.displayName || user.username || "Player";
+      const saveKey = `grudge:${user.id}`;
+      const acct: AccountState = {
+        username: displayName,
+        guest: false,
+        id: user.id,
+        grudgeId: user.grudgeId ?? null,
+        sessionToken: sessionToken ?? undefined,
+        saveKey,
+      };
+      saveAccount(acct);
+      setAccount(acct);
+
+      // Prefer the Grudge-keyed save; on first login adopt any legacy save that
+      // was keyed by the player's name so no progress is lost.
+      let existing = loadSaveByKey(saveKey);
+      if (!existing) {
+        existing =
+          (user.username ? loadSave(user.username) : null) ??
+          loadSave(displayName);
+      }
+      const next = existing ?? newGameSave(displayName);
+      next.player.name = displayName;
+      next.scene = normalizeScene(next.scene);
+      applyInitialWorld(next, initialWorld);
+      saveRef.current = next;
+      setSave(next);
+      writeSaveByKey(saveKey, { ...next, savedAt: Date.now() });
+      setLastSavedAt(Date.now());
+    },
+    [applyInitialWorld],
+  );
+
   const logout = useCallback(() => {
-    if (account) writeSave(account.username, { ...saveRef.current, savedAt: Date.now() });
+    if (account) {
+      writeSaveByKey(saveIdOf(account), {
+        ...saveRef.current,
+        savedAt: Date.now(),
+      });
+      if (account.sessionToken) void grudgeLogout(account.sessionToken);
+    }
+    clearGrudgeSession();
     clearAccount();
     setAccount(null);
   }, [account]);
@@ -411,7 +484,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setSave(merged);
       if (account) {
         const stamped = { ...merged, savedAt: Date.now() };
-        writeSave(account.username, stamped);
+        writeSaveByKey(saveIdOf(account), stamped);
         setLastSavedAt(stamped.savedAt);
       }
     },
@@ -431,7 +504,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setSave(merged);
       if (account) {
         const stamped = { ...merged, savedAt: Date.now() };
-        writeSave(account.username, stamped);
+        writeSaveByKey(saveIdOf(account), stamped);
         setLastSavedAt(stamped.savedAt);
       }
     },
@@ -464,6 +537,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(t);
   }, [account, persist]);
 
+  // Attach the Grudge session token as a bearer on all API calls so the server
+  // can identify the player. Cleared when there's no authenticated session.
+  useEffect(() => {
+    const token = account?.sessionToken ?? null;
+    setAuthTokenGetter(token ? () => token : null);
+    return () => setAuthTokenGetter(null);
+  }, [account?.sessionToken]);
+
   const value = useMemo<GameContextValue>(
     () => ({
       account,
@@ -491,6 +572,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       craftGrid,
       takeContainerLoot,
       login,
+      loginWithGrudge,
       logout,
       setPlayer,
       setWorld,
@@ -502,7 +584,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       saveGame,
     }),
-    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

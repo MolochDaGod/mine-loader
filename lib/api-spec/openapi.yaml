@@ -16,7 +16,30 @@ tags:
     description: Shared world storage
   - name: definitions
     description: Game definitions / codex reference
+  - name: auth
+    description: Authenticated player identity
 paths:
+  /me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Current authenticated player
+      description: >-
+        Returns the server-side profile of the player identified by the bearer
+        Grudge session token. Upserts the profile on first authenticated call.
+      responses:
+        "200":
+          description: The authenticated player's profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerProfile"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /healthz:
     get:
       operationId: healthCheck
@@ -299,6 +322,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DefinitionEntry"
+    PlayerProfile:
+      type: object
+      required: [id, displayName]
+      properties:
+        id:
+          type: string
+        grudgeId:
+          type: string
+          nullable: true
+        username:
+          type: string
+          nullable: true
+        displayName:
+          type: string
     ApiErrorResponse:
       type: object
       required: [error]

@@ -99,6 +99,13 @@ export interface DefinitionCategoryResponse {
   entries: DefinitionEntry[];
 }
 
+export interface PlayerProfile {
+  id: string;
+  grudgeId?: string | null;
+  username?: string | null;
+  displayName: string;
+}
+
 export interface ApiErrorResponse {
   error: string;
 }
