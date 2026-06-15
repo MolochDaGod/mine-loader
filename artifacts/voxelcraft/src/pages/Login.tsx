@@ -130,10 +130,10 @@ export default function Login() {
         <div className="mb-6 text-center">
           <div className="mb-2 text-5xl">🧊</div>
           <h1 className="font-mono text-3xl font-black uppercase tracking-tight text-foreground">
-            Voxel Realms
+            Grudox Realms
           </h1>
           <p className="mt-1 font-mono text-xs uppercase tracking-[0.3em] text-accent">
-            Puter Edition
+            Racalvin The Pirate King
           </p>
         </div>
 
