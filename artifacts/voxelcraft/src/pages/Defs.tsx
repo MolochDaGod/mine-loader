@@ -8,9 +8,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ItemCatalog } from "@/components/ItemCatalog";
+import { BlockCatalog } from "@/components/BlockCatalog";
 import { ITEM_CATALOG } from "@/lib/itemCatalog";
+import { BLOCK_CATALOG } from "@/lib/blockCatalogData";
 
-type CodexView = "mechanics" | "catalog";
+type CodexView = "mechanics" | "catalog" | "blocks";
 
 /**
  * In-game "Definitions / Codex" reference. Two views:
@@ -92,13 +94,28 @@ export default function Defs() {
             🧰 Catalog
             <span className="ml-1 opacity-60">({ITEM_CATALOG.length})</span>
           </button>
+          <button
+            onClick={() => setView("blocks")}
+            className={`btn-pop px-3 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide ${
+              view === "blocks"
+                ? "btn-pop-active bg-primary text-primary-foreground"
+                : "text-foreground hover:bg-muted"
+            }`}
+          >
+            🧱 Blocks
+            <span className="ml-1 opacity-60">({BLOCK_CATALOG.length})</span>
+          </button>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
-              view === "catalog" ? "Search catalog…" : "Search definitions…"
+              view === "catalog"
+                ? "Search catalog…"
+                : view === "blocks"
+                  ? "Search blocks…"
+                  : "Search definitions…"
             }
             className="h-9 w-44 font-mono text-xs sm:w-64"
           />
@@ -116,6 +133,10 @@ export default function Defs() {
       {view === "catalog" ? (
         <div className="relative z-10 flex flex-1 flex-col p-4">
           <ItemCatalog query={query} />
+        </div>
+      ) : view === "blocks" ? (
+        <div className="relative z-10 flex flex-1 flex-col p-4">
+          <BlockCatalog query={query} />
         </div>
       ) : (
       <div className="relative z-10 flex flex-1 flex-col gap-4 p-4 lg:flex-row">

@@ -4,6 +4,7 @@ import { CharacterAnimator } from "./characterAnimator";
 import {
   rollChestLoot,
   rollBlockDrops,
+  blockMineHits,
   reduceDamageByDefense,
   type LootStack,
 } from "./items";
@@ -921,6 +922,10 @@ export class VoxelEngine {
     | ((x: number, y: number, z: number) => string | null)
     | null = null;
   private tileMeshes = new Map<string, THREE.Group>();
+  // Mining progress for hardness-gated blocks: accumulates swings on a single
+  // cell; resets when the player targets a different cell. Catalog blocks need
+  // `blockMineHits()` swings before they break.
+  private mineProgress: { key: string; hits: number } | null = null;
 
   private authoredGroup: THREE.Group | null = null; // authored props + npcs
   private gizmoGroup: THREE.Group | null = null; // colliders / triggers / paths
@@ -7452,6 +7457,27 @@ export class VoxelEngine {
     if (y < WORLD_FLOOR + 1) return false; // never carve the bedrock floor away
     const type = this.getBlockFn(x, y, z);
     if (!type) return false;
+    // Hardness gate: harder (catalog) blocks take several swings to break. We
+    // track progress on the targeted cell and reset it the moment the player
+    // aims at any other block (even a 1-hit one), so partial mining never
+    // carries between blocks.
+    const key = `${x},${y},${z}`;
+    if (this.mineProgress && this.mineProgress.key !== key) {
+      this.mineProgress = null;
+    }
+    const required = blockMineHits(type);
+    if (required > 1) {
+      if (!this.mineProgress) {
+        this.mineProgress = { key, hits: 0 };
+      }
+      this.mineProgress.hits += 1;
+      if (this.mineProgress.hits < required) {
+        // a chip, not a break: spark some feedback and keep the block in place
+        this.spawnHitFx(x + 0.5, y + 0.5, z + 0.5, 0.3);
+        return true;
+      }
+      this.mineProgress = null;
+    }
     this.mutateCell(x, y, z, null);
     for (const [tox, toz] of this.tileOriginsForCell(x, z))
       this.remeshTile(tox, toz);

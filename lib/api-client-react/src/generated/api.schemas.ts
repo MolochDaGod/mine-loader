@@ -137,7 +137,113 @@ export interface PlayerProfile {
   displayName: string;
 }
 
+export interface BlockDrop {
+  item: string;
+  min: number;
+  max: number;
+  chance: number;
+}
+
+export interface BlockStats {
+  hardness: number;
+  blastResistance: number;
+  luminance: number;
+  toolTier: string;
+  stackSize: number;
+  mass: number;
+  flammable: boolean;
+}
+
+export interface BlockResources {
+  drops: BlockDrop[];
+  smeltsTo?: string | null;
+  usedFor: string[];
+}
+
+export interface BlockRpg {
+  rarity: string;
+  value: number;
+  role: string;
+  xp: number;
+}
+
+export interface BlockMission {
+  objective: string;
+  questHook: string;
+  target: number;
+}
+
+export interface BlockEditor {
+  placeable: boolean;
+  solid: boolean;
+  collision: boolean;
+  group: string;
+  rotatable: boolean;
+}
+
+export interface BlockMultiplayer {
+  synced: boolean;
+  authority: string;
+  interactable: boolean;
+  shared: boolean;
+}
+
+export interface BlockUi {
+  icon: string;
+  tint: string;
+  category: string;
+}
+
+export interface BlockCustomCode {
+  hook: string;
+  handler: string;
+  note: string;
+}
+
+export interface BlockDef {
+  /** Stable uuid (v5) */
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  summary: string;
+  job: string;
+  /** R2 object key, e.g. block-icons/iron-vein.png */
+  imageKey: string;
+  /** Fully-qualified CDN URL for the block image */
+  imageUrl: string;
+  stats: BlockStats;
+  resources: BlockResources;
+  rpg: BlockRpg;
+  mission: BlockMission;
+  editor: BlockEditor;
+  multiplayer: BlockMultiplayer;
+  ui: BlockUi;
+  customCode: BlockCustomCode;
+  tags: string[];
+}
+
+export interface BlocksResponse {
+  blocks: BlockDef[];
+  total: number;
+  categories: string[];
+  roles: string[];
+  rarities: string[];
+}
+
 export interface ApiErrorResponse {
   error: string;
 }
+
+export type GetBlocksParams = {
+category?: string;
+role?: string;
+rarity?: string;
+q?: string;
+/**
+ * @minimum 1
+ * @maximum 500
+ */
+limit?: number;
+};
 

@@ -304,6 +304,75 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /blocks:
+    get:
+      operationId: getBlocks
+      tags: [blocks]
+      summary: List catalog blocks
+      description: >-
+        Returns catalog block definitions (with CDN image URLs and rich
+        metadata), optionally filtered by category, role, rarity, or a free-text
+        query, plus the distinct facet values for building filter UIs.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: rarity
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+      responses:
+        "200":
+          description: The matching blocks plus facet metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlocksResponse"
+  /blocks/{slug}:
+    get:
+      operationId: getBlock
+      tags: [blocks]
+      summary: A single catalog block
+      description: Returns one catalog block by its slug (e.g. "iron-vein")
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The block
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockDef"
+        "404":
+          description: Unknown block
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -510,6 +579,201 @@ components:
           nullable: true
         displayName:
           type: string
+    BlockDrop:
+      type: object
+      required: [item, min, max, chance]
+      properties:
+        item:
+          type: string
+        min:
+          type: number
+        max:
+          type: number
+        chance:
+          type: number
+    BlockStats:
+      type: object
+      required: [hardness, blastResistance, luminance, toolTier, stackSize, mass, flammable]
+      properties:
+        hardness:
+          type: number
+        blastResistance:
+          type: number
+        luminance:
+          type: integer
+        toolTier:
+          type: string
+        stackSize:
+          type: integer
+        mass:
+          type: number
+        flammable:
+          type: boolean
+    BlockResources:
+      type: object
+      required: [drops, usedFor]
+      properties:
+        drops:
+          type: array
+          items:
+            $ref: "#/components/schemas/BlockDrop"
+        smeltsTo:
+          type: string
+          nullable: true
+        usedFor:
+          type: array
+          items:
+            type: string
+    BlockRpg:
+      type: object
+      required: [rarity, value, role, xp]
+      properties:
+        rarity:
+          type: string
+        value:
+          type: integer
+        role:
+          type: string
+        xp:
+          type: integer
+    BlockMission:
+      type: object
+      required: [objective, questHook, target]
+      properties:
+        objective:
+          type: string
+        questHook:
+          type: string
+        target:
+          type: integer
+    BlockEditor:
+      type: object
+      required: [placeable, solid, collision, group, rotatable]
+      properties:
+        placeable:
+          type: boolean
+        solid:
+          type: boolean
+        collision:
+          type: boolean
+        group:
+          type: string
+        rotatable:
+          type: boolean
+    BlockMultiplayer:
+      type: object
+      required: [synced, authority, interactable, shared]
+      properties:
+        synced:
+          type: boolean
+        authority:
+          type: string
+        interactable:
+          type: boolean
+        shared:
+          type: boolean
+    BlockUi:
+      type: object
+      required: [icon, tint, category]
+      properties:
+        icon:
+          type: string
+        tint:
+          type: string
+        category:
+          type: string
+    BlockCustomCode:
+      type: object
+      required: [hook, handler, note]
+      properties:
+        hook:
+          type: string
+        handler:
+          type: string
+        note:
+          type: string
+    BlockDef:
+      type: object
+      required:
+        - id
+        - slug
+        - name
+        - category
+        - summary
+        - job
+        - imageKey
+        - imageUrl
+        - stats
+        - resources
+        - rpg
+        - mission
+        - editor
+        - multiplayer
+        - ui
+        - customCode
+        - tags
+      properties:
+        id:
+          type: string
+          description: Stable uuid (v5)
+        slug:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        summary:
+          type: string
+        job:
+          type: string
+        imageKey:
+          type: string
+          description: R2 object key, e.g. block-icons/iron-vein.png
+        imageUrl:
+          type: string
+          description: Fully-qualified CDN URL for the block image
+        stats:
+          $ref: "#/components/schemas/BlockStats"
+        resources:
+          $ref: "#/components/schemas/BlockResources"
+        rpg:
+          $ref: "#/components/schemas/BlockRpg"
+        mission:
+          $ref: "#/components/schemas/BlockMission"
+        editor:
+          $ref: "#/components/schemas/BlockEditor"
+        multiplayer:
+          $ref: "#/components/schemas/BlockMultiplayer"
+        ui:
+          $ref: "#/components/schemas/BlockUi"
+        customCode:
+          $ref: "#/components/schemas/BlockCustomCode"
+        tags:
+          type: array
+          items:
+            type: string
+    BlocksResponse:
+      type: object
+      required: [blocks, total, categories, roles, rarities]
+      properties:
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/BlockDef"
+        total:
+          type: integer
+        categories:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
+        rarities:
+          type: array
+          items:
+            type: string
     ApiErrorResponse:
       type: object
       required: [error]

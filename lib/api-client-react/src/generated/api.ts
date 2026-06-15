@@ -21,10 +21,13 @@ import type {
 
 import type {
   ApiErrorResponse,
+  BlockDef,
+  BlocksResponse,
   CreateWorldInput,
   DefinitionCategoriesResponse,
   DefinitionCategoryResponse,
   DefinitionsResponse,
+  GetBlocksParams,
   HealthStatus,
   InviteReply,
   JoinWorldInput,
@@ -943,6 +946,169 @@ export function useGetDefinitionsByCategory<TData = Awaited<ReturnType<typeof ge
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetDefinitionsByCategoryQueryOptions(category,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetBlocksUrl = (params?: GetBlocksParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/blocks?${stringifiedParams}` : `/api/blocks`
+}
+
+/**
+ * Returns catalog block definitions (with CDN image URLs and rich metadata), optionally filtered by category, role, rarity, or a free-text query, plus the distinct facet values for building filter UIs.
+ * @summary List catalog blocks
+ */
+export const getBlocks = async (params?: GetBlocksParams, options?: RequestInit): Promise<BlocksResponse> => {
+
+  return customFetch<BlocksResponse>(getGetBlocksUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlocksQueryKey = (params?: GetBlocksParams,) => {
+    return [
+    `/api/blocks`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetBlocksQueryOptions = <TData = Awaited<ReturnType<typeof getBlocks>>, TError = ErrorType<unknown>>(params?: GetBlocksParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getBlocks>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlocksQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlocks>>> = ({ signal }) => getBlocks(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlocks>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetBlocksQueryResult = NonNullable<Awaited<ReturnType<typeof getBlocks>>>
+export type GetBlocksQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary List catalog blocks
+ */
+
+export function useGetBlocks<TData = Awaited<ReturnType<typeof getBlocks>>, TError = ErrorType<unknown>>(
+ params?: GetBlocksParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getBlocks>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetBlocksQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetBlockUrl = (slug: string,) => {
+
+
+
+
+  return `/api/blocks/${slug}`
+}
+
+/**
+ * Returns one catalog block by its slug (e.g. "iron-vein")
+ * @summary A single catalog block
+ */
+export const getBlock = async (slug: string, options?: RequestInit): Promise<BlockDef> => {
+
+  return customFetch<BlockDef>(getGetBlockUrl(slug),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlockQueryKey = (slug: string,) => {
+    return [
+    `/api/blocks/${slug}`
+    ] as const;
+    }
+
+
+export const getGetBlockQueryOptions = <TData = Awaited<ReturnType<typeof getBlock>>, TError = ErrorType<ApiErrorResponse>>(slug: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getBlock>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlockQueryKey(slug);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlock>>> = ({ signal }) => getBlock(slug, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(slug), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlock>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetBlockQueryResult = NonNullable<Awaited<ReturnType<typeof getBlock>>>
+export type GetBlockQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary A single catalog block
+ */
+
+export function useGetBlock<TData = Awaited<ReturnType<typeof getBlock>>, TError = ErrorType<ApiErrorResponse>>(
+ slug: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getBlock>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetBlockQueryOptions(slug,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

@@ -7,6 +7,17 @@
  */
 
 export * from './apiErrorResponse';
+export * from './blockCustomCode';
+export * from './blockDef';
+export * from './blockDrop';
+export * from './blockEditor';
+export * from './blockMission';
+export * from './blockMultiplayer';
+export * from './blockResources';
+export * from './blockRpg';
+export * from './blocksResponse';
+export * from './blockStats';
+export * from './blockUi';
 export * from './createWorldInput';
 export * from './definitionCategoriesResponse';
 export * from './definitionCategoryMeta';
@@ -14,6 +25,7 @@ export * from './definitionCategoryResponse';
 export * from './definitionEntry';
 export * from './definitionProperty';
 export * from './definitionsResponse';
+export * from './getBlocksParams';
 export * from './healthStatus';
 export * from './inviteReply';
 export * from './joinWorldInput';

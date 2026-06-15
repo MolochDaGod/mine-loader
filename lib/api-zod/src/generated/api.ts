@@ -234,3 +234,165 @@ export const GetDefinitionsByCategoryResponse = zod.object({
 })
 
 
+/**
+ * Returns catalog block definitions (with CDN image URLs and rich metadata), optionally filtered by category, role, rarity, or a free-text query, plus the distinct facet values for building filter UIs.
+ * @summary List catalog blocks
+ */
+export const getBlocksQueryLimitMax = 500;
+
+
+
+export const GetBlocksQueryParams = zod.object({
+  "category": zod.coerce.string().optional(),
+  "role": zod.coerce.string().optional(),
+  "rarity": zod.coerce.string().optional(),
+  "q": zod.coerce.string().optional(),
+  "limit": zod.coerce.number().min(1).max(getBlocksQueryLimitMax).optional()
+})
+
+export const GetBlocksResponse = zod.object({
+  "blocks": zod.array(zod.object({
+  "id": zod.string().describe('Stable uuid (v5)'),
+  "slug": zod.string(),
+  "name": zod.string(),
+  "category": zod.string(),
+  "summary": zod.string(),
+  "job": zod.string(),
+  "imageKey": zod.string().describe('R2 object key, e.g. block-icons\/iron-vein.png'),
+  "imageUrl": zod.string().describe('Fully-qualified CDN URL for the block image'),
+  "stats": zod.object({
+  "hardness": zod.number(),
+  "blastResistance": zod.number(),
+  "luminance": zod.number(),
+  "toolTier": zod.string(),
+  "stackSize": zod.number(),
+  "mass": zod.number(),
+  "flammable": zod.boolean()
+}),
+  "resources": zod.object({
+  "drops": zod.array(zod.object({
+  "item": zod.string(),
+  "min": zod.number(),
+  "max": zod.number(),
+  "chance": zod.number()
+})),
+  "smeltsTo": zod.string().nullish(),
+  "usedFor": zod.array(zod.string())
+}),
+  "rpg": zod.object({
+  "rarity": zod.string(),
+  "value": zod.number(),
+  "role": zod.string(),
+  "xp": zod.number()
+}),
+  "mission": zod.object({
+  "objective": zod.string(),
+  "questHook": zod.string(),
+  "target": zod.number()
+}),
+  "editor": zod.object({
+  "placeable": zod.boolean(),
+  "solid": zod.boolean(),
+  "collision": zod.boolean(),
+  "group": zod.string(),
+  "rotatable": zod.boolean()
+}),
+  "multiplayer": zod.object({
+  "synced": zod.boolean(),
+  "authority": zod.string(),
+  "interactable": zod.boolean(),
+  "shared": zod.boolean()
+}),
+  "ui": zod.object({
+  "icon": zod.string(),
+  "tint": zod.string(),
+  "category": zod.string()
+}),
+  "customCode": zod.object({
+  "hook": zod.string(),
+  "handler": zod.string(),
+  "note": zod.string()
+}),
+  "tags": zod.array(zod.string())
+})),
+  "total": zod.number(),
+  "categories": zod.array(zod.string()),
+  "roles": zod.array(zod.string()),
+  "rarities": zod.array(zod.string())
+})
+
+
+/**
+ * Returns one catalog block by its slug (e.g. "iron-vein")
+ * @summary A single catalog block
+ */
+export const GetBlockParams = zod.object({
+  "slug": zod.coerce.string()
+})
+
+export const GetBlockResponse = zod.object({
+  "id": zod.string().describe('Stable uuid (v5)'),
+  "slug": zod.string(),
+  "name": zod.string(),
+  "category": zod.string(),
+  "summary": zod.string(),
+  "job": zod.string(),
+  "imageKey": zod.string().describe('R2 object key, e.g. block-icons\/iron-vein.png'),
+  "imageUrl": zod.string().describe('Fully-qualified CDN URL for the block image'),
+  "stats": zod.object({
+  "hardness": zod.number(),
+  "blastResistance": zod.number(),
+  "luminance": zod.number(),
+  "toolTier": zod.string(),
+  "stackSize": zod.number(),
+  "mass": zod.number(),
+  "flammable": zod.boolean()
+}),
+  "resources": zod.object({
+  "drops": zod.array(zod.object({
+  "item": zod.string(),
+  "min": zod.number(),
+  "max": zod.number(),
+  "chance": zod.number()
+})),
+  "smeltsTo": zod.string().nullish(),
+  "usedFor": zod.array(zod.string())
+}),
+  "rpg": zod.object({
+  "rarity": zod.string(),
+  "value": zod.number(),
+  "role": zod.string(),
+  "xp": zod.number()
+}),
+  "mission": zod.object({
+  "objective": zod.string(),
+  "questHook": zod.string(),
+  "target": zod.number()
+}),
+  "editor": zod.object({
+  "placeable": zod.boolean(),
+  "solid": zod.boolean(),
+  "collision": zod.boolean(),
+  "group": zod.string(),
+  "rotatable": zod.boolean()
+}),
+  "multiplayer": zod.object({
+  "synced": zod.boolean(),
+  "authority": zod.string(),
+  "interactable": zod.boolean(),
+  "shared": zod.boolean()
+}),
+  "ui": zod.object({
+  "icon": zod.string(),
+  "tint": zod.string(),
+  "category": zod.string()
+}),
+  "customCode": zod.object({
+  "hook": zod.string(),
+  "handler": zod.string(),
+  "note": zod.string()
+}),
+  "tags": zod.array(zod.string())
+})
+
+

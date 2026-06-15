@@ -9,9 +9,11 @@ import {
   reduceDamageByDefense,
   materialItem,
   rollBlockDrops,
+  blockMineHits,
   BLOCK_DROPS,
   MATERIALS,
 } from "./items";
+import { BLOCK_META_LIST, blockMeta } from "./blockCatalogMeta";
 import type { ArmorSlot, InventoryItem } from "./gameTypes";
 
 describe("isRangedItem", () => {
@@ -184,6 +186,68 @@ describe("rollBlockDrops", () => {
         expect(d.min).toBeGreaterThanOrEqual(1);
         expect(d.max).toBeGreaterThanOrEqual(d.min);
       }
+    }
+  });
+});
+
+describe("rollBlockDrops (catalog blocks)", () => {
+  const sample = BLOCK_META_LIST[0];
+
+  it("has a catalog to test against", () => {
+    expect(BLOCK_META_LIST.length).toBe(250);
+    expect(sample).toBeDefined();
+  });
+
+  it("returns [] for an unknown cat: id", () => {
+    expect(rollBlockDrops("cat:__does_not_exist__")).toEqual([]);
+  });
+
+  it("self-drops the catalog block on a lucky roll (rng=0 passes every chance)", () => {
+    const meta = blockMeta(`cat:${sample.id}`)!;
+    expect(meta).toBeDefined();
+    const ids = rollBlockDrops(`cat:${sample.id}`, () => 0).map((s) => s.id);
+    // Every authored drop fires when rng()=0 (< every chance), and the block's
+    // own self-drop is guaranteed, so it must appear in the output.
+    const selfDrop = meta.resources.drops.find((d) => d.item === `cat:${sample.id}`);
+    expect(selfDrop).toBeDefined();
+    expect(ids).toContain(`cat:${sample.id}`);
+  });
+
+  it("drops nothing extra when every chance gate fails (rng≈1)", () => {
+    // rng()=0.999 fails any chance<1 gate; only guaranteed (chance 1) drops survive.
+    const meta = blockMeta(`cat:${sample.id}`)!;
+    const guaranteed = meta.resources.drops.filter((d) => d.chance >= 1).length;
+    const drops = rollBlockDrops(`cat:${sample.id}`, () => 0.999);
+    expect(drops.length).toBe(guaranteed);
+  });
+
+  it("every catalog drop has a sane chance/min/max", () => {
+    for (const meta of BLOCK_META_LIST) {
+      for (const d of meta.resources.drops) {
+        expect(d.chance, `${meta.id} drop ${d.item}`).toBeGreaterThan(0);
+        expect(d.chance).toBeLessThanOrEqual(1);
+        expect(d.min).toBeGreaterThanOrEqual(0);
+        expect(d.max).toBeGreaterThanOrEqual(d.min);
+      }
+    }
+  });
+});
+
+describe("blockMineHits", () => {
+  it("is 1 for terrain / blocks without metadata", () => {
+    expect(blockMineHits("dirt")).toBe(1);
+    expect(blockMineHits("stone")).toBe(1);
+    expect(blockMineHits("cat:__does_not_exist__")).toBe(1);
+  });
+
+  it("scales 1..4 with authored hardness for every catalog block", () => {
+    for (const meta of BLOCK_META_LIST) {
+      const hits = blockMineHits(`cat:${meta.id}`);
+      expect(hits, `${meta.id}`).toBeGreaterThanOrEqual(1);
+      expect(hits).toBeLessThanOrEqual(4);
+      expect(hits).toBe(
+        Math.min(4, Math.max(1, Math.round(meta.stats.hardness / 2))),
+      );
     }
   });
 });

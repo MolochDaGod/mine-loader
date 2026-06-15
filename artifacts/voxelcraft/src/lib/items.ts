@@ -1,4 +1,5 @@
 import type { InventoryItem } from "./gameTypes";
+import { blockMeta } from "./blockCatalogMeta";
 
 /** Tool/weapon items backed by 3D models (modelLibrary TOOLS keys). The emoji
  *  is the fallback icon when WebGL can't render the model thumbnail. */
@@ -334,13 +335,55 @@ export const BLOCK_DROPS: Record<string, BlockDrop[]> = {
   sand: [{ id: "sand", chance: 1, min: 1, max: 1 }],
 };
 
+/** Turn a slug into a human-readable Title Case label (fallback display name
+ *  for catalog drops with no MATERIALS entry). */
+function humanize(slug: string): string {
+  return slug
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+/** Resolve a drop id (a `cat:<id>` catalog block, a MATERIALS key, or an
+ *  unknown flavor material) into a displayable LootStack. Catalog blocks keep
+ *  their `cat:` id so they fold into inventory and place via GameIcon. */
+function lootStackFor(id: string, count: number): LootStack {
+  if (id.startsWith("cat:")) {
+    const meta = blockMeta(id);
+    return {
+      id,
+      name: meta?.name ?? humanize(id.slice(4)),
+      emoji: "🧱",
+      count,
+    };
+  }
+  const m = MATERIALS[id] ?? { name: humanize(id), emoji: "📦" };
+  return { id, name: m.name, emoji: m.emoji, count };
+}
+
 /** Roll the materials dropped by breaking `blockType`. Pure: accepts an optional
  *  rng (defaults to Math.random) so tests can pin the outcome. Returns the
- *  LootStacks to fold into the inventory — empty when the block drops nothing. */
+ *  LootStacks to fold into the inventory — empty when the block drops nothing.
+ *  Catalog blocks (`cat:<id>`) roll their authored metadata drop table (the
+ *  block itself plus flavour materials); terrain blocks use BLOCK_DROPS. */
 export function rollBlockDrops(
   blockType: string,
   rng: () => number = Math.random,
 ): LootStack[] {
+  if (blockType.startsWith("cat:")) {
+    const meta = blockMeta(blockType);
+    if (!meta) return [];
+    const out: LootStack[] = [];
+    for (const d of meta.resources.drops) {
+      if (rng() >= d.chance) continue;
+      const span = Math.max(0, d.max - d.min);
+      const count = d.min + Math.floor(rng() * (span + 1));
+      if (count <= 0) continue;
+      out.push(lootStackFor(d.item, count));
+    }
+    return out;
+  }
   const table = BLOCK_DROPS[blockType];
   if (!table) return [];
   const out: LootStack[] = [];
@@ -349,10 +392,18 @@ export function rollBlockDrops(
     const span = Math.max(0, d.max - d.min);
     const count = d.min + Math.floor(rng() * (span + 1));
     if (count <= 0) continue;
-    const m = MATERIALS[d.id] ?? { name: d.id, emoji: "📦" };
-    out.push({ id: d.id, name: m.name, emoji: m.emoji, count });
+    out.push(lootStackFor(d.id, count));
   }
   return out;
+}
+
+/** How many mining swings a block needs before it breaks, derived from its
+ *  authored hardness. Terrain and any block without metadata break in one hit;
+ *  catalog blocks scale 1..4 hits with hardness so denser blocks mine slower. */
+export function blockMineHits(blockType: string): number {
+  const meta = blockMeta(blockType);
+  if (!meta) return 1;
+  return Math.min(4, Math.max(1, Math.round(meta.stats.hardness / 2)));
 }
 
 /** Roll the contents of a chest. Dungeon chests yield more bolts, more stacks,
