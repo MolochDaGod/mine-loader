@@ -1,6 +1,7 @@
 - [Voxel underground realm](voxel-underground.md) — negative-Y world (bedrock floor, lava, dungeons, Y-pinned foes) plumbing rules + fluid/camera invariants.
 - [Voxel crossbow ammo](voxel-ammo.md) — bolts are real inventory; engine is play-time authority, seeded via setAmmo before setMode, mirrored back via onCombat; no passive regen.
 - [Voxel audio + impact FX](voxel-audio-fx.md) — synth WebAudio (resume in enterPlay) + particle/flash FX; damageFoe is the single hit-reaction hook for all damage sources.
+- [Voxel asset onboarding](voxel-asset-onboarding.md) — optimize_models.mjs (meshopt, NOT Draco) onboards GLBs; which catalog (ANIMALS/CREATURES/PROPS/TOOLS) auto-wires what.
 - [Voxel block catalog](voxel-block-catalog.md) — one offline generator feeds blockCatalogMeta.ts + DB seed + /api/blocks; regenerate ⇒ must re-seed DB; icons from R2; engine drops/hardness from blockMeta.
 - [Voxel instanced scatter props](voxel-instancing.md) — InstancedMesh batching for bulk static props: frustumCulled=false, matrix must mirror clone path, rng() ordering, dispose only instance buffers.
 - [Voxel true-aim crosshair](voxel-true-aim.md) — aim must ray from the CAMERA through screen-center to the real hit (crosshairTarget), then fire eye→target; fixes third-person parallax.

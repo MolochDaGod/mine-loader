@@ -1,7 +1,11 @@
 import { Router, type IRouter } from "express";
 import { asc } from "drizzle-orm";
 import { db, blocksTable, type Block } from "@workspace/db";
-import { GetBlocksResponse, GetBlockResponse } from "@workspace/api-zod";
+import {
+  GetBlocksResponse,
+  GetBlockResponse,
+  GetBlocksQueryParams,
+} from "@workspace/api-zod";
 
 const router: IRouter = Router();
 
@@ -77,18 +81,24 @@ router.get("/blocks", async (req, res) => {
     return;
   }
 
+  // Validate query params against the generated contract Zod schema (coerces +
+  // bounds `limit`). Bad input → clean 400 instead of a silent ignore.
+  const parsed = GetBlocksQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid query parameters" });
+    return;
+  }
+
   const rows = await loadAll();
   const categories = [...new Set(rows.map((r) => r.category))].sort();
   const roles = [...new Set(rows.map((r) => r.role))].sort();
   const rarities = [...new Set(rows.map((r) => r.rarity))].sort();
 
-  const category = typeof req.query.category === "string" ? req.query.category : undefined;
-  const role = typeof req.query.role === "string" ? req.query.role : undefined;
-  const rarity = typeof req.query.rarity === "string" ? req.query.rarity : undefined;
-  const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : undefined;
-  const limitRaw = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
-  const limit =
-    limitRaw && Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 500) : undefined;
+  const category = parsed.data.category;
+  const role = parsed.data.role;
+  const rarity = parsed.data.rarity;
+  const q = parsed.data.q?.trim().toLowerCase() || undefined;
+  const limit = parsed.data.limit;
 
   let filtered = rows;
   if (category) filtered = filtered.filter((r) => r.category === category);

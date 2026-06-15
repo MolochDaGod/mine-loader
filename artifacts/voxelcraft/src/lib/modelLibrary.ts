@@ -3,6 +3,7 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { loadEpicFight } from "./epicFightLoader";
 
@@ -111,6 +112,18 @@ export const PROPS: ModelDef[] = [
   // decorative GLB props (self-contained, embedded textures)
   { key: "bear_trap", kind: "prop", format: "glb", dir: "props", file: "bear_trap.glb", targetHeight: 0.7 },
   { key: "meteor", kind: "prop", format: "glb", dir: "props", file: "meteor.glb", targetHeight: 2.5 },
+
+  // onboarded crafting stations / functional props (meshopt-compressed GLB,
+  // built by scripts/optimize_models.mjs). Editor-placeable (not auto-scattered).
+  { key: "blast_furnace", kind: "prop", format: "glb", dir: "stations", file: "blast_furnace.glb", targetHeight: 2.4 },
+  { key: "antique_loom", kind: "prop", format: "glb", dir: "stations", file: "antique_loom.glb", targetHeight: 1.8 },
+  { key: "dwarven_minecart", kind: "prop", format: "glb", dir: "stations", file: "dwarven_minecart.glb", targetHeight: 1.6 },
+  { key: "campfire", kind: "prop", format: "glb", dir: "stations", file: "campfire.glb", targetHeight: 0.8 },
+  { key: "torch", kind: "prop", format: "glb", dir: "stations", file: "torch.glb", targetHeight: 1.2 },
+  // onboarded hero structures — editor-placeable landmark builds
+  { key: "forest_villa", kind: "prop", format: "glb", dir: "structures", file: "forest_villa.glb", targetHeight: 12 },
+  { key: "wood_shop", kind: "prop", format: "glb", dir: "structures", file: "wood_shop.glb", targetHeight: 10 },
+  { key: "pyramid", kind: "prop", format: "glb", dir: "structures", file: "pyramid.glb", targetHeight: 14 },
 ];
 
 /* Animated GLB animals (skeletal; carry Walk/Idle/Run/... clips). Placed as
@@ -129,6 +142,11 @@ export const ANIMALS: ModelDef[] = [
   { key: "crocodile", kind: "animal", format: "glb", dir: "animals", file: "Crocodile.glb", targetHeight: 0.8 },
   { key: "rhino", kind: "animal", format: "glb", dir: "animals", file: "Rhinoceros.glb", targetHeight: 1.9 },
   { key: "owl", kind: "animal", format: "glb", dir: "animals", file: "Owl.glb", targetHeight: 0.7 },
+  // onboarded wildlife (meshopt-compressed GLB via scripts/optimize_models.mjs)
+  { key: "buffalo", kind: "animal", format: "glb", dir: "animals", file: "Buffalo.glb", targetHeight: 1.7 },
+  { key: "axolotl", kind: "animal", format: "glb", dir: "animals", file: "Axolotl.glb", targetHeight: 0.6 },
+  { key: "glow_squid", kind: "animal", format: "glb", dir: "animals", file: "GlowSquid.glb", targetHeight: 0.9 },
+  { key: "saddled_pig", kind: "animal", format: "glb", dir: "animals", file: "SaddledPig.glb", targetHeight: 1.0 },
 ];
 
 /* Animated "creature" GLBs (monsters, golems, dragons). Like ANIMALS they are
@@ -147,6 +165,16 @@ export const CREATURES: ModelDef[] = [
   { key: "mini_dragon", kind: "character", format: "glb", dir: "creatures", file: "MiniDragon.glb", targetHeight: 1.4 },
   { key: "ender_dragon", kind: "character", format: "glb", dir: "creatures", file: "EnderDragon.glb", targetHeight: 5.0 },
   { key: "dragonkin", kind: "character", format: "glb", dir: "creatures", file: "Dragonkin.glb", targetHeight: 2.8 },
+  // onboarded monsters + static villagers (meshopt-compressed GLB). Editor NPC
+  // palette + Codex only; not auto-spawned (same contract as the rest of CREATURES).
+  { key: "indominus_rex", kind: "character", format: "glb", dir: "creatures", file: "IndominusRex.glb", targetHeight: 4.0 },
+  { key: "mutant_zombie", kind: "character", format: "glb", dir: "creatures", file: "MutantZombie.glb", targetHeight: 3.0 },
+  { key: "mutant_drowned", kind: "character", format: "glb", dir: "creatures", file: "MutantDrowned.glb", targetHeight: 3.0 },
+  { key: "better_enderman", kind: "character", format: "glb", dir: "creatures", file: "BetterEnderman.glb", targetHeight: 3.4 },
+  { key: "upgraded_iron_golem", kind: "character", format: "glb", dir: "creatures", file: "UpgradedIronGolem.glb", targetHeight: 3.4 },
+  { key: "javion_dragonkin", kind: "character", format: "glb", dir: "creatures", file: "JavionDragonkin.glb", targetHeight: 2.8 },
+  { key: "villager_knight", kind: "character", format: "glb", dir: "creatures", file: "VillagerKnight.glb", targetHeight: 2.4 },
+  { key: "villager_archer", kind: "character", format: "glb", dir: "creatures", file: "VillagerArcher.glb", targetHeight: 2.4 },
 ];
 
 /* Authentic Minecraft-style "extruded pixel" tools (Axe/Pickaxe/Shovel/Sword ×
@@ -174,6 +202,14 @@ export const TOOLS: ModelDef[] = [
   { key: "sword_stone", kind: "tool", format: "glb", dir: "tools", file: "sword_stone.glb", targetHeight: 1.6 },
   { key: "sword_gold", kind: "tool", format: "glb", dir: "tools", file: "sword_gold.glb", targetHeight: 1.6 },
   { key: "sword_diamond", kind: "tool", format: "glb", dir: "tools", file: "sword_diamond.glb", targetHeight: 1.6 },
+  // onboarded premium weapons (self-contained, meshopt-compressed GLB via
+  // scripts/optimize_models.mjs). Editor-placeable + held-model / recipe-linkable.
+  { key: "mc_sword", kind: "tool", format: "glb", dir: "weapons", file: "mc_sword.glb", targetHeight: 1.6 },
+  { key: "mc_scythe", kind: "tool", format: "glb", dir: "weapons", file: "mc_scythe.glb", targetHeight: 1.8 },
+  { key: "mc_spear", kind: "tool", format: "glb", dir: "weapons", file: "mc_spear.glb", targetHeight: 1.9 },
+  { key: "mc_iron_spear", kind: "tool", format: "glb", dir: "weapons", file: "mc_iron_spear.glb", targetHeight: 1.9 },
+  { key: "mc_mace", kind: "tool", format: "glb", dir: "weapons", file: "mc_mace.glb", targetHeight: 1.6 },
+  { key: "sawed_shotgun", kind: "tool", format: "glb", dir: "weapons", file: "sawed_shotgun.glb", targetHeight: 0.9 },
 ];
 
 /* Premium RPG weapons (MagicaVoxel OBJ) forged at the blacksmith. All share ONE
@@ -254,6 +290,10 @@ async function loadRaw(
   }
   if (def.format === "glb" || def.format === "gltf") {
     const loader = new GLTFLoader();
+    // Onboarded GLBs are meshopt-compressed (scripts/optimize_models.mjs); the
+    // pure-JS MeshoptDecoder lets them load transparently. Uncompressed GLBs are
+    // unaffected.
+    loader.setMeshoptDecoder(MeshoptDecoder);
     loader.setPath(dirUrl);
     const gltf = await loader.loadAsync(def.file);
     return { obj: gltf.scene, animations: gltf.animations ?? [] };
