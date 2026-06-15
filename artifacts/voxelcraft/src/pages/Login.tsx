@@ -10,6 +10,7 @@ import {
   type GrudgeSession,
 } from "@/lib/grudgeAuth";
 import { Button } from "@/components/ui/button";
+import RealmBackground from "@/components/RealmBackground";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
 export default function Login() {
@@ -122,10 +123,10 @@ export default function Login() {
   };
 
   return (
-    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#1a2a4a] via-[#2a3a2a] to-[#1a1a1a] p-4">
-      <div className="pointer-events-none absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.05)_1px,transparent_1px)] [background-size:32px_32px]" />
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#0a1410] p-4">
+      <RealmBackground />
 
-      <div className="relative w-full max-w-md rounded-xl border-2 border-card-border bg-card/90 p-8 shadow-2xl backdrop-blur">
+      <div className="relative w-full max-w-md rounded-xl border-2 border-card-border bg-card/80 p-8 shadow-2xl backdrop-blur-md">
         <div className="mb-6 text-center">
           <div className="mb-2 text-5xl">🧊</div>
           <h1 className="font-mono text-3xl font-black uppercase tracking-tight text-foreground">
