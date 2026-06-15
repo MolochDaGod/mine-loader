@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate } from "./modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate, type ModelDef } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
 import {
   rollChestLoot,
@@ -818,6 +818,21 @@ export class VoxelEngine {
   // model entities/props
   private entityGroup: THREE.Group | null = null;
   private propGroup: THREE.Group | null = null;
+  // Bulk static scatter (palms/rocks) is drawn via InstancedMesh batches — one
+  // draw call per prop submesh instead of one per clone. Built in
+  // buildInstancedProps, cleared/disposed in clearWorldModels.
+  private instancedPropGroup: THREE.Group | null = null;
+  // reused per-frame scratch vectors for updatePlay (avoid per-frame GC churn)
+  private _sFwd = new THREE.Vector3();
+  private _sRight = new THREE.Vector3();
+  private _sMove = new THREE.Vector3();
+  private _sEye = new THREE.Vector3();
+  private _sDir = new THREE.Vector3();
+  private _sCamRight = new THREE.Vector3();
+  // dev-only render stats overlay (fps / draw calls / triangles)
+  private statsEl: HTMLDivElement | null = null;
+  private statsLast = 0;
+  private statsFrames = 0;
   // Patrolling enemies (static FBX meshes — movement is transform-only). They
   // roam with a wander state machine that follows the terrain surface and turns
   // away from cliffs/water, so they no longer walk in rigid circles or clip
@@ -1300,6 +1315,15 @@ export class VoxelEngine {
     this.scene.add(this.entityGroup);
     this.propGroup = new THREE.Group();
     this.scene.add(this.propGroup);
+    this.instancedPropGroup = new THREE.Group();
+    this.scene.add(this.instancedPropGroup);
+    if (import.meta.env.DEV) {
+      const el = document.createElement("div");
+      el.style.cssText =
+        "position:fixed;top:6px;left:6px;z-index:9999;font:11px/1.4 monospace;color:#9fe6ff;background:rgba(0,0,0,.55);padding:4px 6px;border-radius:4px;pointer-events:none;white-space:pre;";
+      document.body.appendChild(el);
+      this.statsEl = el;
+    }
 
     this.authoredGroup = new THREE.Group();
     this.scene.add(this.authoredGroup);
@@ -3227,6 +3251,11 @@ export class VoxelEngine {
     // never dispose, or the shared templates would be corrupted.
     this.entityGroup?.clear();
     this.propGroup?.clear();
+    if (this.instancedPropGroup) {
+      const kids = this.instancedPropGroup.children.slice();
+      for (const c of kids) (c as THREE.InstancedMesh).dispose?.();
+      this.instancedPropGroup.clear();
+    }
   }
 
   private async populateModels(
@@ -3271,6 +3300,24 @@ export class VoxelEngine {
     const MAX_CHARS = 130;
     const MAX_PROPS = 420;
 
+    // Bulk repeated, non-interactive, static scatter → drawn as InstancedMesh
+    // batches (one draw call per submesh) instead of one cloned Group each.
+    const INSTANCED_KEYS = new Set([
+      "palm",
+      "rock3",
+      "rock4",
+      "rock10",
+      "rock11",
+      "rock12",
+    ]);
+    // Props that move/animate at runtime (boat rides, chest tilt-on-open) must
+    // keep live matrix updates; everything else gets its matrix frozen.
+    const MOVABLE_PROPS = new Set(["rowboat", "chest", "dungeon_chest"]);
+    const instQueue = new Map<
+      string,
+      { x: number; z: number; y: number; yaw: number; scale: number }[]
+    >();
+
     const spawnProp = (
       key: string,
       x: number,
@@ -3286,10 +3333,23 @@ export class VoxelEngine {
       const ix = clampI(x);
       const iz = clampI(z);
       if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
+      const y = forceY != null ? forceY : yTop(ix, iz);
+      const scale = sJit ? 1 + (rng() * 2 - 1) * sJit : 1;
+      // route bulk static scatter into an instanced batch instead of cloning
+      if (INSTANCED_KEYS.has(key)) {
+        let arr = instQueue.get(key);
+        if (!arr) {
+          arr = [];
+          instQueue.set(key, arr);
+        }
+        arr.push({ x: ix + 0.5, z: iz + 0.5, y, yaw, scale });
+        propCount++;
+        return;
+      }
       const inst = instantiate(def, t);
-      inst.holder.position.set(ix + 0.5, forceY != null ? forceY : yTop(ix, iz), iz + 0.5);
+      inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = yaw;
-      if (sJit) inst.holder.scale.multiplyScalar(1 + (rng() * 2 - 1) * sJit);
+      if (scale !== 1) inst.holder.scale.multiplyScalar(scale);
       this.propGroup!.add(inst.holder);
       // rowboats are rideable mounts in Play mode — track their holders so the
       // boarding code can find the nearest one.
@@ -3304,6 +3364,13 @@ export class VoxelEngine {
         });
       // forge + anvil are usable blacksmith stations in Play mode (press E)
       if (key === "forge" || key === "anvil") this.forges.push(inst.holder);
+      // static props never move — freeze their matrices so the render loop stops
+      // recomputing them every frame (discoverthreejs perf tip).
+      if (!MOVABLE_PROPS.has(key)) {
+        inst.holder.updateWorldMatrix(true, true);
+        inst.holder.matrixAutoUpdate = false;
+        inst.holder.matrixWorldAutoUpdate = false;
+      }
       propCount++;
     };
 
@@ -3584,6 +3651,90 @@ export class VoxelEngine {
             );
         }
       }
+
+    this.buildInstancedProps(instQueue, tmpl, defByKey, rng, myToken);
+  }
+
+  /** Build InstancedMesh batches for the bulk static scatter collected during
+   *  population. One InstancedMesh per template submesh draws every instance of
+   *  that prop in a single call; per-instance color adds subtle variation (the
+   *  r3f-instanced-colors technique). */
+  private buildInstancedProps(
+    queue: Map<
+      string,
+      { x: number; z: number; y: number; yaw: number; scale: number }[]
+    >,
+    tmpl: Map<string, Awaited<ReturnType<typeof getTemplate>>>,
+    defByKey: (k: string) => ModelDef | undefined,
+    rng: () => number,
+    token: number,
+  ) {
+    if (
+      this.disposed ||
+      this.modelsToken.id !== token ||
+      !this.instancedPropGroup
+    )
+      return;
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    const col = new THREE.Color();
+    for (const [key, list] of queue) {
+      if (!list.length) continue;
+      const def = defByKey(key);
+      const t = tmpl.get(key);
+      if (!def || !t) continue;
+      // a throwaway clone gives us the (shared) submesh geometries/materials and
+      // each submesh's transform relative to the holder origin.
+      const ref = instantiate(def, t).holder;
+      ref.position.set(0, 0, 0);
+      ref.rotation.set(0, 0, 0);
+      ref.scale.set(1, 1, 1);
+      ref.updateWorldMatrix(true, true);
+      const subs: {
+        geo: THREE.BufferGeometry;
+        mat: THREE.Material | THREE.Material[];
+        local: THREE.Matrix4;
+      }[] = [];
+      ref.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh && !(mesh as THREE.SkinnedMesh).isSkinnedMesh)
+          subs.push({
+            geo: mesh.geometry,
+            mat: mesh.material,
+            local: mesh.matrixWorld.clone(),
+          });
+      });
+      const veg = key === "palm";
+      for (const s of subs) {
+        const im = new THREE.InstancedMesh(s.geo, s.mat, list.length);
+        im.castShadow = true;
+        im.receiveShadow = true;
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          q.setFromAxisAngle(up, it.yaw);
+          pos.set(it.x, it.y, it.z);
+          scl.set(it.scale, it.scale, it.scale);
+          m4.compose(pos, q, scl).multiply(s.local);
+          im.setMatrixAt(i, m4);
+          const b = 0.82 + rng() * 0.32; // 0.82..1.14 brightness multiplier
+          if (veg) col.setRGB(b * 0.9, b, b * 0.82);
+          else col.setRGB(b, b, b);
+          im.setColorAt(i, col);
+        }
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        // the batch sits at the origin and never moves; its bounding sphere is
+        // the single submesh's, so frustum-culling the whole blob would wrongly
+        // hide it — disable cull and matrix updates entirely.
+        im.matrixAutoUpdate = false;
+        im.matrixWorldAutoUpdate = false;
+        im.frustumCulled = false;
+        this.instancedPropGroup.add(im);
+      }
+    }
   }
 
   async generate(seed: number, opts: GenerateOpts = {}) {
@@ -3950,6 +4101,21 @@ export class VoxelEngine {
     }
 
     this.renderer.render(this.scene, this.camera);
+
+    if (this.statsEl) {
+      this.statsFrames++;
+      if (now - this.statsLast >= 500) {
+        const fps = Math.round(
+          (this.statsFrames * 1000) / (now - this.statsLast),
+        );
+        const r = this.renderer.info.render;
+        this.statsEl.textContent = `${fps} fps\n${r.calls} draws\n${(
+          r.triangles / 1000
+        ).toFixed(0)}k tris`;
+        this.statsLast = now;
+        this.statsFrames = 0;
+      }
+    }
   };
 
   /* =====================================================
@@ -5922,9 +6088,9 @@ export class VoxelEngine {
     // rendering the frozen frame behind the modal.
     if (this.playPaused) return;
     const speed = this.held("sprint") ? 9 : 5;
-    const fwd = new THREE.Vector3(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
-    const right = new THREE.Vector3(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
-    const move = new THREE.Vector3();
+    const fwd = this._sFwd.set(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
+    const right = this._sRight.set(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
+    const move = this._sMove.set(0, 0, 0);
     if (this.held("moveForward")) move.add(fwd);
     if (this.held("moveBack")) move.sub(fwd);
     if (this.held("moveRight")) move.add(right);
@@ -6049,9 +6215,9 @@ export class VoxelEngine {
     // keep the locked target valid + steer the look toward it before placing the
     // camera, so both the camera framing and melee aim track it
     this.updateLockOn(dt);
-    const eye = this.playPos.clone();
+    const eye = this._sEye.copy(this.playPos);
     eye.y += PLAYER_EYE;
-    const dir = new THREE.Vector3(
+    const dir = this._sDir.set(
       -Math.sin(this.playYaw) * Math.cos(this.playPitch),
       Math.sin(this.playPitch),
       -Math.cos(this.playYaw) * Math.cos(this.playPitch),
@@ -6061,7 +6227,7 @@ export class VoxelEngine {
       // terrain so it never clips through the world. A lateral shoulder offset
       // (applied to BOTH camera + look target, so they cancel in the forward
       // direction) shifts the avatar off-center without skewing the aim ray.
-      const right = new THREE.Vector3(
+      const right = this._sCamRight.set(
         Math.cos(this.playYaw),
         0,
         -Math.sin(this.playYaw),
@@ -8590,6 +8756,10 @@ export class VoxelEngine {
     this.authoredMixers = [];
     this.clearWorldModels();
     this.disposeAssets();
+    if (this.statsEl) {
+      this.statsEl.remove();
+      this.statsEl = null;
+    }
     this.renderer.dispose();
   }
 }

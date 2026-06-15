@@ -9,6 +9,7 @@ vi.mock("three", async (importOriginal) => {
   class FakeRenderer {
     domElement: HTMLCanvasElement;
     shadowMap = { enabled: false, type: 0 };
+    info = { render: { calls: 0, triangles: 0 } };
     constructor(params: { canvas: HTMLCanvasElement }) {
       this.domElement = params.canvas;
     }
