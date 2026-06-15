@@ -30,3 +30,13 @@ pipeline that never existed; corrected.)
 
 **Why:** picking the wrong catalog either makes an asset invisible (no palette/spawn
 path) or makes it litter the world. Match the asset's intended use to the list above.
+
+**Merged Sketchfab packs can't be split.** Uploaded "packs" (spear-pack, hats packs,
+australia-edition, etc.) export as one `Sketchfab_model` root with generic `Object_N`
+meshes and no per-item nodes — there's no clean way to slice them into individual
+variants. Each onboards as ONE placeable model (e.g. spear-pack → a decorative
+weapon-rack display, not a held weapon).
+
+**No wearable/cosmetic system.** Hats/capes have no character wear-slot; they're
+onboarded as decorative editor-placeable PROPS (dir `cosmetics/`). A real wear system
+(attach mesh to the shared `box_hero` rig's head/back bone) would be a separate feature.

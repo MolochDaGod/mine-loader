@@ -116,6 +116,8 @@ export const PROPS: ModelDef[] = [
   // onboarded crafting stations / functional props (meshopt-compressed GLB,
   // built by scripts/optimize_models.mjs). Editor-placeable (not auto-scattered).
   { key: "blast_furnace", kind: "prop", format: "glb", dir: "stations", file: "blast_furnace.glb", targetHeight: 2.4 },
+  // second "version" of the blast furnace (animated-texture variant)
+  { key: "blast_furnace_animated", kind: "prop", format: "glb", dir: "stations", file: "blast_furnace_animated.glb", targetHeight: 2.4 },
   { key: "antique_loom", kind: "prop", format: "glb", dir: "stations", file: "antique_loom.glb", targetHeight: 1.8 },
   { key: "dwarven_minecart", kind: "prop", format: "glb", dir: "stations", file: "dwarven_minecart.glb", targetHeight: 1.6 },
   { key: "campfire", kind: "prop", format: "glb", dir: "stations", file: "campfire.glb", targetHeight: 0.8 },
@@ -124,6 +126,17 @@ export const PROPS: ModelDef[] = [
   { key: "forest_villa", kind: "prop", format: "glb", dir: "structures", file: "forest_villa.glb", targetHeight: 12 },
   { key: "wood_shop", kind: "prop", format: "glb", dir: "structures", file: "wood_shop.glb", targetHeight: 10 },
   { key: "pyramid", kind: "prop", format: "glb", dir: "structures", file: "pyramid.glb", targetHeight: 14 },
+  { key: "survival_house", kind: "prop", format: "glb", dir: "structures", file: "survival_house.glb", targetHeight: 9 },
+  { key: "taiga_house", kind: "prop", format: "glb", dir: "structures", file: "taiga_house.glb", targetHeight: 10 },
+  { key: "houses", kind: "prop", format: "glb", dir: "structures", file: "houses.glb", targetHeight: 8 },
+  { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 6 },
+  // decorative weapon-rack display (merged spear pack, not a held weapon)
+  { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2 },
+  // cosmetic decor — no wearable system yet, so these are editor-placeable decor
+  { key: "pirate_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "pirate_hat.glb", targetHeight: 0.6 },
+  { key: "cape", kind: "prop", format: "glb", dir: "cosmetics", file: "cape.glb", targetHeight: 1.6 },
+  { key: "hats_pack_4", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_4.glb", targetHeight: 2 },
+  { key: "hats_pack_5", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_5.glb", targetHeight: 2 },
 ];
 
 /* Animated GLB animals (skeletal; carry Walk/Idle/Run/... clips). Placed as

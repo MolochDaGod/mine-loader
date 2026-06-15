@@ -114,6 +114,21 @@ const CATEGORIES: RawCategory[] = [
         tags: ["villages", "props", "spawning"],
       },
       {
+        id: "editor-build-library",
+        name: "Builds, Stations & Decor",
+        icon: "🏗️",
+        summary: "A growing library of premium GLB builds, stations, and decor you place from the editor.",
+        details:
+          "Beyond the procedural scatter, the editor's prop palette carries a curated set of meshopt-compressed GLB models that you drop in by hand. Hero structures are full landmark builds (Forest Villa, Wood Shop & Mill, Pyramid, Survival House, Taiga House, a multi-house cluster, and an Australia-edition model set). Crafting stations include a Medieval Blast Furnace plus a second animated-texture furnace version, an Antique Loom, a Dwarven Steampunk Minecart, a Campfire, and a Torch. Decor adds a spear-rack display and a cosmetic set (Pirate Hat, Cape, and two hat mini-packs) — the cosmetics are placeable decor today since there is no character wear-slot system yet.",
+        properties: [
+          { label: "Hero builds", value: "Forest Villa, Wood Shop, Pyramid, Survival/Taiga House, Houses, Australia set" },
+          { label: "Stations", value: "Blast Furnace (×2: medieval + animated), Loom, Minecart, Campfire, Torch" },
+          { label: "Decor / cosmetics", value: "Spear rack, Pirate Hat, Cape, Hat packs 4 & 5" },
+          { label: "Placement", value: "Editor prop palette (hand-placed, not auto-scattered)" },
+        ],
+        tags: ["structures", "stations", "props", "cosmetics", "editor"],
+      },
+      {
         id: "tile-streaming",
         name: "Tile Streaming",
         icon: "🧩",

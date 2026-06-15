@@ -68,6 +68,22 @@ const MANIFEST = [
   { src: "minecraft_forest_villa_1781565585838.glb", out: "structures/forest_villa.glb", tex: 1024 },
   { src: "minecraft_wood_shop__mill_1781565836124.glb", out: "structures/wood_shop.glb", tex: 1024 },
   { src: "minecraft_pyramid_revamp_1781565923792.glb", out: "structures/pyramid.glb", tex: 1024 },
+  { src: "minecraft_suvrival_house_1781565923785.glb", out: "structures/survival_house.glb", tex: 1024 },
+  { src: "minecraft_taiga_house_1781565923786.glb", out: "structures/taiga_house.glb", tex: 1024 },
+  { src: "minecraft_houses_1781565923790.glb", out: "structures/houses.glb", tex: 1024 },
+  { src: "minecraft_australia_edition_models_1781565923788.glb", out: "structures/australia_pack.glb", tex: 512 },
+
+  // ---- 2nd-VERSION STATION + DECOR PROPS ----
+  // animated-texture blast furnace = a second "version" of the medieval blast furnace
+  { src: "minecraft_animated_texture_frame_blast_furnace_1781565923787.glb", out: "stations/blast_furnace_animated.glb", tex: 256 },
+  // merged 42-spear sketchfab export -> decorative weapon-rack display (not a held weapon)
+  { src: "minecraft_spear-pack_1781565923784.glb", out: "props/spear_rack.glb", tex: 256 },
+
+  // ---- COSMETIC DECOR (no wearable system yet -> editor-placeable decorative props) ----
+  { src: "minecraft_pirate_hat_1781565923792.glb", out: "cosmetics/pirate_hat.glb", tex: 256 },
+  { src: "minecraft_cape_1781565923788.glb", out: "cosmetics/cape.glb", tex: 256 },
+  { src: "minecraft_hats_mini-pack_4_1781565923789.glb", out: "cosmetics/hats_pack_4.glb", tex: 256 },
+  { src: "minecraft_hats_mini-pack_5_1781565923790.glb", out: "cosmetics/hats_pack_5.glb", tex: 256 },
 ];
 
 const io = new NodeIO()
