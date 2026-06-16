@@ -99,7 +99,7 @@ export function defaultWorld(): WorldState {
   return {
     name: "Puter World",
     seed: 9043158,
-    chunkIdx: 6,
+    chunkIdx: 7,
     tod: 6,
     weather: "Clear",
     biome: "Plains",

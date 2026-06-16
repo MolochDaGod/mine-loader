@@ -23,7 +23,7 @@ export interface WorldFile {
   scene: SceneDoc;
 }
 
-const DEFAULT_WORLD: WorldFileParams = { seed: 9043158, chunkIdx: 6, tod: 12 };
+const DEFAULT_WORLD: WorldFileParams = { seed: 9043158, chunkIdx: 7, tod: 12 };
 
 function cleanName(raw: unknown, fallback = "Shared World"): string {
   if (typeof raw !== "string") return fallback;

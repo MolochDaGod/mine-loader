@@ -69,7 +69,8 @@ export async function loadOrCreateWorld(worldId: string): Promise<WorldState> {
 
   const fresh: WorldState = {
     seed: Math.floor(Math.random() * 1_000_000_000),
-    chunkIdx: 0,
+    // 7 = CHUNK_SIZES[7] = 1024^2 playable area (4x the prior 512^2 default).
+    chunkIdx: 7,
     tod: 12,
     scene: {},
   };
@@ -206,14 +207,20 @@ export async function ensurePublicWorld(
       id: worldId,
       name,
       seed: Math.floor(Math.random() * 1_000_000_000),
-      chunkIdx: 0,
+      // 7 = CHUNK_SIZES[7] = 1024^2 playable area (4x the prior 512^2 default).
+      chunkIdx: 7,
       tod: 12,
       scene: {},
       isPublic: true,
     })
     .onConflictDoUpdate({
       target: persistentWorldsTable.id,
-      set: { isPublic: true },
+      // Self-heal the shared world upward only — enlarging keeps existing block
+      // edits in-bounds; GREATEST never shrinks a world someone already built in.
+      set: {
+        isPublic: true,
+        chunkIdx: sql`GREATEST(${persistentWorldsTable.chunkIdx}, 7)`,
+      },
     });
 }
 
@@ -233,7 +240,8 @@ export async function createPrivateWorld(
       id,
       name,
       seed: Math.floor(Math.random() * 1_000_000_000),
-      chunkIdx: 0,
+      // 7 = CHUNK_SIZES[7] = 1024^2 playable area (4x the prior 512^2 default).
+      chunkIdx: 7,
       tod: 12,
       scene: {},
       ownerId,

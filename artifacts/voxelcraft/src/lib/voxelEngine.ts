@@ -207,7 +207,7 @@ const TILE = 64;
 // How far the camera can see. Geometry past the fog wall is faded out and the
 // near-clip + frustum culling stop it from being drawn, so big worlds only pay
 // rendering cost for what's actually around the player.
-const VIEW_DIST = 200;
+const VIEW_DIST = 256;
 const FOG_NEAR = VIEW_DIST * 0.45;
 const FOG_FAR = VIEW_DIST;
 const CAMERA_FAR = VIEW_DIST + 40;
@@ -351,7 +351,7 @@ export interface EngineConfig {
 }
 
 export const DEFAULTS: EngineConfig = {
-  chunkIdx: 6,
+  chunkIdx: 7,
   waterLvl: 36,
   maxHeight: 128,
   noiseType: "simplex",
