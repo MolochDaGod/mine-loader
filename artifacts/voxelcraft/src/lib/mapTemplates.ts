@@ -1,0 +1,162 @@
+import type {
+  MapSpec,
+  NpcObject,
+  PropObject,
+  SceneDoc,
+  Vec3,
+} from "./editorTypes";
+import { emptyScene } from "./editorTypes";
+import {
+  WORLD_FILE_FORMAT,
+  type WorldFile,
+  type WorldFileParams,
+} from "./worldShare";
+
+/**
+ * Pre-made bounded "arena" maps: hand-authored, self-contained worlds the
+ * player can drop straight into. Each is a finite containment box (built by the
+ * engine's genArena from the scene's `map`) with authored villagers, animals,
+ * crafting stations + a player spawn laid on top. They flow through the normal
+ * scene pipeline (solo localStorage save), so they cache/preload like any world.
+ */
+export interface MapTemplate {
+  id: string;
+  name: string;
+  blurb: string;
+  /** Difficulty/size hint shown in the picker. */
+  size: string;
+  build: () => WorldFile;
+}
+
+let _seq = 0;
+const nextId = (prefix: string) => `sv_${prefix}_${++_seq}`;
+
+function npc(
+  model: string,
+  pos: Vec3,
+  opts: Partial<NpcObject> = {},
+): NpcObject {
+  return {
+    id: nextId("npc"),
+    kind: "npc",
+    model,
+    pos,
+    yaw: opts.yaw ?? 0,
+    scale: opts.scale ?? 1,
+    npcId: opts.npcId ?? null,
+    behavior: opts.behavior ?? "idle",
+  };
+}
+
+function prop(model: string, pos: Vec3, yaw = 0, scale = 1): PropObject {
+  return { id: nextId("prop"), kind: "prop", model, pos, yaw, scale };
+}
+
+/* ----------------------------- Starter Village ---------------------------- */
+/**
+ * "Starter Village" — Medium 128 arena. A walled grassy bowl with a sunken
+ * lake, a small village of chatty villagers + guards, farm animals on land,
+ * water animals in the lake, and a working blacksmith (forge + anvil) by the
+ * spawn. Profile: ground (grass) = 48, walls rise to 63 (+15), lake surface
+ * = 46 over a 30×20 pool 30 deep; bedrock + 3 stone + 1 ore lining below.
+ */
+function buildStarterVillage(): WorldFile {
+  _seq = 0;
+  const G = 48; // grass surface
+  const Y = G + 1; // entities stand on top of the grass cap
+  const WY = 45; // water animals float near the sunken lake surface (46)
+
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: 15,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: 3,
+    oreLayers: 1,
+    // 30 wide × 20 long × 30 deep pool, tucked to the east of the village.
+    water: { x: 80, z: 54, w: 30, l: 20, depth: 30 },
+  };
+
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+
+  const npcs: NpcObject[] = [
+    // Chatty villagers (box_hero humanoid + a chat personality from npcs.ts).
+    npc("box_hero", at(38, 62), { npcId: "blacksmith", yaw: -Math.PI / 2 }),
+    npc("box_hero", at(48, 56), { npcId: "trader", yaw: Math.PI }),
+    npc("box_hero", at(52, 68), { npcId: "librarian", yaw: -Math.PI / 2 }),
+    npc("box_hero", at(44, 72), { npcId: "explorer", yaw: 0 }),
+    npc("box_hero", at(56, 74), { npcId: "witch", yaw: Math.PI / 2 }),
+    // Village guards (static villager models, no chat).
+    npc("villager_knight", at(34, 64), { yaw: Math.PI / 2 }),
+    npc("villager_archer", at(60, 64), { yaw: -Math.PI / 2 }),
+
+    // Farm animals on land.
+    npc("pig", at(46, 58), { yaw: 0.4 }),
+    npc("pig", at(49, 60), { yaw: 1.2 }),
+    npc("sheep", at(50, 54), { yaw: -0.8 }),
+    npc("sheep", at(53, 56), { yaw: 2.1 }),
+    npc("chicken", at(44, 66), { yaw: 0.2 }),
+    npc("chick", at(45, 67), { yaw: 0.9, scale: 1 }),
+    npc("horse", at(58, 60), { yaw: -1.4 }),
+    npc("cat", at(40, 68), { yaw: 1.7 }),
+    npc("dog", at(42, 70), { yaw: -0.5 }),
+
+    // Water animals in the sunken lake.
+    npc("axolotl", at(88, 64, WY), { yaw: 0.3 }),
+    npc("glow_squid", at(95, 68, WY - 1), { yaw: 1.1 }),
+    npc("crocodile", at(102, 60, WY), { yaw: -0.7 }),
+    npc("axolotl", at(100, 70, WY), { yaw: 2.4 }),
+  ];
+
+  const props: PropObject[] = [
+    // Working blacksmith by the spawn (forge + anvil are usable in Play mode).
+    prop("forge", at(36, 60), Math.PI / 2),
+    prop("anvil", at(38, 60), Math.PI / 2),
+    prop("grindstone", at(34, 60), Math.PI / 2),
+    prop("weapon_rack", at(36, 58), 0),
+    prop("barrel_water", at(40, 58), 0),
+    // Homes + village flavour.
+    prop("survival_house", at(30, 50), Math.PI / 4),
+    prop("taiga_house", at(30, 78), -Math.PI / 4),
+    prop("houses", at(62, 50), Math.PI),
+    prop("campfire", at(46, 64)),
+    prop("torch", at(43, 61)),
+    prop("torch", at(49, 67)),
+    // A little greenery + rocks around the lakeshore.
+    prop("palm", at(76, 52), 0.5),
+    prop("palm", at(112, 76), -0.6),
+    prop("rock3", at(78, 78), 1.2),
+    prop("rock11", at(114, 52), 0.3),
+  ];
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    npcs,
+    props,
+    spawn: { x: 42, y: Y, z: 64 },
+  };
+
+  const world: WorldFileParams = { seed: 70077, chunkIdx: 4, tod: 11 };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: "Starter Village",
+    createdAt: Date.now(),
+    world,
+    scene,
+  };
+}
+
+export const MAP_TEMPLATES: MapTemplate[] = [
+  {
+    id: "starter-village",
+    name: "Starter Village",
+    blurb:
+      "A walled village with a lake, friendly villagers, farm & water animals, and a working forge. No falling off the edge.",
+    size: "Medium · 128",
+    build: buildStarterVillage,
+  },
+];

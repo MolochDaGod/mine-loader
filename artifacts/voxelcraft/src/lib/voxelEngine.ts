@@ -25,6 +25,7 @@ import {
   newId,
   type ColliderObject,
   type EditorTool,
+  type MapSpec,
   type NpcObject,
   type PathObject,
   type PropObject,
@@ -918,6 +919,12 @@ export class VoxelEngine {
   private heights: Int32Array | null = null;
   private waterLevel = 0;
   private genCHUNK = 0;
+  // Pre-made "arena" map bounds (set in genArena, cleared in genWorld). When
+  // active, the mining guard treats the bedrock floor + perimeter walls as
+  // unbreakable. arenaBedrockTop = -Infinity means no arena is loaded.
+  private arenaActive = false;
+  private arenaBedrockTop = -Infinity;
+  private arenaWallT = 0;
   private getBlockFn:
     | ((x: number, y: number, z: number) => string | null)
     | null = null;
@@ -1926,6 +1933,17 @@ export class VoxelEngine {
 
   /* ---------- WORLD GEN ---------- */
   private genWorld(seed: number) {
+    // Pre-made bounded "arena" map: a finite containment box instead of the
+    // infinite procedural terrain. Returns the SAME shape so the rest of the
+    // generate() pipeline is unchanged.
+    const arenaMap = this.scene_?.map;
+    if (arenaMap && arenaMap.kind === "arena")
+      return this.genArena(seed, arenaMap);
+
+    // Procedural path: make sure no stale arena bounds linger from a prior map.
+    this.arenaActive = false;
+    this.arenaBedrockTop = -Infinity;
+
     const cfg = this.cfg;
     const CHUNK = CHUNK_SIZES[cfg.chunkIdx];
     const WATER = cfg.waterLvl;
@@ -2336,6 +2354,115 @@ export class VoxelEngine {
       villages,
       enemies,
       caverns,
+    };
+  }
+
+  /**
+   * Generate a pre-made bounded "arena" map — a finite containment box. Every
+   * column is, bottom-up: unbreakable bedrock, solid stone, a rare-ore lining,
+   * then a fill that depends on the column's region:
+   *  - perimeter ring → solid stone-brick wall rising `wallHeight` above the
+   *    surface (so the player can never fall off the edge),
+   *  - water pool footprint → stone up to the pool floor, then water to a
+   *    sunken lake surface (for water animals + swimming),
+   *  - everywhere else → stone + dirt + a grass cap (the play floor).
+   * Authored villagers/animals/props are layered on top via the scene
+   * (applyScene/respawnAuthored). Returns the SAME shape as genWorld.
+   */
+  private genArena(seed: number, map: MapSpec) {
+    const CHUNK = CHUNK_SIZES[this.cfg.chunkIdx];
+    const T = Math.max(1, Math.min(map.wallThickness, Math.floor(CHUNK / 2) - 1));
+    const G = map.ground; // grass surface (land play floor)
+    const shell = map.bedrockLayers + map.stoneLayers + map.oreLayers;
+
+    // Sunken lake: the surface sits a couple blocks below the land rim so it
+    // reads as a pool, and swim detection (heights[idx] < waterLevel) only
+    // fires inside it.
+    const LIP = 2;
+    const waterSurf = G - LIP;
+    const poolFloorTop = Math.max(WORLD_FLOOR + shell, waterSurf - map.water.depth);
+    const BOTTOM = poolFloorTop - shell + 1; // bedrock bottom level
+    const bedrockTop = BOTTOM + map.bedrockLayers - 1;
+    const stoneTop = bedrockTop + map.stoneLayers;
+    const oreTop = stoneTop + map.oreLayers; // == poolFloorTop
+    const wallTop = G + map.wallHeight;
+
+    // Expose the unbreakable bounds to the mining guard.
+    this.arenaActive = true;
+    this.arenaBedrockTop = bedrockTop;
+    this.arenaWallT = T;
+
+    const typeNames: string[] = [];
+    const typeIds: Record<string, number> = Object.create(null);
+    const tid = (s: string) => {
+      if (typeIds[s] != null) return typeIds[s];
+      const id = typeNames.length;
+      typeNames.push(s);
+      typeIds[s] = id;
+      return id;
+    };
+
+    const heights = new Int32Array(CHUNK * CHUNK);
+    const biome = new Uint8Array(CHUNK * CHUNK); // all plains (0)
+    const colMap: number[][] = new Array(CHUNK * CHUNK);
+
+    // Rare-ore lining: mostly coal with the occasional diamond.
+    const orng = PRNG(seed + 8123);
+    const oreAt = () => (orng() < 0.12 ? "diamond" : "coal");
+
+    const wx0 = map.water.x,
+      wx1 = map.water.x + map.water.w,
+      wz0 = map.water.z,
+      wz1 = map.water.z + map.water.l;
+
+    for (let z = 0; z < CHUNK; z++)
+      for (let x = 0; x < CHUNK; x++) {
+        const idx = z * CHUNK + x;
+        const isWall =
+          x < T || x >= CHUNK - T || z < T || z >= CHUNK - T;
+        const isPool =
+          !isWall && x >= wx0 && x < wx1 && z >= wz0 && z < wz1;
+        const col: number[] = [];
+
+        // Shell shared by every column: bedrock -> stone -> ore lining.
+        for (let y = BOTTOM; y <= bedrockTop; y++) col.push(y, tid("deep"));
+        for (let y = bedrockTop + 1; y <= stoneTop; y++) col.push(y, tid("stone"));
+        for (let y = stoneTop + 1; y <= oreTop; y++) col.push(y, tid(oreAt()));
+
+        if (isWall) {
+          for (let y = oreTop + 1; y <= wallTop; y++)
+            col.push(y, tid("brickGrey"));
+          heights[idx] = wallTop;
+        } else if (isPool) {
+          for (let y = oreTop + 1; y <= poolFloorTop; y++)
+            col.push(y, tid("stone"));
+          for (let y = poolFloorTop + 1; y <= waterSurf; y++)
+            col.push(y, tid("water"));
+          heights[idx] = poolFloorTop; // top SOLID drives swim detection
+        } else {
+          for (let y = oreTop + 1; y <= G - 4; y++) col.push(y, tid("stone"));
+          for (let y = Math.max(oreTop + 1, G - 3); y <= G - 1; y++)
+            col.push(y, tid("dirt"));
+          col.push(G, tid("grass"));
+          heights[idx] = G;
+        }
+        colMap[idx] = col;
+      }
+
+    return {
+      colMap,
+      typeNames,
+      CHUNK,
+      heights,
+      biome,
+      snowLine: G + 9999, // never snow / trees in an arena
+      treeLine: G + 9999,
+      pineLine: G + 9999,
+      sandLine: 0,
+      WATER: waterSurf, // waterLevel = sunken lake surface
+      villages: [] as { x: number; z: number; y: number }[],
+      enemies: [] as { x: number; z: number; y: number }[],
+      caverns: [] as { x: number; z: number; y: number; dungeon: boolean }[],
     };
   }
 
@@ -3276,6 +3403,9 @@ export class VoxelEngine {
     seed: number,
   ) {
     this.clearWorldModels();
+    // Arena maps are fully hand-authored — skip the procedural village/animal
+    // scatter so only the scene's authored villagers + animals appear.
+    if (this.scene_?.map?.kind === "arena") return;
     const myToken = this.modelsToken.id;
     const CHUNK = result.CHUNK;
     const { heights, biome } = result;
@@ -7455,6 +7585,15 @@ export class VoxelEngine {
     const { x, y, z } = hit;
     if (x < 0 || x >= this.genCHUNK || z < 0 || z >= this.genCHUNK) return false;
     if (y < WORLD_FLOOR + 1) return false; // never carve the bedrock floor away
+    // Arena maps: the bedrock layers + perimeter walls are unbreakable so the
+    // containment box can never be dug through or escaped. Ore + stone stay
+    // mineable resources.
+    if (this.arenaActive) {
+      const t = this.arenaWallT;
+      const isWall =
+        x < t || x >= this.genCHUNK - t || z < t || z >= this.genCHUNK - t;
+      if (isWall || y <= this.arenaBedrockTop) return false;
+    }
     const type = this.getBlockFn(x, y, z);
     if (!type) return false;
     // Hardness gate: harder (catalog) blocks take several swings to break. We

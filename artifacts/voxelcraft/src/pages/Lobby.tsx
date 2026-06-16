@@ -9,6 +9,7 @@ import {
 import type { LobbyWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import { Button } from "@/components/ui/button";
+import { MAP_TEMPLATES, type MapTemplate } from "@/lib/mapTemplates";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
 /** Build a shareable invite URL (hash route) for a code. */
@@ -18,7 +19,7 @@ function inviteUrl(code: string): string {
 }
 
 export default function Lobby() {
-  const { account, setCurrentWorld } = useGame();
+  const { account, setCurrentWorld, flushWorld } = useGame();
   const [, navigate] = useLocation();
   const [newName, setNewName] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -51,6 +52,22 @@ export default function Lobby() {
 
   const enterWorld = (w: LobbyWorld) => {
     setCurrentWorld({ id: w.id, name: w.name, isPublic: w.isPublic });
+    navigate("/play");
+  };
+
+  // Load a pre-made map into the solo save and drop straight into it. Clearing
+  // currentWorld keeps it a purely local (single-player) world — no lobby join.
+  const enterMap = (tpl: MapTemplate) => {
+    const file = tpl.build();
+    setCurrentWorld(null);
+    flushWorld(
+      {
+        seed: file.world.seed,
+        chunkIdx: file.world.chunkIdx,
+        tod: file.world.tod,
+      },
+      file.scene,
+    );
     navigate("/play");
   };
 
@@ -135,6 +152,12 @@ export default function Lobby() {
           {actionError}
         </div>
       )}
+
+      <Section title="Pre-made Maps">
+        {MAP_TEMPLATES.map((tpl) => (
+          <MapRow key={tpl.id} template={tpl} onEnter={() => enterMap(tpl)} />
+        ))}
+      </Section>
 
       {publicWorlds.length > 0 && (
         <Section title="Public">
@@ -242,6 +265,35 @@ function Shell({ children }: { children: React.ReactNode }) {
           </span>
         </div>
       </div>
+    </div>
+  );
+}
+
+function MapRow({
+  template,
+  onEnter,
+}: {
+  template: MapTemplate;
+  onEnter: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate font-mono text-sm font-bold text-foreground">
+            🗺️ {template.name}
+          </span>
+          <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-emerald-400">
+            {template.size}
+          </span>
+        </div>
+        <span className="font-mono text-[10px] leading-tight text-muted-foreground">
+          {template.blurb}
+        </span>
+      </div>
+      <Button size="sm" onClick={onEnter}>
+        Play
+      </Button>
     </div>
   );
 }

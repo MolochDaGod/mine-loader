@@ -91,6 +91,31 @@ export interface BlockEdit {
   type: string | null;
 }
 
+/**
+ * A pre-made bounded "arena" map. When present, the engine generates a finite
+ * containment box (bedrock floor + stone + ore lining, sunken water pool,
+ * perimeter walls) instead of the infinite procedural terrain — the authored
+ * npcs/props laid on top supply the village + animals. All measurements are in
+ * voxels. The footprint is the chunk size (set by world.chunkIdx).
+ */
+export interface MapSpec {
+  kind: "arena";
+  /** Grass surface Y of the flat interior (play floor). */
+  ground: number;
+  /** Perimeter wall height above the ground surface. */
+  wallHeight: number;
+  /** Perimeter wall thickness in blocks. */
+  wallThickness: number;
+  /** Unbreakable bedrock layers at the very bottom of the box. */
+  bedrockLayers: number;
+  /** Solid stone layers above the bedrock. */
+  stoneLayers: number;
+  /** Rare-ore lining layers above the stone. */
+  oreLayers: number;
+  /** Sunken water pool footprint + depth (origin x/z, width, length, depth). */
+  water: { x: number; z: number; w: number; l: number; depth: number };
+}
+
 export interface SceneDoc {
   version: 1;
   props: PropObject[];
@@ -101,6 +126,8 @@ export interface SceneDoc {
   blockEdits: BlockEdit[];
   /** Player spawn point for Play mode */
   spawn?: Vec3 | null;
+  /** Optional pre-made bounded map; absent/null = infinite procedural world. */
+  map?: MapSpec | null;
 }
 
 export type SceneObject =
@@ -120,6 +147,33 @@ export function emptyScene(): SceneDoc {
     paths: [],
     blockEdits: [],
     spawn: null,
+    map: null,
+  };
+}
+
+/** Validate a possibly-partial map blob into a MapSpec, or null if unusable. */
+function normalizeMap(raw: unknown): MapSpec | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<MapSpec> & { water?: Partial<MapSpec["water"]> };
+  if (r.kind !== "arena") return null;
+  const n = (v: unknown, d: number) =>
+    typeof v === "number" && Number.isFinite(v) ? v : d;
+  const w: Partial<MapSpec["water"]> = r.water ?? {};
+  return {
+    kind: "arena",
+    ground: Math.trunc(n(r.ground, 48)),
+    wallHeight: Math.max(1, Math.trunc(n(r.wallHeight, 15))),
+    wallThickness: Math.max(1, Math.trunc(n(r.wallThickness, 2))),
+    bedrockLayers: Math.max(1, Math.trunc(n(r.bedrockLayers, 1))),
+    stoneLayers: Math.max(0, Math.trunc(n(r.stoneLayers, 3))),
+    oreLayers: Math.max(0, Math.trunc(n(r.oreLayers, 1))),
+    water: {
+      x: Math.trunc(n(w.x, 0)),
+      z: Math.trunc(n(w.z, 0)),
+      w: Math.max(1, Math.trunc(n(w.w, 30))),
+      l: Math.max(1, Math.trunc(n(w.l, 20))),
+      depth: Math.max(1, Math.trunc(n(w.depth, 30))),
+    },
   };
 }
 
@@ -137,6 +191,7 @@ export function normalizeScene(raw: unknown): SceneDoc {
     paths: Array.isArray(r.paths) ? r.paths : [],
     blockEdits: Array.isArray(r.blockEdits) ? r.blockEdits : [],
     spawn: r.spawn ?? null,
+    map: normalizeMap((r as { map?: unknown }).map),
   };
 }
 

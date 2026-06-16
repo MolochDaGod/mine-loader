@@ -141,6 +141,23 @@ const CATEGORIES: RawCategory[] = [
         ],
         tags: ["streaming", "chunks", "performance"],
       },
+      {
+        id: "arena-maps",
+        name: "Pre-made Arena Maps",
+        icon: "🏟️",
+        summary:
+          "Hand-authored bounded worlds: a walled containment box with a lake, village, and animals you can drop straight into.",
+        details:
+          "Some worlds aren't infinite procedural terrain — they're finite 'arena' maps generated from a saved map spec. Each is a containment box: an unbreakable bedrock floor, solid stone, and a rare-ore lining below a flat grass surface, ringed by a solid perimeter wall that rises well above the ground so you can never fall off the edge. A sunken pool is carved in for water animals and swimming. Friendly villagers, farm animals, and a working blacksmith (forge + anvil) are placed on top by the map's authored scene. The first map is 'Starter Village' (Medium, 128). Bedrock + walls are unbreakable; the ore and stone lining stay mineable.",
+        properties: [
+          { label: "First map", value: "Starter Village (Medium · 128)" },
+          { label: "Walls", value: "Solid perimeter, +15 above the surface" },
+          { label: "Water zone", value: "30 × 20 pool, 30 deep" },
+          { label: "Unbreakable", value: "Bedrock floor + perimeter walls" },
+          { label: "Crafting", value: "Forge + anvil (blacksmith)" },
+        ],
+        tags: ["world", "arena", "map", "bounded", "village"],
+      },
     ],
   },
   {
