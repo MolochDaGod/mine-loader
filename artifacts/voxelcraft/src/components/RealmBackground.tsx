@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import factionFaces from "@assets/19ec3a201fac2_1781491257698.png";
+import factionFaces from "@/assets/faction-faces.png";
 
 // "Drifting over the Realm" — a layered, animated backdrop for the entry screens.
 // A slow parallax field of codex voxel blocks scrolls upward beneath drifting

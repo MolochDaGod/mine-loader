@@ -1,0 +1,18 @@
+# Caddy serves the static voxel game and reverse-proxies the API + world socket.
+# {$DOMAIN} comes from the `caddy` service env:
+#   - a real hostname (voxel.example.com) -> automatic Let's Encrypt HTTPS
+#   - ":80"                               -> plain HTTP (quick local test, no TLS)
+{$DOMAIN} {
+	encode zstd gzip
+
+	# REST API (/api/*) AND the realtime multiplayer world socket (/api/world).
+	# reverse_proxy upgrades WebSocket connections automatically.
+	@api path /api/*
+	reverse_proxy @api app:8080
+
+	# Static single-page game. Hash routing means index.html is the only entry,
+	# but try_files keeps deep links safe too.
+	root * /srv
+	try_files {path} /index.html
+	file_server
+}

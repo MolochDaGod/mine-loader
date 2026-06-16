@@ -1,0 +1,17 @@
+# Keep the build context lean and reproducible.
+**/node_modules
+**/dist
+**/.tsbuildinfo
+**/*.log
+
+.git
+.local
+.agents
+.cache
+
+# Raw source assets for offline pipelines (can be ~100MB of GLBs); the web build
+# only needs the optimized files already committed under public/assets.
+attached_assets
+
+# Local env — never bake secrets into an image layer.
+.env

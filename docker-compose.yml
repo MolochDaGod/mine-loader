@@ -1,0 +1,89 @@
+# Voxel Realms — self-hosted stack for a single Linux VPS.
+#
+#   cp .env.example .env   # then edit it
+#   docker compose up -d --build
+#
+# Services:
+#   db      — Postgres (world state + block catalog), data on a named volume.
+#   migrate — one-shot: applies the drizzle schema, then exits.
+#   app     — the Node persistent-world server (REST /api + world WebSocket).
+#   caddy   — serves the static game and reverse-proxies /api to `app`,
+#             with automatic HTTPS for your domain.
+#
+# Reserved-VM equivalent: `app` is a single long-lived container holding the
+# authoritative in-memory world. Do NOT scale it to multiple replicas — that
+# would split/lose world state (same reason Replit needs a Reserved VM here).
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-voxel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-voxel}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-voxel} -d ${POSTGRES_DB:-voxel}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    build:
+      context: .
+      target: builder
+    # --force keeps the schema sync non-interactive for unattended deploys.
+    command: pnpm --filter @workspace/db run push-force
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    # Give the world server time to flush in-memory state to Postgres on
+    # SIGTERM before Docker force-kills it (default grace is only 10s).
+    stop_grace_period: 30s
+    environment:
+      PORT: "8080"
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GRUDGE_API_BASE: ${GRUDGE_API_BASE:-https://grudge-studio.com}
+      OBJECT_STORAGE_PUBLIC_URL: ${OBJECT_STORAGE_PUBLIC_URL:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    expose:
+      - "8080"
+
+  caddy:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
