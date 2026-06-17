@@ -114,6 +114,18 @@ export interface MapSpec {
   oreLayers: number;
   /** Sunken water pool footprint + depth (origin x/z, width, length, depth). */
   water: { x: number; z: number; w: number; l: number; depth: number };
+  /** Floor (surface cap) block override for the interior. Default "grass". */
+  floorBlock?: string;
+  /** Perimeter-wall + pillar block override. Default "brickGrey". */
+  wallBlock?: string;
+  /** Unbreakable cover columns: square pillars (half-extent r) rising `height`
+   *  blocks above the floor — line-of-sight blockers + kiting cover for boss
+   *  fights. */
+  pillars?: { x: number; z: number; r: number; height: number }[];
+  /** Optional staged, animated arena boss spawned at x/z (drives the boss HUD). */
+  boss?: { x: number; z: number; name: string; scale?: number } | null;
+  /** Optional extra melee enemies ("adds") for team fights. */
+  minions?: { x: number; z: number; scale?: number }[];
 }
 
 export interface SceneDoc {
@@ -159,6 +171,54 @@ function normalizeMap(raw: unknown): MapSpec | null {
   const n = (v: unknown, d: number) =>
     typeof v === "number" && Number.isFinite(v) ? v : d;
   const w: Partial<MapSpec["water"]> = r.water ?? {};
+  const str = (v: unknown) =>
+    typeof v === "string" && v.length ? v : undefined;
+  // Clamp every field from untrusted JSON: bounded coords/sizes so a hostile or
+  // garbage map can't drive runaway generation loops or invalid transforms.
+  const clamp = (v: number, lo: number, hi: number) =>
+    Math.min(hi, Math.max(lo, v));
+  const num = (v: unknown, d: number, lo: number, hi: number) =>
+    clamp(n(v, d), lo, hi);
+  const scaleOf = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v)
+      ? clamp(v, 0.1, 8)
+      : undefined;
+  const MAX_ENTRIES = 64;
+  const pillars = Array.isArray(r.pillars)
+    ? r.pillars.slice(0, MAX_ENTRIES).map((raw) => {
+        const p = (raw ?? {}) as {
+          x?: unknown;
+          z?: unknown;
+          r?: unknown;
+          height?: unknown;
+        };
+        return {
+          x: Math.trunc(num(p.x, 0, -4096, 4096)),
+          z: Math.trunc(num(p.z, 0, -4096, 4096)),
+          r: Math.trunc(num(p.r, 1, 0, 16)),
+          height: Math.trunc(num(p.height, 4, 1, 64)),
+        };
+      })
+    : undefined;
+  const minions = Array.isArray(r.minions)
+    ? r.minions.slice(0, MAX_ENTRIES).map((raw) => {
+        const m = (raw ?? {}) as { x?: unknown; z?: unknown; scale?: unknown };
+        return {
+          x: Math.trunc(num(m.x, 0, -4096, 4096)),
+          z: Math.trunc(num(m.z, 0, -4096, 4096)),
+          scale: scaleOf(m.scale),
+        };
+      })
+    : undefined;
+  const b = r.boss && typeof r.boss === "object" ? r.boss : null;
+  const boss = b
+    ? {
+        x: Math.trunc(num(b.x, 0, -4096, 4096)),
+        z: Math.trunc(num(b.z, 0, -4096, 4096)),
+        name: str(b.name) ?? "Boss",
+        scale: scaleOf(b.scale),
+      }
+    : undefined;
   return {
     kind: "arena",
     ground: Math.trunc(n(r.ground, 48)),
@@ -174,6 +234,11 @@ function normalizeMap(raw: unknown): MapSpec | null {
       l: Math.max(1, Math.trunc(n(w.l, 20))),
       depth: Math.max(1, Math.trunc(n(w.depth, 30))),
     },
+    floorBlock: str(r.floorBlock),
+    wallBlock: str(r.wallBlock),
+    pillars,
+    boss,
+    minions,
   };
 }
 

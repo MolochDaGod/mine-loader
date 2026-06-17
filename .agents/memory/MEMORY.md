@@ -4,6 +4,7 @@
 - [Voxel world size & render distance](voxel-world-size.md) — world = finite CHUNK_SIZES[chunkIdx] square; +1 idx = 4× area; server world size set only at creation (wmeta carries only tod); VIEW_DIST is the one render knob.
 - [Voxelcraft build env](voxel-build-env.md) — out-of-Replit builds (Docker/VPS/clean clone) need BASE_PATH+PORT; bundled-asset imports must live in src/assets, never attached_assets.
 - [Voxel arena maps](voxel-arena-maps.md) — bounded pre-made worlds live in SceneDoc.map; genWorld→genArena branch (same shape); heights drive swim; walls+bedrock unbreakable; authored-only NPCs.
+- [Voxel boss arenas](voxel-boss-arena.md) — team-vs-boss arenas: pillars (unbreakable cover), 3-stage boss, yellow→red telegraph; bosses MUST spawn via procedural path (authored NPCs don't animate attacks).
 - [Voxel asset onboarding](voxel-asset-onboarding.md) — optimize_models.mjs (meshopt, NOT Draco) onboards GLBs; which catalog (ANIMALS/CREATURES/PROPS/TOOLS) auto-wires what.
 - [Voxel block catalog](voxel-block-catalog.md) — one offline generator feeds blockCatalogMeta.ts + DB seed + /api/blocks; regenerate ⇒ must re-seed DB; icons from R2; engine drops/hardness from blockMeta.
 - [Voxel instanced scatter props](voxel-instancing.md) — InstancedMesh batching for bulk static props: frustumCulled=false, matrix must mirror clone path, rng() ordering, dispose only instance buffers.

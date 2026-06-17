@@ -925,6 +925,14 @@ export class VoxelEngine {
   private arenaActive = false;
   private arenaBedrockTop = -Infinity;
   private arenaWallT = 0;
+  // Unbreakable cover-column footprints (set in genArena, used by the mine guard).
+  private arenaPillars: {
+    x0: number;
+    x1: number;
+    z0: number;
+    z1: number;
+    top: number;
+  }[] = [];
   private getBlockFn:
     | ((x: number, y: number, z: number) => string | null)
     | null = null;
@@ -1943,6 +1951,7 @@ export class VoxelEngine {
     // Procedural path: make sure no stale arena bounds linger from a prior map.
     this.arenaActive = false;
     this.arenaBedrockTop = -Infinity;
+    this.arenaPillars = [];
 
     const cfg = this.cfg;
     const CHUNK = CHUNK_SIZES[cfg.chunkIdx];
@@ -2392,6 +2401,22 @@ export class VoxelEngine {
     this.arenaBedrockTop = bedrockTop;
     this.arenaWallT = T;
 
+    // Texture overrides + unbreakable cover columns (pillars). Pillars give
+    // melee cover + line-of-sight breaks so a team can kite a boss around them.
+    const floorBlock = map.floorBlock ?? "grass";
+    const wallBlock = map.wallBlock ?? "brickGrey";
+    const pillars = (map.pillars ?? []).map((p) => {
+      const rr = Math.max(0, p.r);
+      return {
+        x0: p.x - rr,
+        x1: p.x + rr + 1,
+        z0: p.z - rr,
+        z1: p.z + rr + 1,
+        top: G + Math.max(1, p.height),
+      };
+    });
+    this.arenaPillars = pillars;
+
     const typeNames: string[] = [];
     const typeIds: Record<string, number> = Object.create(null);
     const tid = (s: string) => {
@@ -2431,7 +2456,7 @@ export class VoxelEngine {
 
         if (isWall) {
           for (let y = oreTop + 1; y <= wallTop; y++)
-            col.push(y, tid("brickGrey"));
+            col.push(y, tid(wallBlock));
           heights[idx] = wallTop;
         } else if (isPool) {
           for (let y = oreTop + 1; y <= poolFloorTop; y++)
@@ -2443,8 +2468,17 @@ export class VoxelEngine {
           for (let y = oreTop + 1; y <= G - 4; y++) col.push(y, tid("stone"));
           for (let y = Math.max(oreTop + 1, G - 3); y <= G - 1; y++)
             col.push(y, tid("dirt"));
-          col.push(G, tid("grass"));
-          heights[idx] = G;
+          col.push(G, tid(floorBlock));
+          let pTop = 0;
+          for (const p of pillars)
+            if (x >= p.x0 && x < p.x1 && z >= p.z0 && z < p.z1)
+              pTop = Math.max(pTop, p.top);
+          if (pTop > G) {
+            for (let y = G + 1; y <= pTop; y++) col.push(y, tid(wallBlock));
+            heights[idx] = pTop;
+          } else {
+            heights[idx] = G;
+          }
         }
         colMap[idx] = col;
       }
@@ -3390,6 +3424,82 @@ export class VoxelEngine {
     }
   }
 
+  /** Spawn an arena's boss + adds through the PROVEN animated-humanoid path
+   *  (box_hero + CharacterAnimator + foeAnim + patrols), NOT spawnAuthoredNpc —
+   *  that path never wires foeAnim, so authored humanoids don't animate attacks.
+   *  Pushing into `patrols` lets buildFoes() turn them into staged combat foes
+   *  with working attack/idle/death clips when Play mode begins. */
+  private async spawnArenaCombatants(
+    result: { CHUNK: number; heights: Int32Array },
+    seed: number,
+  ) {
+    const map = this.scene_?.map;
+    if (!map || map.kind !== "arena" || !map.boss) return;
+    const def = CHARACTERS.find((d) => d.key === "box_hero");
+    if (!def) return;
+    // Guard against a world/map regen landing while the template loads — a stale
+    // spawn must not inject combatants into a newer world.
+    const myToken = this.modelsToken.id;
+    const t = await getTemplate(def);
+    if (
+      this.disposed ||
+      this.modelsToken.id !== myToken ||
+      !this.entityGroup ||
+      !t
+    )
+      return;
+    const { CHUNK, heights } = result;
+    const rng = PRNG(seed + 4242);
+    const spawn = (
+      cx: number,
+      cz: number,
+      role: HumanoidRole,
+      isBoss: boolean,
+      name: string,
+      scale: number,
+    ) => {
+      const inst = instantiate(def, t);
+      if (!inst.mixer || !inst.actions) return;
+      const ix = Math.max(0, Math.min(CHUNK - 1, Math.round(cx)));
+      const iz = Math.max(0, Math.min(CHUNK - 1, Math.round(cz)));
+      const y = heights[iz * CHUNK + ix] + 1;
+      const model = inst.holder.children[0];
+      if (model) model.rotation.y += HUMANOID_FACE_YAW;
+      this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
+      inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+      inst.holder.scale.multiplyScalar(scale);
+      inst.holder.rotation.y = rng() * Math.PI * 2;
+      this.entityGroup!.add(inst.holder);
+      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      animator.setBase("Idle");
+      const style: AttackStyle = isBoss ? "magic" : "sword";
+      this.humanoids.push({ holder: inst.holder, animator, role, style });
+      this.foeAnim.set(inst.holder, { animator, style });
+      this.patrols.push({
+        holder: inst.holder,
+        homeX: ix + 0.5,
+        homeZ: iz + 0.5,
+        roam: isBoss ? 6 : 4,
+        speed: isBoss ? 1.6 : 1.4,
+        dir: rng() * Math.PI * 2,
+        timer: 1 + rng() * 3,
+        isBoss,
+        bossName: name,
+        baseScale: inst.holder.scale.x,
+      });
+    };
+    spawn(
+      map.boss.x,
+      map.boss.z,
+      "boss",
+      true,
+      map.boss.name,
+      map.boss.scale ?? 2.4,
+    );
+    for (const m of map.minions ?? [])
+      spawn(m.x, m.z, "villager", false, "Enemy", m.scale ?? 1);
+  }
+
   private async populateModels(
     result: {
       CHUNK: number;
@@ -3405,7 +3515,10 @@ export class VoxelEngine {
     this.clearWorldModels();
     // Arena maps are fully hand-authored — skip the procedural village/animal
     // scatter so only the scene's authored villagers + animals appear.
-    if (this.scene_?.map?.kind === "arena") return;
+    if (this.scene_?.map?.kind === "arena") {
+      await this.spawnArenaCombatants(result, seed);
+      return;
+    }
     const myToken = this.modelsToken.id;
     const CHUNK = result.CHUNK;
     const { heights, biome } = result;
@@ -7364,9 +7477,14 @@ export class VoxelEngine {
         }
         if (los && dist <= f.reach && f.attackCd <= 0) {
           f.state = "windup";
-          f.stateT = f.isBoss && f.stage >= 2 ? f.windup * 0.7 : f.windup;
+          f.stateT =
+            f.isBoss && f.stage >= 3
+              ? f.windup * 0.5
+              : f.isBoss && f.stage >= 2
+                ? f.windup * 0.7
+                : f.windup;
           f.hitDone = false;
-          // boss in stage 2 unleashes the telegraphed ground-slam AOE
+          // boss in stage 2+ unleashes the telegraphed ground-slam AOE
           f.aoe = f.isBoss && f.stage >= 2;
           this.playFoeAttack(f);
         } else {
@@ -7454,8 +7572,20 @@ export class VoxelEngine {
         f.stateT -= dt;
         if (f.stateT <= 0) {
           f.state = "recover";
-          f.stateT = f.isBoss ? (f.stage >= 2 ? 0.5 : 0.9) : 0.8;
-          f.attackCd = f.isBoss ? (f.stage >= 2 ? 1.0 : 1.7) : 1.4;
+          f.stateT = f.isBoss
+            ? f.stage >= 3
+              ? 0.35
+              : f.stage >= 2
+                ? 0.5
+                : 0.9
+            : 0.8;
+          f.attackCd = f.isBoss
+            ? f.stage >= 3
+              ? 0.7
+              : f.stage >= 2
+                ? 1.0
+                : 1.7
+            : 1.4;
           if (f.aoe && this.bossRing) this.bossRing.visible = false;
         }
         continue;
@@ -7593,6 +7723,9 @@ export class VoxelEngine {
       const isWall =
         x < t || x >= this.genCHUNK - t || z < t || z >= this.genCHUNK - t;
       if (isWall || y <= this.arenaBedrockTop) return false;
+      for (const p of this.arenaPillars)
+        if (x >= p.x0 && x < p.x1 && z >= p.z0 && z < p.z1 && y <= p.top)
+          return false;
     }
     const type = this.getBlockFn(x, y, z);
     if (!type) return false;
@@ -8367,7 +8500,12 @@ export class VoxelEngine {
           : ["Punch", "Kick"];
     // windup (+0.18 strike) is the active swing; stretch the clip over a bit more
     // so its follow-through bleeds into the recover state
-    const windup = f.isBoss && f.stage >= 2 ? f.windup * 0.7 : f.windup;
+    const windup =
+      f.isBoss && f.stage >= 3
+        ? f.windup * 0.5
+        : f.isBoss && f.stage >= 2
+          ? f.windup * 0.7
+          : f.windup;
     f.animator.playOnce(names, { fit: windup + 0.7, fade: 0.08 });
   }
 
@@ -8400,6 +8538,13 @@ export class VoxelEngine {
       f.stage = 2;
       f.flashT = 0.5;
       f.stagger = 0;
+    }
+    // final enrage at a quarter health: fastest wind-ups + relentless slams
+    if (f.isBoss && f.stage < 3 && f.hp <= f.maxHp * 0.25) {
+      f.stage = 3;
+      f.flashT = 0.5;
+      f.stagger = 0;
+      f.aoeRadius += 1.5;
     }
     if (f.hp <= 0) {
       f.hp = 0;
@@ -8572,8 +8717,11 @@ export class VoxelEngine {
         0.08,
       f.holder.position.z,
     );
-    (this.bossRing.material as THREE.MeshBasicMaterial).opacity =
-      0.3 + progress * 0.4;
+    const ringMat = this.bossRing.material as THREE.MeshBasicMaterial;
+    // Readability ramp: the ring fades yellow -> orange -> red and brightens as
+    // the slam approaches, so the player can read both the zone AND the timing.
+    ringMat.color.setRGB(1, 1 - progress * 0.85, 0.08);
+    ringMat.opacity = 0.3 + progress * 0.4;
     this.bossRing.visible = true;
   }
 

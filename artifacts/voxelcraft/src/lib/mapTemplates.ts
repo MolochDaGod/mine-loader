@@ -150,6 +150,85 @@ function buildStarterVillage(): WorldFile {
   };
 }
 
+/* ------------------------------ Hollow Arena ------------------------------ */
+/**
+ * "The Hollow Arena" — a 96-wide boss-fight bowl built for team-vs-boss play.
+ * A stone floor ringed by tall walls (no escape), eight unbreakable cover
+ * columns laid in a readable grid for kiting + line-of-sight breaks, a corner
+ * water pool, and a staged animated boss (The Hollow Knight) flanked by two
+ * sword adds. Gear up at the weapon rack by spawn, then bring the boss down
+ * through its three escalating enrage stages. See `docs/team-vs-boss-design.md`.
+ */
+function buildHollowArena(): WorldFile {
+  _seq = 0;
+  const G = 48; // stone floor surface
+  const Y = G + 1; // entities stand on top of the floor
+  const C = 48; // arena center (96 / 2)
+
+  // Eight cover columns in a readable ring: four corners + four cardinals.
+  const pillars = [
+    { x: 30, z: 30, r: 1, height: 6 },
+    { x: 66, z: 30, r: 1, height: 6 },
+    { x: 30, z: 66, r: 1, height: 6 },
+    { x: 66, z: 66, r: 1, height: 6 },
+    { x: C, z: 28, r: 1, height: 7 },
+    { x: C, z: 68, r: 1, height: 7 },
+    { x: 28, z: C, r: 1, height: 7 },
+    { x: 68, z: C, r: 1, height: 7 },
+  ];
+
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: 18,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: 3,
+    oreLayers: 1,
+    floorBlock: "stone",
+    wallBlock: "brickGrey",
+    // Small corner pool — a water element + hazard, off the main fight lanes.
+    water: { x: 8, z: 76, w: 12, l: 10, depth: 8 },
+    pillars,
+    boss: { x: C, z: C, name: "The Hollow Knight", scale: 2.6 },
+    minions: [
+      { x: 38, z: 40 },
+      { x: 58, z: 40 },
+    ],
+  };
+
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+
+  // Decor only — combatants come from map.boss / map.minions, not authored npcs.
+  const props: PropObject[] = [
+    prop("weapon_rack", at(44, 14), 0),
+    prop("campfire", at(52, 14)),
+    prop("torch", at(20, 20)),
+    prop("torch", at(76, 20)),
+    prop("torch", at(20, 76)),
+    prop("torch", at(76, 76)),
+  ];
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    npcs: [],
+    props,
+    spawn: { x: C, y: Y, z: 14 },
+  };
+
+  const world: WorldFileParams = { seed: 1337, chunkIdx: 3, tod: 18 };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: "The Hollow Arena",
+    createdAt: Date.now(),
+    world,
+    scene,
+  };
+}
+
 export const MAP_TEMPLATES: MapTemplate[] = [
   {
     id: "starter-village",
@@ -158,5 +237,13 @@ export const MAP_TEMPLATES: MapTemplate[] = [
       "A walled village with a lake, friendly villagers, farm & water animals, and a working forge. No falling off the edge.",
     size: "Medium · 128",
     build: buildStarterVillage,
+  },
+  {
+    id: "hollow-arena",
+    name: "The Hollow Arena",
+    blurb:
+      "A walled boss arena with cover columns and a three-stage boss — The Hollow Knight — plus two adds. Bring friends: gang up, kite around the pillars, dodge the ground-slam.",
+    size: "Boss · 96",
+    build: buildHollowArena,
   },
 ];
