@@ -126,6 +126,17 @@ export interface MapSpec {
   boss?: { x: number; z: number; name: string; scale?: number } | null;
   /** Optional extra melee enemies ("adds") for team fights. */
   minions?: { x: number; z: number; scale?: number }[];
+  /** Optional friendly NPC allies that fight alongside the player ("the team").
+   *  Each carries a loadout (weapon + skills) that the ally brain
+   *  (`allyRoles.ts`) turns into a combat role at Play time. */
+  allies?: {
+    x: number;
+    z: number;
+    name?: string;
+    weapon?: string;
+    skills?: string[];
+    scale?: number;
+  }[];
 }
 
 export interface SceneDoc {
@@ -210,6 +221,31 @@ function normalizeMap(raw: unknown): MapSpec | null {
         };
       })
     : undefined;
+  const allies = Array.isArray(r.allies)
+    ? r.allies.slice(0, MAX_ENTRIES).map((raw) => {
+        const a = (raw ?? {}) as {
+          x?: unknown;
+          z?: unknown;
+          name?: unknown;
+          weapon?: unknown;
+          skills?: unknown;
+          scale?: unknown;
+        };
+        return {
+          x: Math.trunc(num(a.x, 0, -4096, 4096)),
+          z: Math.trunc(num(a.z, 0, -4096, 4096)),
+          name: str(a.name),
+          weapon: str(a.weapon),
+          skills: Array.isArray(a.skills)
+            ? a.skills
+                .slice(0, 16)
+                .map((s) => str(s))
+                .filter((s): s is string => !!s)
+            : undefined,
+          scale: scaleOf(a.scale),
+        };
+      })
+    : undefined;
   const b = r.boss && typeof r.boss === "object" ? r.boss : null;
   const boss = b
     ? {
@@ -239,6 +275,7 @@ function normalizeMap(raw: unknown): MapSpec | null {
     pillars,
     boss,
     minions,
+    allies,
   };
 }
 

@@ -17,6 +17,16 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
     ? Math.max(0, Math.min(100, (combat.boss.hp / combat.boss.maxHp) * 100))
     : 0;
 
+  const ROLE_META: Record<
+    string,
+    { label: string; icon: string; color: string }
+  > = {
+    tank: { label: "Tank", icon: "🛡️", color: "from-blue-700 to-blue-500" },
+    melee: { label: "Melee", icon: "⚔️", color: "from-sky-600 to-sky-400" },
+    ranged: { label: "Ranged", icon: "🏹", color: "from-teal-600 to-teal-400" },
+    support: { label: "Support", icon: "✨", color: "from-amber-600 to-amber-400" },
+  };
+
   return (
     <>
       {/* hurt flash — red vignette when the player takes a hit */}
@@ -47,6 +57,46 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
               style={{ width: `${bossPct}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {/* party / team widget — compact ally roster with role + health */}
+      {combat.allies.length > 0 && (
+        <div className="pointer-events-none absolute right-4 top-24 z-20 flex w-44 flex-col gap-1.5">
+          <div className="font-mono text-[10px] font-black uppercase tracking-widest text-white/70 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+            Party
+          </div>
+          {combat.allies.map((a, i) => {
+            const meta = ROLE_META[a.role] ?? ROLE_META.melee;
+            const pct = Math.max(
+              0,
+              Math.min(100, (a.hp / a.maxHp) * 100),
+            );
+            return (
+              <div
+                key={i}
+                className={`rounded-sm border border-black/60 bg-black/55 px-2 py-1 ${
+                  a.dead ? "opacity-40 grayscale" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between font-mono text-[10px] font-bold text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+                  <span className="flex items-center gap-1 truncate">
+                    <span>{meta.icon}</span>
+                    <span className="truncate">{a.name}</span>
+                  </span>
+                  <span className="text-white/60">
+                    {a.dead ? "DOWN" : `${a.hp}/${a.maxHp}`}
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-sm border border-black/50 bg-black/50">
+                  <div
+                    className={`h-full bg-gradient-to-r ${meta.color} transition-all duration-200`}
+                    style={{ width: `${a.dead ? 0 : pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

@@ -195,6 +195,33 @@ function buildHollowArena(): WorldFile {
       { x: 38, z: 40 },
       { x: 58, z: 40 },
     ],
+    // The player's team — a real team-vs-boss party. The ally brain derives each
+    // role from weapon + skills: Bastion (sword + guard/taunt) tanks and pulls
+    // aggro, Sable (crossbow + marksman) fires bolts from range, and Wren (staff
+    // + heal/blessing) keeps the team topped up.
+    allies: [
+      {
+        x: C - 6,
+        z: G - 14,
+        name: "Bastion",
+        weapon: "Greatsword",
+        skills: ["guard", "taunt", "shield"],
+      },
+      {
+        x: C + 6,
+        z: G - 14,
+        name: "Sable",
+        weapon: "Crossbow",
+        skills: ["marksman", "snipe"],
+      },
+      {
+        x: C,
+        z: G - 16,
+        name: "Wren",
+        weapon: "Staff",
+        skills: ["heal", "blessing", "mend"],
+      },
+    ],
   };
 
   const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });

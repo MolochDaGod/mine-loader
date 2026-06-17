@@ -2,6 +2,12 @@ import * as THREE from "three";
 import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate, type ModelDef } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
 import {
+  loadoutToStats,
+  roleLabel,
+  type AllyRole,
+  type AllyLoadout,
+} from "./allyRoles";
+import {
   rollChestLoot,
   rollBlockDrops,
   blockMineHits,
@@ -97,6 +103,14 @@ export interface CombatBossInfo {
   maxHp: number;
   stage: number;
 }
+/** A friendly ally in the player's team, surfaced to the party HUD widget. */
+export interface CombatAllyInfo {
+  name: string;
+  role: AllyRole;
+  hp: number;
+  maxHp: number;
+  dead: boolean;
+}
 export interface CombatState {
   active: boolean;
   health: number;
@@ -128,6 +142,8 @@ export interface CombatState {
   rangedReady: boolean;
   /** equipped armor defense points (mitigates incoming damage on the HUD) */
   defense: number;
+  /** the player's team of friendly allies (empty when fighting solo) */
+  allies: CombatAllyInfo[];
 }
 
 type FoeState =
@@ -294,6 +310,47 @@ interface FoeTarget {
   y: number;
   z: number;
   id: string | null;
+  /** When set, this target is a friendly ally (not a player) — foe strikes route
+   *  to damageAlly() instead of the player/peer damage paths. */
+  allyRef?: Ally;
+}
+
+/** Runtime friendly combat agent ("the team"): a player-allied NPC built on
+ *  enterPlay from ally patrols. Mirrors the Foe state machine but targets the
+ *  nearest hostile foe and leashes to the player. References an existing holder
+ *  (never owns geometry). Its role/stats come from the ally brain (allyRoles). */
+interface Ally {
+  holder: THREE.Object3D;
+  name: string;
+  role: AllyRole;
+  baseScale: number;
+  homeX: number;
+  homeZ: number;
+  hp: number;
+  maxHp: number;
+  state: FoeState;
+  stateT: number;
+  attackCd: number;
+  hitDone: boolean;
+  flashT: number;
+  hitT: number;
+  hitMag: number;
+  kbX: number;
+  kbZ: number;
+  deadT: number;
+  // combat profile resolved from the loadout brain
+  aggro: number;
+  reach: number;
+  speed: number;
+  dmg: number;
+  windup: number;
+  ranged: boolean;
+  heals: boolean;
+  taunts: boolean;
+  followDist: number;
+  healCd: number;
+  animator?: CharacterAnimator;
+  style: AttackStyle;
 }
 
 // Distinct tint for other players' avatars so they read as "not me".
@@ -854,6 +911,10 @@ export class VoxelEngine {
     isBoss?: boolean;
     bossName?: string;
     baseScale?: number;
+    // when set, this patrol is a friendly ALLY (built into this.allies by
+    // buildAllies, skipped by buildFoes). Carries the loadout the ally brain
+    // turns into a combat role.
+    ally?: AllyLoadout;
   }[] = [];
   // Animated wandering wildlife (GLB animals). Each owns an AnimationMixer and
   // a simple roam state machine (idle <-> walk within a home radius).
@@ -1134,6 +1195,8 @@ export class VoxelEngine {
 
   /* ---------- souls-style combat (Play mode) ---------- */
   private foes: Foe[] = [];
+  // friendly combat agents ("the team"); built on enterPlay from ally patrols.
+  private allies: Ally[] = [];
   private playHealth = 20;
   private playMaxHealth = 20;
   private playStamina = STAMINA_MAX;
@@ -3376,7 +3439,7 @@ export class VoxelEngine {
   /** Tint a humanoid instance by role, reusing one cloned material per
    *  (role, source-material) pair (cached on the engine) so repeated
    *  regenerations don't pile up GPU materials. */
-  private tintHumanoid(model: THREE.Object3D, role: HumanoidRole, hex: number) {
+  private tintHumanoid(model: THREE.Object3D, role: string, hex: number) {
     model.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
@@ -3398,6 +3461,7 @@ export class VoxelEngine {
   private clearWorldModels() {
     this.modelsToken.id++;
     this.patrols = [];
+    this.allies = [];
     for (const c of this.critters) c.mixer.stopAllAction();
     this.critters = [];
     for (const h of this.humanoids) h.animator.dispose();
@@ -3488,6 +3552,41 @@ export class VoxelEngine {
         baseScale: inst.holder.scale.x,
       });
     };
+    // Friendly NPC allies ("the team"): same animated-humanoid path as enemies,
+    // but tinted by combat role and flagged `ally` on the patrol so buildAllies
+    // (not buildFoes) turns them into friendly combat agents at Play time.
+    const spawnAlly = (cx: number, cz: number, loadout: AllyLoadout) => {
+      const inst = instantiate(def, t);
+      if (!inst.mixer || !inst.actions) return;
+      const ix = Math.max(0, Math.min(CHUNK - 1, Math.round(cx)));
+      const iz = Math.max(0, Math.min(CHUNK - 1, Math.round(cz)));
+      const y = heights[iz * CHUNK + ix] + 1;
+      const model = inst.holder.children[0];
+      if (model) model.rotation.y += HUMANOID_FACE_YAW;
+      const stats = loadoutToStats(loadout);
+      this.tintHumanoid(inst.holder, "ally_" + stats.role, stats.tint);
+      inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+      if (loadout.scale) inst.holder.scale.multiplyScalar(loadout.scale);
+      inst.holder.rotation.y = rng() * Math.PI * 2;
+      this.entityGroup!.add(inst.holder);
+      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      animator.setBase("Idle");
+      const style: AttackStyle = stats.role === "support" ? "magic" : "sword";
+      this.humanoids.push({ holder: inst.holder, animator, role: "hero", style });
+      this.foeAnim.set(inst.holder, { animator, style });
+      this.patrols.push({
+        holder: inst.holder,
+        homeX: ix + 0.5,
+        homeZ: iz + 0.5,
+        roam: 4,
+        speed: 1.4,
+        dir: rng() * Math.PI * 2,
+        timer: 1 + rng() * 3,
+        baseScale: inst.holder.scale.x,
+        ally: loadout,
+      });
+    };
+
     spawn(
       map.boss.x,
       map.boss.z,
@@ -3498,6 +3597,13 @@ export class VoxelEngine {
     );
     for (const m of map.minions ?? [])
       spawn(m.x, m.z, "villager", false, "Enemy", m.scale ?? 1);
+    for (const a of map.allies ?? [])
+      spawnAlly(a.x, a.z, {
+        name: a.name ?? "Ally",
+        weapon: a.weapon ?? "Sword",
+        skills: a.skills ?? [],
+        scale: a.scale,
+      });
   }
 
   private async populateModels(
@@ -6171,6 +6277,7 @@ export class VoxelEngine {
     if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
     void this.buildPlayerAvatar();
     this.buildFoes();
+    this.buildAllies();
     // entering Play is a user gesture — create/resume the audio context now so
     // the first trap/hit SFX can actually sound (autoplay policy).
     this.ensureAudio();
@@ -6210,6 +6317,7 @@ export class VoxelEngine {
     if (this.lockMarker) this.lockMarker.visible = false;
     this.clearPlayerAvatar();
     this.clearFoes();
+    this.clearAllies();
     // Only rebuild authored objects if Play actually moved or spawned them.
     // When nothing changed this skip keeps the editor/play loop instant.
     if (this.playDirty) void this.respawnAuthored();
@@ -6577,6 +6685,7 @@ export class VoxelEngine {
       }
     }
     this.updateFoes(dt);
+    this.updateAllies(dt);
     this.updateProjectiles(dt);
     this.updateTraps(dt);
     this.updateBoltDrops(dt);
@@ -6820,6 +6929,7 @@ export class VoxelEngine {
     this.aimingFoe = false;
     this.updateLockMarker();
     this.updateFoes(dt);
+    this.updateAllies(dt);
     this.updateProjectiles(dt);
     this.updateTraps(dt);
     this.updateBoltDrops(dt);
@@ -6887,6 +6997,7 @@ export class VoxelEngine {
   private buildFoes() {
     this.foes = [];
     for (const p of this.patrols) {
+      if (p.ally) continue; // friendly patrols become allies, not foes
       const boss = !!p.isBoss;
       p.holder.visible = true;
       p.holder.rotation.x = 0;
@@ -6977,6 +7088,361 @@ export class VoxelEngine {
     }
     this.foes = [];
     if (this.bossRing) this.bossRing.visible = false;
+  }
+
+  /* =====================================================
+     TEAM / ALLIES (friendly combat agents)
+  ===================================================== */
+
+  /** Build the Play-mode ally list from friendly ("ally") patrols. Mirrors
+   *  buildFoes: references existing holders, re-run on every enterPlay so the
+   *  team revives for a rematch. Role + stats come from the ally brain. */
+  private buildAllies() {
+    this.allies = [];
+    for (const p of this.patrols) {
+      if (!p.ally) continue;
+      p.holder.visible = true;
+      p.holder.rotation.x = 0;
+      if (p.baseScale) p.holder.scale.setScalar(p.baseScale);
+      p.holder.position.set(
+        p.homeX,
+        this.surfaceY(Math.round(p.homeX), Math.round(p.homeZ)) + 1,
+        p.homeZ,
+      );
+      this.foeAnim.get(p.holder)?.animator.forceBase("Idle");
+      const stats = loadoutToStats(p.ally);
+      this.allies.push({
+        holder: p.holder,
+        name: p.ally.name || roleLabel(stats.role),
+        role: stats.role,
+        baseScale: p.holder.scale.x,
+        homeX: p.homeX,
+        homeZ: p.homeZ,
+        hp: stats.hp,
+        maxHp: stats.hp,
+        state: "idle",
+        stateT: 0,
+        attackCd: 0,
+        hitDone: false,
+        flashT: 0,
+        hitT: 0,
+        hitMag: 0,
+        kbX: 0,
+        kbZ: 0,
+        deadT: 0,
+        aggro: stats.aggro,
+        reach: stats.reach,
+        speed: stats.speed,
+        dmg: stats.dmg,
+        windup: stats.windup,
+        ranged: stats.ranged,
+        heals: stats.heals,
+        taunts: stats.taunts,
+        followDist: stats.followDist,
+        healCd: 0,
+        animator: this.foeAnim.get(p.holder)?.animator,
+        style: this.foeAnim.get(p.holder)?.style ?? "sword",
+      });
+    }
+  }
+
+  /** Restore ally holders (lean/scale/visibility) when leaving Play. */
+  private clearAllies() {
+    for (const a of this.allies) {
+      a.holder.rotation.x = 0;
+      a.holder.visible = true;
+      a.holder.scale.setScalar(a.baseScale);
+      a.animator?.forceBase("Idle");
+    }
+    this.allies = [];
+  }
+
+  /** Step an ally toward (tx,tz), trying a fan of headings around the direct
+   *  line so it routes around hills/water instead of walking into them. */
+  private stepAllyToward(a: Ally, tx: number, tz: number, dt: number): boolean {
+    const ax = a.holder.position.x;
+    const az = a.holder.position.z;
+    const base = Math.atan2(tz - az, tx - ax);
+    const step = a.speed * dt;
+    const offsets = [0, 0.4, -0.4, 0.85, -0.85, 1.3, -1.3, 1.9, -1.9];
+    for (const off of offsets) {
+      const ang = base + off;
+      const nx = ax + Math.cos(ang) * step;
+      const nz = az + Math.sin(ang) * step;
+      if (this.canWalkTo(ax, az, nx, nz)) {
+        a.holder.position.x = nx;
+        a.holder.position.z = nz;
+        a.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        a.holder.rotation.y = -ang + Math.PI / 2;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Find the nearest living foe to a point (an ally's target acquisition). */
+  private nearestFoeTo(x: number, z: number): Foe | null {
+    let best: Foe | null = null;
+    let bestD = Infinity;
+    for (const f of this.foes) {
+      if (f.state === "dead") continue;
+      const d = Math.hypot(f.holder.position.x - x, f.holder.position.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    return best;
+  }
+
+  /** Per-frame team AI. Host/solo only — peers render allies idle (allies are
+   *  not yet networked). Each ally targets the nearest foe and engages by role:
+   *  melee/tank chase + strike, ranged kite + fire bolts, support heals the team
+   *  and pokes. All leash back to the player when no foe is in range. */
+  private updateAllies(dt: number) {
+    if (this.allies.length === 0) return;
+    if (this.coopIsPeer) return; // host is the authority; peers just render
+    for (const a of this.allies) {
+      if (a.flashT > 0) a.flashT = Math.max(0, a.flashT - dt);
+      if (a.healCd > 0) a.healCd -= dt;
+      if (a.attackCd > 0) a.attackCd -= dt;
+
+      if (a.state === "dead") {
+        a.deadT -= dt;
+        if (a.deadT < 0.6) a.holder.position.y -= dt * 0.5;
+        if (a.deadT <= 0) a.holder.visible = false;
+        continue;
+      }
+
+      // hit reaction (scale punch + decaying knockback), mirroring foes
+      if (a.hitT > 0) {
+        a.hitT = Math.max(0, a.hitT - dt);
+        const punch =
+          a.hitMag * (a.hitT > 0 ? a.hitT / (0.16 + a.hitMag * 0.14) : 0);
+        a.holder.scale.setScalar(a.baseScale * (1 + punch * 0.28));
+      } else if (a.holder.scale.x !== a.baseScale) {
+        a.holder.scale.setScalar(a.baseScale);
+      }
+      if (a.kbX !== 0 || a.kbZ !== 0) {
+        const nx = a.holder.position.x + a.kbX * dt;
+        const nz = a.holder.position.z + a.kbZ * dt;
+        if (this.canWalkTo(a.holder.position.x, a.holder.position.z, nx, nz)) {
+          a.holder.position.x = nx;
+          a.holder.position.z = nz;
+        }
+        const decay = Math.exp(-9 * dt);
+        a.kbX *= decay;
+        a.kbZ *= decay;
+        if (Math.abs(a.kbX) < 0.05 && Math.abs(a.kbZ) < 0.05) {
+          a.kbX = 0;
+          a.kbZ = 0;
+        }
+      }
+
+      if (a.state === "stagger") {
+        a.stateT -= dt;
+        if (a.stateT <= 0) {
+          a.animator?.setBase("Idle");
+          a.state = "chase";
+        }
+        continue;
+      }
+
+      const ax = a.holder.position.x;
+      const az = a.holder.position.z;
+      const distToPlayer = Math.hypot(
+        this.playPos.x - ax,
+        this.playPos.z - az,
+      );
+
+      // support: mend the player + wounded allies on cooldown regardless of state
+      if (a.heals && a.healCd <= 0) {
+        let healed = false;
+        if (
+          !this.playDead &&
+          this.playHealth < this.playMaxHealth &&
+          distToPlayer < a.reach
+        ) {
+          this.playHealth = Math.min(
+            this.playMaxHealth,
+            this.playHealth + Math.ceil(this.playMaxHealth * 0.18),
+          );
+          healed = true;
+        }
+        for (const o of this.allies) {
+          if (o === a || o.state === "dead" || o.hp >= o.maxHp) continue;
+          if (
+            Math.hypot(o.holder.position.x - ax, o.holder.position.z - az) <
+            a.reach
+          ) {
+            o.hp = Math.min(o.maxHp, o.hp + Math.ceil(o.maxHp * 0.18));
+            o.flashT = 0.2;
+            healed = true;
+          }
+        }
+        if (healed) {
+          a.healCd = 4;
+          a.animator?.playOnce(["MagicCast", "GreatSword", "Punch"], {
+            fit: 0.7,
+            fade: 0.08,
+          });
+          this.emitCombat(true);
+        }
+      }
+
+      const foe = this.nearestFoeTo(ax, az);
+      const foeDist = foe
+        ? Math.hypot(foe.holder.position.x - ax, foe.holder.position.z - az)
+        : Infinity;
+      // only engage a foe within the ally's aggro AND not too far from the
+      // player (the leash) — protectors don't wander off across the map
+      const tooFarFromPlayer = distToPlayer > a.followDist + a.aggro;
+      const engage = !!foe && foeDist < a.aggro && !tooFarFromPlayer;
+
+      // leash: no foe to fight (or out of leash) → regroup on the player
+      if (!engage) {
+        if (distToPlayer > a.followDist) {
+          a.state = "chase";
+          a.animator?.setBase(a.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+          this.stepAllyToward(a, this.playPos.x, this.playPos.z, dt);
+        } else {
+          a.state = "idle";
+          a.animator?.setBase("Idle");
+        }
+        continue;
+      }
+
+      // a foe is engaged — face it
+      const tx = foe!.holder.position.x;
+      const tz = foe!.holder.position.z;
+      a.holder.rotation.y =
+        -Math.atan2(tz - az, tx - ax) + Math.PI / 2;
+
+      if (a.state === "recover") {
+        a.stateT -= dt;
+        if (a.stateT <= 0) {
+          a.state = "chase";
+          a.animator?.setBase(a.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+        }
+        continue;
+      }
+      if (a.state === "windup") {
+        a.stateT -= dt;
+        if (a.stateT <= 0) {
+          a.state = "strike";
+          a.stateT = 0.18;
+          a.hitDone = false;
+        }
+        continue;
+      }
+      if (a.state === "strike") {
+        if (!a.hitDone) {
+          a.hitDone = true;
+          this.allyStrike(a, foe!);
+        }
+        a.stateT -= dt;
+        if (a.stateT <= 0) {
+          a.state = "recover";
+          a.stateT = a.ranged ? 0.4 : 0.6;
+          a.attackCd = a.ranged ? 1.1 : 0.9;
+        }
+        continue;
+      }
+
+      // idle/chase → close to engagement range, then attack
+      const inRange = a.ranged
+        ? foeDist <= a.reach &&
+          this.hasLineOfSight(ax, az, tx, tz)
+        : foeDist <= a.reach;
+      if (inRange && a.attackCd <= 0) {
+        a.state = "windup";
+        a.stateT = a.windup;
+        a.hitDone = false;
+        this.playAllyAttack(a);
+      } else if (a.ranged && foeDist < a.reach * 0.5) {
+        // ranged kiter — back away a little to keep distance
+        a.state = "chase";
+        a.animator?.setBase(["Run"]);
+        this.stepAllyToward(
+          a,
+          ax + (ax - tx),
+          az + (az - tz),
+          dt,
+        );
+      } else if (!inRange) {
+        a.state = "chase";
+        a.animator?.setBase(a.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+        this.stepAllyToward(a, tx, tz, dt);
+      }
+    }
+  }
+
+  /** Play an ally's attack clip (matches its style/role). */
+  private playAllyAttack(a: Ally) {
+    if (!a.animator) return;
+    const names: string[] = a.ranged
+      ? ["BowDraw", "SwordAttack", "Punch"]
+      : a.style === "magic"
+        ? ["MagicCast", "GreatSword"]
+        : ["SwordAttack", "GreatSword"];
+    a.animator.playOnce(names, { fit: a.windup + 0.6, fade: 0.08 });
+  }
+
+  /** Resolve an ally's landed hit on a foe: ranged allies fire a visible bolt
+   *  (hitscan damage), melee allies strike in reach. Taunting tanks also yank
+   *  the foe's awareness onto themselves so it peels off the player. */
+  private allyStrike(a: Ally, foe: Foe) {
+    if (foe.state === "dead") return;
+    const ax = a.holder.position.x;
+    const az = a.holder.position.z;
+    const tx = foe.holder.position.x;
+    const tz = foe.holder.position.z;
+    if (a.ranged) {
+      // visible tracer from the ally's chest toward the foe
+      const oy = a.holder.position.y + 1.2;
+      this.spawnVisualProjectile(
+        ax,
+        oy,
+        az,
+        tx - ax,
+        foe.holder.position.y + 1.0 - oy,
+        tz - az,
+      );
+    }
+    this.damageFoe(foe, a.dmg);
+    if (a.taunts) {
+      // pull the foe's attention to the protector
+      foe.lastSeenX = ax;
+      foe.lastSeenZ = az;
+      foe.alert = Math.max(foe.alert, 5);
+    }
+  }
+
+  /** Apply damage to an ally (foe strikes route here). Death plays the clip and
+   *  sinks the body; the ally revives on the next enterPlay. */
+  private damageAlly(a: Ally, dmg: number) {
+    if (a.state === "dead") return;
+    a.hp -= dmg;
+    a.flashT = 0.18;
+    const mag = Math.max(0.18, Math.min(1, dmg / 30));
+    a.hitT = 0.16 + mag * 0.14;
+    a.hitMag = mag;
+    this.spawnHitFx(
+      a.holder.position.x,
+      a.holder.position.y + 1.0,
+      a.holder.position.z,
+      mag,
+    );
+    if (a.hp <= 0) {
+      a.hp = 0;
+      a.state = "dead";
+      a.deadT = a.animator ? 2.2 : 1.4;
+      a.animator?.playOnce("Death", { hold: true, fade: 0.15 });
+      this.emitCombat(true);
+      return;
+    }
+    a.animator?.playOnce("Hit");
+    this.emitCombat(true);
   }
 
   /* =====================================================
@@ -7174,6 +7640,18 @@ export class VoxelEngine {
       out.push({ x: this.playPos.x, y: this.playPos.y, z: this.playPos.z, id: null });
     for (const [id, s] of this.remoteStates) {
       if (s.embodied && !s.dead) out.push({ x: s.x, y: s.y, z: s.z, id });
+    }
+    // friendly allies are valid foe targets too, so the team genuinely soaks
+    // damage (tanks pull aggro). Routed to damageAlly() in the strike handler.
+    for (const a of this.allies) {
+      if (a.state === "dead") continue;
+      out.push({
+        x: a.holder.position.x,
+        y: a.holder.position.y,
+        z: a.holder.position.z,
+        id: null,
+        allyRef: a,
+      });
     }
     return out;
   }
@@ -7535,7 +8013,9 @@ export class VoxelEngine {
             // whichever player it caught (peers apply it locally over the net).
             if (tgt && dist <= f.aoeRadius && inVertRange) {
               if (tgt.id === null) {
-                if (!this.isPlayerInvuln()) this.damagePlayer(f.dmg + 2);
+                if (tgt.allyRef) {
+                  this.damageAlly(tgt.allyRef, f.dmg + 2);
+                } else if (!this.isPlayerInvuln()) this.damagePlayer(f.dmg + 2);
               } else {
                 // unblockable slam: peer can only dodge it (aoe = true)
                 this.onCoopPlayerHit?.(
@@ -7547,7 +8027,10 @@ export class VoxelEngine {
               }
             }
           } else if (tgt && dist <= f.reach * 1.25 && inVertRange) {
-            if (tgt.id === null) {
+            if (tgt.id === null && tgt.allyRef) {
+              // a friendly ally soaked the blow
+              this.damageAlly(tgt.allyRef, f.dmg);
+            } else if (tgt.id === null) {
               // our own local player: dodge i-frames + parry apply here
               if (!this.isPlayerInvuln()) {
                 if (this.playParryT > 0) {
@@ -8765,6 +9248,13 @@ export class VoxelEngine {
       ammo: Math.floor(this.playAmmo),
       rangedReady: this.rangedCd <= 0 && this.playAmmo >= 1,
       defense: this.playArmorDef,
+      allies: this.allies.map((a) => ({
+        name: a.name,
+        role: a.role,
+        hp: Math.max(0, Math.round(a.hp)),
+        maxHp: a.maxHp,
+        dead: a.state === "dead",
+      })),
     });
   }
 
