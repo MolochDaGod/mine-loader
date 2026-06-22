@@ -53,7 +53,7 @@ Run top to bottom before publishing. Each item links to the section/file that ex
 
 **Debugging — where the signal is**
 - **Dev:** workflow console logs via `refresh_all_logs` (server = pino `req.log`; never `console.log` in server code). Browser console for frontend/WebGL.
-- **Production:** `fetch_deployment_logs` (filter `ERROR|Exception|failed`). Health probe at `/api/healthz`.
+- **Production:** `fetch_deployment_logs` (filter `ERROR|Exception|failed`). Liveness `/api/healthz`; readiness (DB-backed, 503 when down) `/api/readyz`; runtime `/api/metrics` (uptime + event-bus counters + job-queue stats). Async AI jobs: `POST /api/jobs/ai` → poll `GET /api/jobs/{id}`.
 - **Prod data:** the `database` skill with `environment: "production"` (read-only) to confirm rows exist (e.g. empty `blocks` ⇒ boot seed didn't run).
 - **Static errors:** the `diagnostics` skill (LSP). If editor and CLI disagree, trust `pnpm run typecheck`.
 

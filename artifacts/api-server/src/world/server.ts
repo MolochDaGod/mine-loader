@@ -9,6 +9,8 @@ import {
 } from "@workspace/world-protocol";
 import { verifyGrudgeSession, type GrudgeUser } from "../lib/grudge";
 import { logger } from "../lib/logger";
+import { bus } from "../runtime/eventBus";
+import { onShutdown } from "../runtime/lifecycle";
 import { WorldRoom } from "./room";
 import {
   loadOrCreateWorld,
@@ -69,6 +71,7 @@ async function getRoom(worldId: string): Promise<RoomEntry> {
     };
     rooms.set(worldId, entry);
     roomLoads.delete(worldId);
+    bus.emit("world.room.loaded", { worldId });
     return entry;
   })();
   roomLoads.set(worldId, load);
@@ -106,6 +109,7 @@ async function sweepIdleRooms(): Promise<void> {
       !entry.room.hasPendingState()
     ) {
       rooms.delete(worldId);
+      bus.emit("world.room.evicted", { worldId });
       logger.info({ worldId }, "Idle world room unloaded");
     }
   }
@@ -158,9 +162,13 @@ function flushAll(): Promise<void> {
 }
 
 async function flushRooms(): Promise<void> {
+  const startedAt = Date.now();
+  let flushedWorlds = 0;
   for (const [worldId, { room }] of rooms) {
+    let didWork = false;
     const blocks = room.takeDirtyBlocks();
     if (blocks.length) {
+      didWork = true;
       try {
         await flushBlocks(worldId, blocks);
       } catch (err) {
@@ -171,6 +179,7 @@ async function flushRooms(): Promise<void> {
 
     const meta = room.takeDirtyMeta();
     if (meta) {
+      didWork = true;
       // Meta carries the scene too, so a meta write subsumes a pending scene.
       try {
         await flushMeta(worldId, meta);
@@ -181,6 +190,7 @@ async function flushRooms(): Promise<void> {
     } else {
       const scene = room.takeDirtyScene();
       if (scene) {
+        didWork = true;
         try {
           await flushScene(worldId, scene);
         } catch (err) {
@@ -195,6 +205,7 @@ async function flushRooms(): Promise<void> {
 
     const progress = room.takeProgress();
     if (progress.length) {
+      didWork = true;
       try {
         await flushProgress(worldId, progress);
       } catch (err) {
@@ -205,6 +216,15 @@ async function flushRooms(): Promise<void> {
         );
       }
     }
+
+    if (didWork) flushedWorlds += 1;
+  }
+
+  if (flushedWorlds > 0) {
+    bus.emit("world.flushed", {
+      worlds: flushedWorlds,
+      durationMs: Date.now() - startedAt,
+    });
   }
 }
 
@@ -327,6 +347,11 @@ export function attachWorldServer(server: HttpServer): void {
         room.addPlayer(conn, progress);
         // Room is occupied again — cancel any pending idle eviction.
         entry.lastEmptyAt = null;
+        bus.emit("player.connected", {
+          playerId: ctx.user.id,
+          worldId: ctx.worldId,
+          connId,
+        });
 
         ws.on("message", (raw) => {
           const st = sockState.get(ws);
@@ -349,6 +374,11 @@ export function attachWorldServer(server: HttpServer): void {
 
         ws.on("close", () => {
           room.removePlayer(connId);
+          bus.emit("player.disconnected", {
+            playerId: ctx.user.id,
+            worldId: ctx.worldId,
+            connId,
+          });
           // If that was the last player, start the idle-eviction clock.
           if (room.playerCount() === 0) entry.lastEmptyAt = Date.now();
           // Persist this player's latest progress immediately on disconnect so
@@ -404,22 +434,24 @@ export function attachWorldServer(server: HttpServer): void {
     });
   }, ROOM_SWEEP_MS);
 
-  const shutdown = () => {
+  // Register the world's graceful shutdown with the central lifecycle so order
+  // is explicit (world flush → … → http close) and the process actually exits.
+  // Returns a promise the lifecycle awaits, so the final flush completes before
+  // connections are dropped — world state survives a Reserved-VM redeploy.
+  onShutdown("world-server", async () => {
     clearInterval(heartbeat);
     clearInterval(flushTimer);
     clearInterval(sweepTimer);
     // Wait for any in-flight flush to settle, then run one final guaranteed pass
     // so last-moment dirty state is persisted before connections are dropped.
-    void Promise.resolve(flushInFlight)
-      .catch(() => {})
-      .then(() => flushAll())
-      .finally(() => {
-        for (const ws of wss.clients) ws.terminate();
-        wss.close();
-      });
-  };
-  process.once("SIGTERM", shutdown);
-  process.once("SIGINT", shutdown);
+    try {
+      await Promise.resolve(flushInFlight).catch(() => {});
+      await flushAll();
+    } finally {
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    }
+  });
 
   logger.info({ path: WORLD_PATH }, "Persistent world server attached");
 }

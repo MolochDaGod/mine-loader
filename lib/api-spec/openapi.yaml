@@ -55,6 +55,97 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /readyz:
+    get:
+      operationId: readinessCheck
+      tags: [health]
+      summary: Readiness check
+      description: >-
+        Reports whether the server's dependencies (database) are reachable.
+        Returns 503 when a dependency is down so a load balancer can hold traffic.
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessStatus"
+        "503":
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessStatus"
+  /metrics:
+    get:
+      operationId: getRuntimeMetrics
+      tags: [health]
+      summary: Runtime metrics
+      description: Server uptime, event-bus counters, and job-queue stats.
+      responses:
+        "200":
+          description: Metrics snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeMetrics"
+  /jobs/ai:
+    post:
+      operationId: enqueueAiJob
+      tags: [jobs]
+      summary: Enqueue an async AI generation job
+      description: >-
+        Queues a prompt for the background AI worker and returns a job id
+        immediately. Poll GET /jobs/{id} for the result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AiJobInput"
+      responses:
+        "202":
+          description: Job accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobAccepted"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "429":
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /jobs/{id}:
+    get:
+      operationId: getJobStatus
+      tags: [jobs]
+      summary: Get a background job's status/result
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobStatusResponse"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /npc/chat:
     post:
       operationId: chatWithNpc
@@ -1023,4 +1114,90 @@ components:
       properties:
         error:
           type: string
+    ReadinessStatus:
+      type: object
+      required: [status, checks, uptimeSeconds]
+      properties:
+        status:
+          type: string
+          enum: [ready, degraded]
+        checks:
+          type: object
+          required: [database]
+          properties:
+            database:
+              type: boolean
+        uptimeSeconds:
+          type: number
+    RuntimeMetrics:
+      type: object
+      required: [uptimeSeconds, events, jobs]
+      properties:
+        uptimeSeconds:
+          type: number
+        events:
+          type: object
+          additionalProperties:
+            type: integer
+        jobs:
+          type: object
+          required: [queued, active, total]
+          properties:
+            queued:
+              type: integer
+            active:
+              type: integer
+            total:
+              type: integer
+    AiJobInput:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        system:
+          type: string
+          maxLength: 4000
+        maxTokens:
+          type: integer
+          minimum: 1
+          maximum: 4096
+    JobAccepted:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+    JobStatusResponse:
+      type: object
+      required: [id, type, status, attempts, createdAt]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+          enum: [queued, running, completed, failed]
+        attempts:
+          type: integer
+        result:
+          type: object
+          nullable: true
+          additionalProperties: true
+        error:
+          type: string
+          nullable: true
+        createdAt:
+          type: number
+        startedAt:
+          type: number
+          nullable: true
+        finishedAt:
+          type: number
+          nullable: true
 

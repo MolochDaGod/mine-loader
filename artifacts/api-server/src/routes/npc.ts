@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
-import { anthropic } from "@workspace/integrations-anthropic-ai";
 import { ChatWithNpcBody, ChatWithNpcResponse } from "@workspace/api-zod";
+import { runCompletion } from "../ai/aiService";
+import { bus } from "../runtime/eventBus";
 
 const router: IRouter = Router();
 
@@ -123,23 +124,18 @@ router.post("/npc/chat", async (req, res) => {
     return;
   }
 
+  const startedAt = Date.now();
   try {
-    const message = await anthropic.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 512,
+    const text = await runCompletion({
       system: buildSystemPrompt(npc),
-      messages: messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      maxTokens: 512,
     });
-
-    const block = message.content[0];
-    const reply =
-      block && block.type === "text"
-        ? block.text
-        : "...";
-
+    const reply = text || "...";
+    bus.emit("ai.chat.completed", {
+      npcId,
+      durationMs: Date.now() - startedAt,
+    });
     const data = ChatWithNpcResponse.parse({ reply });
     res.json(data);
   } catch (err) {

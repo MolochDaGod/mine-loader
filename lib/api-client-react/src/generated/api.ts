@@ -20,6 +20,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AiJobInput,
   ApiErrorResponse,
   AssetLicense,
   AssetManifestResponse,
@@ -35,12 +36,16 @@ import type {
   GetBlocksParams,
   HealthStatus,
   InviteReply,
+  JobAccepted,
+  JobStatusResponse,
   JoinWorldInput,
   LobbyWorld,
   LobbyWorldsResponse,
   NpcChatInput,
   NpcChatReply,
   PlayerProfile,
+  ReadinessStatus,
+  RuntimeMetrics,
   ShareWorldInput,
   ShareWorldReply,
   SharedWorldReply
@@ -202,6 +207,311 @@ export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getHealthCheckQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getReadinessCheckUrl = () => {
+
+
+
+
+  return `/api/readyz`
+}
+
+/**
+ * Reports whether the server's dependencies (database) are reachable. Returns 503 when a dependency is down so a load balancer can hold traffic.
+ * @summary Readiness check
+ */
+export const readinessCheck = async ( options?: RequestInit): Promise<ReadinessStatus> => {
+
+  return customFetch<ReadinessStatus>(getReadinessCheckUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadinessCheckQueryKey = () => {
+    return [
+    `/api/readyz`
+    ] as const;
+    }
+
+
+export const getReadinessCheckQueryOptions = <TData = Awaited<ReturnType<typeof readinessCheck>>, TError = ErrorType<ReadinessStatus>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof readinessCheck>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadinessCheckQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readinessCheck>>> = ({ signal }) => readinessCheck({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readinessCheck>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ReadinessCheckQueryResult = NonNullable<Awaited<ReturnType<typeof readinessCheck>>>
+export type ReadinessCheckQueryError = ErrorType<ReadinessStatus>
+
+
+/**
+ * @summary Readiness check
+ */
+
+export function useReadinessCheck<TData = Awaited<ReturnType<typeof readinessCheck>>, TError = ErrorType<ReadinessStatus>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof readinessCheck>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getReadinessCheckQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetRuntimeMetricsUrl = () => {
+
+
+
+
+  return `/api/metrics`
+}
+
+/**
+ * Server uptime, event-bus counters, and job-queue stats.
+ * @summary Runtime metrics
+ */
+export const getRuntimeMetrics = async ( options?: RequestInit): Promise<RuntimeMetrics> => {
+
+  return customFetch<RuntimeMetrics>(getGetRuntimeMetricsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetRuntimeMetricsQueryKey = () => {
+    return [
+    `/api/metrics`
+    ] as const;
+    }
+
+
+export const getGetRuntimeMetricsQueryOptions = <TData = Awaited<ReturnType<typeof getRuntimeMetrics>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getRuntimeMetrics>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRuntimeMetricsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRuntimeMetrics>>> = ({ signal }) => getRuntimeMetrics({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRuntimeMetrics>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetRuntimeMetricsQueryResult = NonNullable<Awaited<ReturnType<typeof getRuntimeMetrics>>>
+export type GetRuntimeMetricsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Runtime metrics
+ */
+
+export function useGetRuntimeMetrics<TData = Awaited<ReturnType<typeof getRuntimeMetrics>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getRuntimeMetrics>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetRuntimeMetricsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getEnqueueAiJobUrl = () => {
+
+
+
+
+  return `/api/jobs/ai`
+}
+
+/**
+ * Queues a prompt for the background AI worker and returns a job id immediately. Poll GET /jobs/{id} for the result.
+ * @summary Enqueue an async AI generation job
+ */
+export const enqueueAiJob = async (aiJobInput: AiJobInput, options?: RequestInit): Promise<JobAccepted> => {
+
+  return customFetch<JobAccepted>(getEnqueueAiJobUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      aiJobInput,)
+  }
+);}
+
+
+
+
+export const getEnqueueAiJobMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enqueueAiJob>>, TError,{data: BodyType<AiJobInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof enqueueAiJob>>, TError,{data: BodyType<AiJobInput>}, TContext> => {
+
+const mutationKey = ['enqueueAiJob'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof enqueueAiJob>>, {data: BodyType<AiJobInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  enqueueAiJob(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EnqueueAiJobMutationResult = NonNullable<Awaited<ReturnType<typeof enqueueAiJob>>>
+    export type EnqueueAiJobMutationBody = BodyType<AiJobInput>
+    export type EnqueueAiJobMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Enqueue an async AI generation job
+ */
+export const useEnqueueAiJob = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enqueueAiJob>>, TError,{data: BodyType<AiJobInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof enqueueAiJob>>,
+        TError,
+        {data: BodyType<AiJobInput>},
+        TContext
+      > => {
+      return useMutation(getEnqueueAiJobMutationOptions(options));
+    }
+
+export const getGetJobStatusUrl = (id: string,) => {
+
+
+
+
+  return `/api/jobs/${id}`
+}
+
+/**
+ * @summary Get a background job's status/result
+ */
+export const getJobStatus = async (id: string, options?: RequestInit): Promise<JobStatusResponse> => {
+
+  return customFetch<JobStatusResponse>(getGetJobStatusUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetJobStatusQueryKey = (id: string,) => {
+    return [
+    `/api/jobs/${id}`
+    ] as const;
+    }
+
+
+export const getGetJobStatusQueryOptions = <TData = Awaited<ReturnType<typeof getJobStatus>>, TError = ErrorType<ApiErrorResponse>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getJobStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetJobStatusQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getJobStatus>>> = ({ signal }) => getJobStatus(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getJobStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetJobStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getJobStatus>>>
+export type GetJobStatusQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary Get a background job's status/result
+ */
+
+export function useGetJobStatus<TData = Awaited<ReturnType<typeof getJobStatus>>, TError = ErrorType<ApiErrorResponse>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getJobStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetJobStatusQueryOptions(id,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

@@ -1,5 +1,7 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
+import runtimeRouter from "./runtime";
+import jobsRouter from "./jobs";
 import npcRouter from "./npc";
 import worldsRouter from "./worlds";
 import definitionsRouter from "./definitions";
@@ -11,6 +13,8 @@ import lobbyRouter from "./lobby";
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(runtimeRouter);
+router.use(jobsRouter);
 router.use(npcRouter);
 router.use(worldsRouter);
 router.use(definitionsRouter);

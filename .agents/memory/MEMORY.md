@@ -22,5 +22,6 @@
 - [Epic Fight JSON loader](epic-fight-json.md) — efjson format: row-major-vs-attributes transforms, joints=skin-index order, bone-local TRS, 4-bone cap, axis/facing reasoned-not-verified.
 - [Grudge ID auth](voxel-grudge-auth.md) — auth is hosted Grudge ID (user chose this over Clerk); two token assumptions are unverified — suspect them first on auth bugs.
 - [Lobby & multi-world](voxel-lobby-worlds.md) — public/private worlds; membership gated in BOTH lobby HTTP API AND the WS handshake; invite links use hash routing.
+- [API runtime spine](voxel-runtime-spine.md) — in-process event bus + in-memory job worker (AI jobs) + lifecycle; shutdown order scheduler→jobs→world-flush→http MUST keep world flush before exit.
 - [Team / allies](voxel-team-allies.md) — friendly combat NPCs; pure role brain (allyRoles) + foe-mirrored agent; ride MapSpec.allies; foes can damage allies; peers render idle.
 - [Public asset distribution API](voxel-asset-distribution-api.md) — read-only /api/assets (list/single/manifest/zip-pack/license); model catalogs moved to @workspace/asset-catalog lib; regenerate asset sizes; namespace rate-limit buckets.

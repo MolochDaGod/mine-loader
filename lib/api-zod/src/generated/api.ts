@@ -30,6 +30,73 @@ export const HealthCheckResponse = zod.object({
 
 
 /**
+ * Reports whether the server's dependencies (database) are reachable. Returns 503 when a dependency is down so a load balancer can hold traffic.
+ * @summary Readiness check
+ */
+export const ReadinessCheckResponse = zod.object({
+  "status": zod.enum(['ready', 'degraded']),
+  "checks": zod.object({
+  "database": zod.boolean()
+}),
+  "uptimeSeconds": zod.number()
+})
+
+
+/**
+ * Server uptime, event-bus counters, and job-queue stats.
+ * @summary Runtime metrics
+ */
+export const GetRuntimeMetricsResponse = zod.object({
+  "uptimeSeconds": zod.number(),
+  "events": zod.record(zod.string(), zod.number()),
+  "jobs": zod.object({
+  "queued": zod.number(),
+  "active": zod.number(),
+  "total": zod.number()
+})
+})
+
+
+/**
+ * Queues a prompt for the background AI worker and returns a job id immediately. Poll GET /jobs/{id} for the result.
+ * @summary Enqueue an async AI generation job
+ */
+export const enqueueAiJobBodyPromptMax = 4000;
+
+export const enqueueAiJobBodySystemMax = 4000;
+
+export const enqueueAiJobBodyMaxTokensMax = 4096;
+
+
+
+export const EnqueueAiJobBody = zod.object({
+  "prompt": zod.string().min(1).max(enqueueAiJobBodyPromptMax),
+  "system": zod.string().max(enqueueAiJobBodySystemMax).optional(),
+  "maxTokens": zod.number().min(1).max(enqueueAiJobBodyMaxTokensMax).optional()
+})
+
+
+/**
+ * @summary Get a background job's status/result
+ */
+export const GetJobStatusParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetJobStatusResponse = zod.object({
+  "id": zod.string(),
+  "type": zod.string(),
+  "status": zod.enum(['queued', 'running', 'completed', 'failed']),
+  "attempts": zod.number(),
+  "result": zod.record(zod.string(), zod.unknown()).nullish(),
+  "error": zod.string().nullish(),
+  "createdAt": zod.number(),
+  "startedAt": zod.number().nullish(),
+  "finishedAt": zod.number().nullish()
+})
+
+
+/**
  * Sends conversation history to an AI-driven NPC and returns its reply
  * @summary Chat with an NPC
  */

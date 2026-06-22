@@ -286,6 +286,82 @@ export interface ApiErrorResponse {
   error: string;
 }
 
+export type ReadinessStatusStatus = typeof ReadinessStatusStatus[keyof typeof ReadinessStatusStatus];
+
+
+export const ReadinessStatusStatus = {
+  ready: 'ready',
+  degraded: 'degraded',
+} as const;
+
+export type ReadinessStatusChecks = {
+  database: boolean;
+};
+
+export interface ReadinessStatus {
+  status: ReadinessStatusStatus;
+  checks: ReadinessStatusChecks;
+  uptimeSeconds: number;
+}
+
+export type RuntimeMetricsEvents = {[key: string]: number};
+
+export type RuntimeMetricsJobs = {
+  queued: number;
+  active: number;
+  total: number;
+};
+
+export interface RuntimeMetrics {
+  uptimeSeconds: number;
+  events: RuntimeMetricsEvents;
+  jobs: RuntimeMetricsJobs;
+}
+
+export interface AiJobInput {
+  /**
+     * @minLength 1
+     * @maxLength 4000
+     */
+  prompt: string;
+  /** @maxLength 4000 */
+  system?: string;
+  /**
+     * @minimum 1
+     * @maximum 4096
+     */
+  maxTokens?: number;
+}
+
+export interface JobAccepted {
+  id: string;
+  status: string;
+}
+
+export type JobStatusResponseStatus = typeof JobStatusResponseStatus[keyof typeof JobStatusResponseStatus];
+
+
+export const JobStatusResponseStatus = {
+  queued: 'queued',
+  running: 'running',
+  completed: 'completed',
+  failed: 'failed',
+} as const;
+
+export type JobStatusResponseResult = { [key: string]: unknown } | null;
+
+export interface JobStatusResponse {
+  id: string;
+  type: string;
+  status: JobStatusResponseStatus;
+  attempts: number;
+  result?: JobStatusResponseResult;
+  error?: string | null;
+  createdAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+}
+
 export type GetBlocksParams = {
 category?: string;
 role?: string;

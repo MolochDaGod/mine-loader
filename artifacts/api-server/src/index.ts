@@ -3,20 +3,54 @@ import { ensureBlockCatalog } from "@workspace/db";
 import app from "./app";
 import { logger } from "./lib/logger";
 import { attachWorldServer } from "./world/server";
+import { getConfig } from "./config/env";
+import { bus } from "./runtime/eventBus";
+import { installEventLog } from "./runtime/eventLog";
+import {
+  startWorker,
+  pruneJobs,
+  drainJobs,
+  queueStats,
+} from "./runtime/jobQueue";
+import { schedule, stopAllSchedules } from "./runtime/scheduler";
+import { onShutdown, installSignalHandlers } from "./runtime/lifecycle";
+import { registerAiJobs } from "./ai/aiJobs";
 
-const rawPort = process.env["PORT"];
+// Validate configuration once, up front, so a misconfigured deploy fails fast
+// with a single clear message instead of a confusing crash on first request.
+const config = getConfig();
 
-if (!rawPort) {
-  throw new Error(
-    "PORT environment variable is required but was not provided.",
-  );
-}
+// Fan every bus event into the debug log + the /metrics counters.
+installEventLog();
 
-const port = Number(rawPort);
+// Register background job handlers, then start the worker pump.
+registerAiJobs();
+startWorker();
 
-if (Number.isNaN(port) || port <= 0) {
-  throw new Error(`Invalid PORT value: "${rawPort}"`);
-}
+// Reap terminal (completed/failed) job records so the in-memory store can't grow
+// unbounded over a long-lived Reserved-VM process.
+const JOB_RETENTION_MS = 10 * 60_000;
+schedule("job-prune", 60_000, () => {
+  const removed = pruneJobs(JOB_RETENTION_MS);
+  if (removed) logger.debug({ removed }, "Pruned terminal jobs");
+});
+
+// Shutdown order (hooks run in registration order): stop the scheduler so no new
+// prune/background work is kicked off, then best-effort drain in-flight jobs, then
+// (registered below by attachWorldServer) flush the world, then close HTTP last.
+onShutdown("scheduler", () => {
+  stopAllSchedules();
+});
+onShutdown("job-worker", async () => {
+  await drainJobs(5_000);
+  const { active, queued } = queueStats();
+  if (active > 0 || queued > 0) {
+    logger.warn(
+      { active, queued },
+      "Job worker drain timed out; abandoning pending jobs",
+    );
+  }
+});
 
 // Host the Express app on a raw HTTP server so we can also serve the realtime
 // persistent-world WebSocket on the same port (it shares the `/api` proxy route).
@@ -37,8 +71,18 @@ void ensureBlockCatalog()
     logger.error({ err }, "Failed to ensure block catalog");
   });
 
-server.listen(port, () => {
-  logger.info({ port }, "Server listening");
+// Central graceful shutdown: the world server registers its flush hook itself
+// (in attachWorldServer); the http close runs last so in-flight requests finish.
+onShutdown("http-server", () => {
+  return new Promise<void>((resolve) => {
+    server.close(() => resolve());
+  });
+});
+installSignalHandlers();
+
+server.listen(config.port, () => {
+  logger.info({ port: config.port }, "Server listening");
+  bus.emit("server.ready", { port: config.port });
 });
 
 server.on("error", (err) => {
