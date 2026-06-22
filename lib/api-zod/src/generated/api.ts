@@ -396,3 +396,127 @@ export const GetBlockResponse = zod.object({
 })
 
 
+/**
+ * Public, read-only catalog of Grudge Studio's distributable game assets (block textures/icons, 3D models, tools/weapons) with CDN download URLs and metadata, for use in third-party projects under the Grudge asset license. Optionally filtered by kind, category, format, or a free-text query, plus the distinct facet values for building filter UIs.
+ * @summary List distributable assets
+ */
+export const getAssetsQueryLimitMax = 2000;
+
+
+
+export const GetAssetsQueryParams = zod.object({
+  "kind": zod.coerce.string().optional().describe('One of block, model, tool'),
+  "category": zod.coerce.string().optional().describe('e.g. block category, or character\/creature\/prop\/animal\/tool\/weapon'),
+  "format": zod.coerce.string().optional().describe('e.g. png, glb, fbx, obj'),
+  "q": zod.coerce.string().optional(),
+  "limit": zod.coerce.number().min(1).max(getAssetsQueryLimitMax).optional()
+})
+
+export const GetAssetsResponse = zod.object({
+  "assets": zod.array(zod.object({
+  "id": zod.string().describe('Stable id, e.g. \"model:cat\" or \"block:iron-vein\"'),
+  "kind": zod.string().describe('One of block, model, tool'),
+  "category": zod.string().describe('Sub-category (block category, or character\/creature\/prop\/animal\/tool\/weapon)'),
+  "name": zod.string().describe('Human-readable display name'),
+  "format": zod.string().describe('File format, e.g. png, glb, fbx, obj'),
+  "relPath": zod.string().describe('Path relative to the asset root \/ CDN bucket'),
+  "downloadUrl": zod.string().describe('Fully-qualified URL to fetch the asset file'),
+  "sizeBytes": zod.number().nullable().describe('File size in bytes, or null if unknown'),
+  "tags": zod.array(zod.string()),
+  "license": zod.string().describe('License id governing reuse (see \/assets\/license)')
+})),
+  "total": zod.number(),
+  "kinds": zod.array(zod.string()),
+  "categories": zod.array(zod.string()),
+  "formats": zod.array(zod.string()),
+  "license": zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "spdxId": zod.string().nullable(),
+  "url": zod.string(),
+  "summary": zod.string(),
+  "attribution": zod.string(),
+  "terms": zod.array(zod.string())
+}),
+  "version": zod.string()
+})
+
+
+/**
+ * Returns the entire distributable asset catalog in a single response — every asset with its download URL, the license, and a version/timestamp — so an external tool can mirror or import everything in one call.
+ * @summary One-call asset manifest
+ */
+export const GetAssetManifestResponse = zod.object({
+  "version": zod.string(),
+  "generatedAt": zod.string().describe('ISO timestamp the manifest was produced'),
+  "count": zod.number(),
+  "license": zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "spdxId": zod.string().nullable(),
+  "url": zod.string(),
+  "summary": zod.string(),
+  "attribution": zod.string(),
+  "terms": zod.array(zod.string())
+}),
+  "assets": zod.array(zod.object({
+  "id": zod.string().describe('Stable id, e.g. \"model:cat\" or \"block:iron-vein\"'),
+  "kind": zod.string().describe('One of block, model, tool'),
+  "category": zod.string().describe('Sub-category (block category, or character\/creature\/prop\/animal\/tool\/weapon)'),
+  "name": zod.string().describe('Human-readable display name'),
+  "format": zod.string().describe('File format, e.g. png, glb, fbx, obj'),
+  "relPath": zod.string().describe('Path relative to the asset root \/ CDN bucket'),
+  "downloadUrl": zod.string().describe('Fully-qualified URL to fetch the asset file'),
+  "sizeBytes": zod.number().nullable().describe('File size in bytes, or null if unknown'),
+  "tags": zod.array(zod.string()),
+  "license": zod.string().describe('License id governing reuse (see \/assets\/license)')
+}))
+})
+
+
+/**
+ * Returns the license terms governing third-party use of the assets.
+ * @summary Asset usage license
+ */
+export const GetAssetLicenseResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "spdxId": zod.string().nullable(),
+  "url": zod.string(),
+  "summary": zod.string(),
+  "attribution": zod.string(),
+  "terms": zod.array(zod.string())
+})
+
+
+/**
+ * Streams a zip archive of every asset file in the given category (e.g. "animals", "tools"), bundled with the license. Heavily rate-limited and size-capped. Returns binary; not exposed as a typed client hook.
+ * @summary Bulk-download a category as a zip
+ */
+export const GetAssetPackParams = zod.object({
+  "category": zod.coerce.string().describe('Asset category to bundle (kind or sub-category, e.g. animals, tools, blocks)')
+})
+
+
+/**
+ * Returns one asset by its id (e.g. "model:cat", "block:iron-vein").
+ * @summary A single distributable asset
+ */
+export const GetAssetParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetAssetResponse = zod.object({
+  "id": zod.string().describe('Stable id, e.g. \"model:cat\" or \"block:iron-vein\"'),
+  "kind": zod.string().describe('One of block, model, tool'),
+  "category": zod.string().describe('Sub-category (block category, or character\/creature\/prop\/animal\/tool\/weapon)'),
+  "name": zod.string().describe('Human-readable display name'),
+  "format": zod.string().describe('File format, e.g. png, glb, fbx, obj'),
+  "relPath": zod.string().describe('Path relative to the asset root \/ CDN bucket'),
+  "downloadUrl": zod.string().describe('Fully-qualified URL to fetch the asset file'),
+  "sizeBytes": zod.number().nullable().describe('File size in bytes, or null if unknown'),
+  "tags": zod.array(zod.string()),
+  "license": zod.string().describe('License id governing reuse (see \/assets\/license)')
+})
+
+

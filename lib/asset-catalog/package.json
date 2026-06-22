@@ -1,0 +1,15 @@
+{
+  "name": "@workspace/asset-catalog",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build:sizes": "node ./scripts/build_asset_sizes.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

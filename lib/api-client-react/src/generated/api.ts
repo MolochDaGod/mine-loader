@@ -21,12 +21,17 @@ import type {
 
 import type {
   ApiErrorResponse,
+  AssetLicense,
+  AssetManifestResponse,
+  AssetsResponse,
   BlockDef,
   BlocksResponse,
   CreateWorldInput,
   DefinitionCategoriesResponse,
   DefinitionCategoryResponse,
   DefinitionsResponse,
+  DistributableAsset,
+  GetAssetsParams,
   GetBlocksParams,
   HealthStatus,
   InviteReply,
@@ -1109,6 +1114,403 @@ export function useGetBlock<TData = Awaited<ReturnType<typeof getBlock>>, TError
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetBlockQueryOptions(slug,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetAssetsUrl = (params?: GetAssetsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/assets?${stringifiedParams}` : `/api/assets`
+}
+
+/**
+ * Public, read-only catalog of Grudge Studio's distributable game assets (block textures/icons, 3D models, tools/weapons) with CDN download URLs and metadata, for use in third-party projects under the Grudge asset license. Optionally filtered by kind, category, format, or a free-text query, plus the distinct facet values for building filter UIs.
+ * @summary List distributable assets
+ */
+export const getAssets = async (params?: GetAssetsParams, options?: RequestInit): Promise<AssetsResponse> => {
+
+  return customFetch<AssetsResponse>(getGetAssetsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssetsQueryKey = (params?: GetAssetsParams,) => {
+    return [
+    `/api/assets`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAssetsQueryOptions = <TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<unknown>>(params?: GetAssetsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssets>>> = ({ signal }) => getAssets(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssetsQueryResult = NonNullable<Awaited<ReturnType<typeof getAssets>>>
+export type GetAssetsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary List distributable assets
+ */
+
+export function useGetAssets<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<unknown>>(
+ params?: GetAssetsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssetsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetAssetManifestUrl = () => {
+
+
+
+
+  return `/api/assets/manifest`
+}
+
+/**
+ * Returns the entire distributable asset catalog in a single response — every asset with its download URL, the license, and a version/timestamp — so an external tool can mirror or import everything in one call.
+ * @summary One-call asset manifest
+ */
+export const getAssetManifest = async ( options?: RequestInit): Promise<AssetManifestResponse> => {
+
+  return customFetch<AssetManifestResponse>(getGetAssetManifestUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssetManifestQueryKey = () => {
+    return [
+    `/api/assets/manifest`
+    ] as const;
+    }
+
+
+export const getGetAssetManifestQueryOptions = <TData = Awaited<ReturnType<typeof getAssetManifest>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssetManifest>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetManifestQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssetManifest>>> = ({ signal }) => getAssetManifest({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetManifest>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssetManifestQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetManifest>>>
+export type GetAssetManifestQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary One-call asset manifest
+ */
+
+export function useGetAssetManifest<TData = Awaited<ReturnType<typeof getAssetManifest>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssetManifest>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssetManifestQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetAssetLicenseUrl = () => {
+
+
+
+
+  return `/api/assets/license`
+}
+
+/**
+ * Returns the license terms governing third-party use of the assets.
+ * @summary Asset usage license
+ */
+export const getAssetLicense = async ( options?: RequestInit): Promise<AssetLicense> => {
+
+  return customFetch<AssetLicense>(getGetAssetLicenseUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssetLicenseQueryKey = () => {
+    return [
+    `/api/assets/license`
+    ] as const;
+    }
+
+
+export const getGetAssetLicenseQueryOptions = <TData = Awaited<ReturnType<typeof getAssetLicense>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssetLicense>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetLicenseQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssetLicense>>> = ({ signal }) => getAssetLicense({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetLicense>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssetLicenseQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetLicense>>>
+export type GetAssetLicenseQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Asset usage license
+ */
+
+export function useGetAssetLicense<TData = Awaited<ReturnType<typeof getAssetLicense>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssetLicense>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssetLicenseQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetAssetPackUrl = (category: string,) => {
+
+
+
+
+  return `/api/assets/pack/${category}`
+}
+
+/**
+ * Streams a zip archive of every asset file in the given category (e.g. "animals", "tools"), bundled with the license. Heavily rate-limited and size-capped. Returns binary; not exposed as a typed client hook.
+ * @summary Bulk-download a category as a zip
+ */
+export const getAssetPack = async (category: string, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAssetPackUrl(category),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssetPackQueryKey = (category: string,) => {
+    return [
+    `/api/assets/pack/${category}`
+    ] as const;
+    }
+
+
+export const getGetAssetPackQueryOptions = <TData = Awaited<ReturnType<typeof getAssetPack>>, TError = ErrorType<ApiErrorResponse>>(category: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssetPack>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetPackQueryKey(category);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssetPack>>> = ({ signal }) => getAssetPack(category, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(category), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetPack>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssetPackQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetPack>>>
+export type GetAssetPackQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary Bulk-download a category as a zip
+ */
+
+export function useGetAssetPack<TData = Awaited<ReturnType<typeof getAssetPack>>, TError = ErrorType<ApiErrorResponse>>(
+ category: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssetPack>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssetPackQueryOptions(category,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetAssetUrl = (id: string,) => {
+
+
+
+
+  return `/api/assets/${id}`
+}
+
+/**
+ * Returns one asset by its id (e.g. "model:cat", "block:iron-vein").
+ * @summary A single distributable asset
+ */
+export const getAsset = async (id: string, options?: RequestInit): Promise<DistributableAsset> => {
+
+  return customFetch<DistributableAsset>(getGetAssetUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssetQueryKey = (id: string,) => {
+    return [
+    `/api/assets/${id}`
+    ] as const;
+    }
+
+
+export const getGetAssetQueryOptions = <TData = Awaited<ReturnType<typeof getAsset>>, TError = ErrorType<ApiErrorResponse>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAsset>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAsset>>> = ({ signal }) => getAsset(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAsset>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssetQueryResult = NonNullable<Awaited<ReturnType<typeof getAsset>>>
+export type GetAssetQueryError = ErrorType<ApiErrorResponse>
+
+
+/**
+ * @summary A single distributable asset
+ */
+
+export function useGetAsset<TData = Awaited<ReturnType<typeof getAsset>>, TError = ErrorType<ApiErrorResponse>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAsset>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssetQueryOptions(id,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

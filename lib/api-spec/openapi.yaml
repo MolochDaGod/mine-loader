@@ -373,6 +373,139 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /assets:
+    get:
+      operationId: getAssets
+      tags: [assets]
+      summary: List distributable assets
+      description: >-
+        Public, read-only catalog of Grudge Studio's distributable game assets
+        (block textures/icons, 3D models, tools/weapons) with CDN download URLs
+        and metadata, for use in third-party projects under the Grudge asset
+        license. Optionally filtered by kind, category, format, or a free-text
+        query, plus the distinct facet values for building filter UIs.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: One of block, model, tool
+          schema:
+            type: string
+        - name: category
+          in: query
+          required: false
+          description: e.g. block category, or character/creature/prop/animal/tool/weapon
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          description: e.g. png, glb, fbx, obj
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2000
+      responses:
+        "200":
+          description: The matching assets plus facet metadata and license
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetsResponse"
+  /assets/manifest:
+    get:
+      operationId: getAssetManifest
+      tags: [assets]
+      summary: One-call asset manifest
+      description: >-
+        Returns the entire distributable asset catalog in a single response —
+        every asset with its download URL, the license, and a version/timestamp —
+        so an external tool can mirror or import everything in one call.
+      responses:
+        "200":
+          description: The full asset manifest
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetManifestResponse"
+  /assets/license:
+    get:
+      operationId: getAssetLicense
+      tags: [assets]
+      summary: Asset usage license
+      description: Returns the license terms governing third-party use of the assets.
+      responses:
+        "200":
+          description: The asset license
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetLicense"
+  /assets/pack/{category}:
+    get:
+      operationId: getAssetPack
+      tags: [assets]
+      summary: Bulk-download a category as a zip
+      description: >-
+        Streams a zip archive of every asset file in the given category (e.g.
+        "animals", "tools"), bundled with the license. Heavily rate-limited and
+        size-capped. Returns binary; not exposed as a typed client hook.
+      parameters:
+        - name: category
+          in: path
+          required: true
+          description: Asset category to bundle (kind or sub-category, e.g. animals, tools, blocks)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A zip archive of the category's assets
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Unknown or empty category
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /assets/{id}:
+    get:
+      operationId: getAsset
+      tags: [assets]
+      summary: A single distributable asset
+      description: Returns one asset by its id (e.g. "model:cat", "block:iron-vein").
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The asset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DistributableAsset"
+        "404":
+          description: Unknown asset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -771,6 +904,116 @@ components:
           items:
             type: string
         rarities:
+          type: array
+          items:
+            type: string
+    DistributableAsset:
+      type: object
+      required:
+        - id
+        - kind
+        - category
+        - name
+        - format
+        - relPath
+        - downloadUrl
+        - sizeBytes
+        - tags
+        - license
+      properties:
+        id:
+          type: string
+          description: Stable id, e.g. "model:cat" or "block:iron-vein"
+        kind:
+          type: string
+          description: One of block, model, tool
+        category:
+          type: string
+          description: Sub-category (block category, or character/creature/prop/animal/tool/weapon)
+        name:
+          type: string
+          description: Human-readable display name
+        format:
+          type: string
+          description: File format, e.g. png, glb, fbx, obj
+        relPath:
+          type: string
+          description: Path relative to the asset root / CDN bucket
+        downloadUrl:
+          type: string
+          description: Fully-qualified URL to fetch the asset file
+        sizeBytes:
+          type: integer
+          nullable: true
+          description: File size in bytes, or null if unknown
+        tags:
+          type: array
+          items:
+            type: string
+        license:
+          type: string
+          description: License id governing reuse (see /assets/license)
+    AssetsResponse:
+      type: object
+      required: [assets, total, kinds, categories, formats, license, version]
+      properties:
+        assets:
+          type: array
+          items:
+            $ref: "#/components/schemas/DistributableAsset"
+        total:
+          type: integer
+        kinds:
+          type: array
+          items:
+            type: string
+        categories:
+          type: array
+          items:
+            type: string
+        formats:
+          type: array
+          items:
+            type: string
+        license:
+          $ref: "#/components/schemas/AssetLicense"
+        version:
+          type: string
+    AssetManifestResponse:
+      type: object
+      required: [version, generatedAt, count, license, assets]
+      properties:
+        version:
+          type: string
+        generatedAt:
+          type: string
+          description: ISO timestamp the manifest was produced
+        count:
+          type: integer
+        license:
+          $ref: "#/components/schemas/AssetLicense"
+        assets:
+          type: array
+          items:
+            $ref: "#/components/schemas/DistributableAsset"
+    AssetLicense:
+      type: object
+      required: [id, name, spdxId, url, summary, attribution, terms]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        spdxId:
+          type: string
+          nullable: true
+        url:
+          type: string
+        summary:
+          type: string
+        attribution:
+          type: string
+        terms:
           type: array
           items:
             type: string

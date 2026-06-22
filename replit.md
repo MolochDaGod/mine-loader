@@ -20,6 +20,7 @@ Apps run via **Replit workflows**, never root `pnpm dev` (each artifact needs wo
 | `pnpm --filter @workspace/api-spec run codegen` | Regenerate React Query hooks + Zod from `lib/api-spec/openapi.yaml` |
 | `pnpm --filter @workspace/db run push` / `push-force` | Apply dev DB schema (drizzle) |
 | `pnpm --filter @workspace/db run seed:blocks` | Re-seed the 250-block catalog (idempotent upsert) |
+| `node lib/asset-catalog/scripts/build_asset_sizes.mjs` | Regenerate `assetSizes.generated.json` after asset files change (powers `/api/assets` sizeBytes) |
 | `pnpm run build` | Typecheck + build all packages |
 
 - **Required env:** `DATABASE_URL` (Postgres). NPC chat uses the Replit Anthropic AI integration (no key needed). Optional: `VITE_ASSET_BASE_URL` (CDN assets root), `OBJECT_STORAGE_PUBLIC_URL` (R2 base for block images), `VITE_GRUDGE_ID_URL`/`VITE_GRUDGE_API_BASE` (auth hosts).
@@ -184,4 +185,5 @@ _Add explicit, durable user instructions here as they come up._
 - `pnpm-workspace` skill — workspace structure, TypeScript project refs, OpenAPI codegen, server/logging conventions.
 - `database` skill — dev/prod DB ops (use `environment: "production"` for read-only prod checks).
 - `deployment` skill — publish flow, deployment logs.
-- `.agents/memory/` — durable cross-session notes (`voxel-block-catalog.md`, `voxel-underground.md`, `voxel-ammo.md`, `voxel-audio-fx.md`).
+- `.agents/memory/` — durable cross-session notes (`voxel-block-catalog.md`, `voxel-underground.md`, `voxel-ammo.md`, `voxel-audio-fx.md`, `voxel-asset-distribution-api.md`).
+- **Public asset distribution API** — read-only `/api/assets` (list/single/manifest/zip-pack/license) for outside devs; model catalogs live in `@workspace/asset-catalog` (re-exported by `modelLibrary.ts`). Docs: `artifacts/api-server/PUBLIC_ASSETS.md`; license placeholder: `LICENSE-ASSETS.md` + `lib/asset-catalog/src/license.ts`.

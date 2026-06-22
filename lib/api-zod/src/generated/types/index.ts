@@ -7,6 +7,9 @@
  */
 
 export * from './apiErrorResponse';
+export * from './assetLicense';
+export * from './assetManifestResponse';
+export * from './assetsResponse';
 export * from './blockCustomCode';
 export * from './blockDef';
 export * from './blockDrop';
@@ -25,6 +28,8 @@ export * from './definitionCategoryResponse';
 export * from './definitionEntry';
 export * from './definitionProperty';
 export * from './definitionsResponse';
+export * from './distributableAsset';
+export * from './getAssetsParams';
 export * from './getBlocksParams';
 export * from './healthStatus';
 export * from './inviteReply';

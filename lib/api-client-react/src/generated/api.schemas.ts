@@ -231,6 +231,57 @@ export interface BlocksResponse {
   rarities: string[];
 }
 
+export interface DistributableAsset {
+  /** Stable id, e.g. "model:cat" or "block:iron-vein" */
+  id: string;
+  /** One of block, model, tool */
+  kind: string;
+  /** Sub-category (block category, or character/creature/prop/animal/tool/weapon) */
+  category: string;
+  /** Human-readable display name */
+  name: string;
+  /** File format, e.g. png, glb, fbx, obj */
+  format: string;
+  /** Path relative to the asset root / CDN bucket */
+  relPath: string;
+  /** Fully-qualified URL to fetch the asset file */
+  downloadUrl: string;
+  /** File size in bytes, or null if unknown */
+  sizeBytes: number | null;
+  tags: string[];
+  /** License id governing reuse (see /assets/license) */
+  license: string;
+}
+
+export interface AssetLicense {
+  id: string;
+  name: string;
+  spdxId: string | null;
+  url: string;
+  summary: string;
+  attribution: string;
+  terms: string[];
+}
+
+export interface AssetsResponse {
+  assets: DistributableAsset[];
+  total: number;
+  kinds: string[];
+  categories: string[];
+  formats: string[];
+  license: AssetLicense;
+  version: string;
+}
+
+export interface AssetManifestResponse {
+  version: string;
+  /** ISO timestamp the manifest was produced */
+  generatedAt: string;
+  count: number;
+  license: AssetLicense;
+  assets: DistributableAsset[];
+}
+
 export interface ApiErrorResponse {
   error: string;
 }
@@ -243,6 +294,27 @@ q?: string;
 /**
  * @minimum 1
  * @maximum 500
+ */
+limit?: number;
+};
+
+export type GetAssetsParams = {
+/**
+ * One of block, model, tool
+ */
+kind?: string;
+/**
+ * e.g. block category, or character/creature/prop/animal/tool/weapon
+ */
+category?: string;
+/**
+ * e.g. png, glb, fbx, obj
+ */
+format?: string;
+q?: string;
+/**
+ * @minimum 1
+ * @maximum 2000
  */
 limit?: number;
 };

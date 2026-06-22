@@ -7,6 +7,9 @@
       "path": "./lib/db"
     },
     {
+      "path": "./lib/asset-catalog"
+    },
+    {
       "path": "./lib/api-client-react"
     },
     {

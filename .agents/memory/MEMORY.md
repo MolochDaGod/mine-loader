@@ -23,3 +23,4 @@
 - [Grudge ID auth](voxel-grudge-auth.md) — auth is hosted Grudge ID (user chose this over Clerk); two token assumptions are unverified — suspect them first on auth bugs.
 - [Lobby & multi-world](voxel-lobby-worlds.md) — public/private worlds; membership gated in BOTH lobby HTTP API AND the WS handshake; invite links use hash routing.
 - [Team / allies](voxel-team-allies.md) — friendly combat NPCs; pure role brain (allyRoles) + foe-mirrored agent; ride MapSpec.allies; foes can damage allies; peers render idle.
+- [Public asset distribution API](voxel-asset-distribution-api.md) — read-only /api/assets (list/single/manifest/zip-pack/license); model catalogs moved to @workspace/asset-catalog lib; regenerate asset sizes; namespace rate-limit buckets.
