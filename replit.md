@@ -131,7 +131,7 @@ Run top to bottom before publishing. Each item links to the section/file that ex
 - UI: `src/components/BlockCatalog.tsx` + the 🧱 Blocks view in `src/pages/Defs.tsx`.
 
 **Other catalogs & data**
-- `voxelcraft/scripts/build_block_icons.mjs` — slices the 10 attached 5×5 sheets into icons + `catalog_atlas.png` + `blockCatalogData.ts` (auto-detects each cube's bottom edge above the label band).
+- `voxelcraft/scripts/build_block_icons.mjs` — derives the per-block Codex thumbnails (`block-icons/<id>.png`) by slicing the **committed** in-world face atlas `blocks/catalog_atlas.png` (the SAME tiles the engine paints), so the Codex icon can never drift from the placed block. `catalog_atlas.png` + `blockCatalogData.ts` are the committed source of truth (originally sliced from the ten 5×5 sheets — see git history for that one-off slicer; the old parallel framed-isometric icon crop is gone).
 - **Item Catalog (reference only):** `scripts/build_item_catalog.mjs` → `itemCatalogData.ts`; `ItemCatalog.tsx` Catalog view. NOT wired into recipes/inventory yet (opt-in later phase).
 - `api-server/src/data/gameDefs.ts` — game-definitions catalog (11 categories) behind the Codex Mechanics view; `routes/definitions.ts` serves it (Zod output-validated).
 - `api-server/src/routes/npc.ts` — NPC defs + `POST /api/npc/chat`.
