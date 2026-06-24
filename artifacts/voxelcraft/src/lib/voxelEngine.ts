@@ -49,6 +49,7 @@ import {
   type ResolvedDungeon,
   type DungeonSpike,
 } from "./dungeonBuilder";
+import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -104,6 +105,12 @@ const DODGE_DUR = 0.4; // Q: roll length
 const DODGE_IFRAMES = 0.32; // invulnerable window inside the roll
 const DODGE_CD = 0.7;
 const DODGE_SPEED = 13; // roll velocity
+/* ---- dungeon grid pathfinding (Play mode) ---- */
+// Max A* path recomputes a combatant group may run per frame, so a big room of
+// foes can't tank the frame rate all re-pathing on the same tick.
+const NAV_BUDGET_PER_FRAME = 3;
+// Minimum seconds between one combatant's path recomputes (throttle per agent).
+const NAV_RECOMPUTE_CD = 0.5;
 
 /** Snapshot of play-mode combat state, pushed to React via onCombat. */
 export interface CombatBossInfo {
@@ -164,6 +171,18 @@ type FoeState =
   | "stagger"
   | "dead";
 
+/** Per-combatant dungeon path-follow state. Holds the world-space waypoints A*
+ *  produced (cell centers from the agent toward its goal), how far along it has
+ *  walked, the goal grid cell the path was computed for (so we recompute when
+ *  the target crosses into a new cell), and a recompute throttle timer. */
+interface NavState {
+  path: { x: number; z: number }[];
+  idx: number;
+  goalGX: number;
+  goalGZ: number;
+  cooldown: number;
+}
+
 /** Index↔name map for compact co-op foe snapshots (FoeSnapshot.st). */
 const FOE_STATES: FoeState[] = [
   "idle",
@@ -222,6 +241,8 @@ interface Foe {
   // underground foes are pinned to a fixed cavern-floor Y instead of snapping to
   // the (far-above) terrain surface; they also use distance-only awareness.
   groundY?: number;
+  // dungeon grid path-follow state (lazily created; only used in dungeons).
+  nav?: NavState;
 }
 
 /* =====================================================
@@ -360,6 +381,8 @@ interface Ally {
   healCd: number;
   animator?: CharacterAnimator;
   style: AttackStyle;
+  // dungeon grid path-follow state (lazily created; only used in dungeons).
+  nav?: NavState;
 }
 
 // Distinct tint for other players' avatars so they read as "not me".
@@ -1012,6 +1035,12 @@ export class VoxelEngine {
   private dungeon: ResolvedDungeon | null = null;
   private dungeonSpikes: DungeonSpike[] = [];
   private dungeonSpikeAcc = 0;
+  // Walkable cost grid for dungeon A* pathfinding (built with the dungeon, null
+  // in arenas/infinite worlds where foes/allies fall back to steering).
+  private navGrid: NavGrid | null = null;
+  // Per-AI-group A* recompute counter, reset at the top of each update pass and
+  // capped by NAV_BUDGET_PER_FRAME so large fights don't spike the frame.
+  private navComputeThisFrame = 0;
   private getBlockFn:
     | ((x: number, y: number, z: number) => string | null)
     | null = null;
@@ -2030,6 +2059,7 @@ export class VoxelEngine {
       this.dungeonActive = false;
       this.dungeon = null;
       this.dungeonSpikes = [];
+      this.navGrid = null;
       return this.genArena(seed, premade);
     }
     if (premade && premade.kind === "dungeon") {
@@ -2046,6 +2076,7 @@ export class VoxelEngine {
     this.dungeonActive = false;
     this.dungeon = null;
     this.dungeonSpikes = [];
+    this.navGrid = null;
 
     const cfg = this.cfg;
     const CHUNK = CHUNK_SIZES[cfg.chunkIdx];
@@ -2610,6 +2641,8 @@ export class VoxelEngine {
     this.dungeonActive = true;
     this.dungeon = d;
     this.dungeonSpikes = dungeonContent(d).spikes;
+    // Walkable cost grid for foe/ally A* pathfinding through rooms + doorways.
+    this.navGrid = buildNavGrid(d);
 
     const typeNames: string[] = [];
     const typeIds: Record<string, number> = Object.create(null);
@@ -7442,6 +7475,7 @@ export class VoxelEngine {
   private updateAllies(dt: number) {
     if (this.allies.length === 0) return;
     if (this.coopIsPeer) return; // host is the authority; peers just render
+    this.navComputeThisFrame = 0; // reset the per-frame A* path-recompute budget
     for (const a of this.allies) {
       if (a.flashT > 0) a.flashT = Math.max(0, a.flashT - dt);
       if (a.healCd > 0) a.healCd -= dt;
@@ -7544,7 +7578,11 @@ export class VoxelEngine {
         if (distToPlayer > a.followDist) {
           a.state = "chase";
           a.animator?.setBase(a.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
-          this.stepAllyToward(a, this.playPos.x, this.playPos.z, dt);
+          const wp = this.navWaypoint(a, ax, az, this.playPos.x, this.playPos.z, dt);
+          const moved = wp
+            ? this.stepAllyToward(a, wp.x, wp.z, dt)
+            : this.stepAllyToward(a, this.playPos.x, this.playPos.z, dt);
+          if (!moved && a.nav) a.nav.idx = a.nav.path.length;
         } else {
           a.state = "idle";
           a.animator?.setBase("Idle");
@@ -7612,7 +7650,11 @@ export class VoxelEngine {
       } else if (!inRange) {
         a.state = "chase";
         a.animator?.setBase(a.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
-        this.stepAllyToward(a, tx, tz, dt);
+        const wp = this.navWaypoint(a, ax, az, tx, tz, dt);
+        const moved = wp
+          ? this.stepAllyToward(a, wp.x, wp.z, dt)
+          : this.stepAllyToward(a, tx, tz, dt);
+        if (!moved && a.nav) a.nav.idx = a.nav.path.length;
       }
     }
   }
@@ -8010,6 +8052,84 @@ export class VoxelEngine {
     return true;
   }
 
+  /** Dungeon pathfinding: pick the next world-space waypoint a combatant should
+   *  steer toward to reach (tx,tz) through rooms/doorways, or null to let the
+   *  caller fall back to the open-world "fan of headings" steering (no dungeon,
+   *  off the grid, same cell as the target, or no path found). The agent caches
+   *  its A* path in `agent.nav` and only recomputes when the target crosses into
+   *  a new grid cell, the path runs out, or it gets blocked — throttled per agent
+   *  (NAV_RECOMPUTE_CD) and capped per frame (navComputeThisFrame budget). */
+  private navWaypoint(
+    agent: { nav?: NavState },
+    fx: number,
+    fz: number,
+    tx: number,
+    tz: number,
+    dt: number,
+  ): { x: number; z: number } | null {
+    const d = this.dungeon;
+    const grid = this.navGrid;
+    if (!this.dungeonActive || !d || !grid) return null;
+    const sgx = Math.floor((fx - d.ox) / d.cell);
+    const sgz = Math.floor((fz - d.oz) / d.cell);
+    const ggx = Math.floor((tx - d.ox) / d.cell);
+    const ggz = Math.floor((tz - d.oz) / d.cell);
+    if (sgx < 0 || sgx >= d.gw || sgz < 0 || sgz >= d.gh) return null;
+    if (ggx < 0 || ggx >= d.gw || ggz < 0 || ggz >= d.gh) return null;
+    // already in the target's cell — close enough to steer directly
+    if (sgx === ggx && sgz === ggz) {
+      agent.nav = undefined;
+      return null;
+    }
+    let nav = agent.nav;
+    if (nav) nav.cooldown -= dt;
+    const stale =
+      !nav ||
+      nav.goalGX !== ggx ||
+      nav.goalGZ !== ggz ||
+      nav.idx >= nav.path.length;
+    if (
+      stale &&
+      (!nav || nav.cooldown <= 0) &&
+      this.navComputeThisFrame < NAV_BUDGET_PER_FRAME
+    ) {
+      this.navComputeThisFrame++;
+      const cells = findPath(grid, sgx, sgz, ggx, ggz);
+      if (cells && cells.length > 1) {
+        // world-space cell centers, skipping the start cell we're already in
+        const path = cells.slice(1).map((c) => ({
+          x: d.ox + c.x * d.cell + d.cell / 2,
+          z: d.oz + c.z * d.cell + d.cell / 2,
+        }));
+        nav = { path, idx: 0, goalGX: ggx, goalGZ: ggz, cooldown: NAV_RECOMPUTE_CD };
+        agent.nav = nav;
+      } else {
+        // no path — back off A* for a bit and fall back to steering
+        agent.nav = {
+          path: [],
+          idx: 0,
+          goalGX: ggx,
+          goalGZ: ggz,
+          cooldown: NAV_RECOMPUTE_CD,
+        };
+        return null;
+      }
+    }
+    if (!nav || nav.idx >= nav.path.length) return null;
+    // advance past waypoints we've already reached
+    const reachR = d.cell * 0.6;
+    let wp = nav.path[nav.idx];
+    while (
+      nav.idx < nav.path.length &&
+      Math.hypot(wp.x - fx, wp.z - fz) < reachR
+    ) {
+      nav.idx++;
+      if (nav.idx < nav.path.length) wp = nav.path[nav.idx];
+    }
+    if (nav.idx >= nav.path.length) return null; // reached the goal cell
+    return wp;
+  }
+
   /** Step a foe toward (tx,tz), trying the direct heading first and then a fan of
    *  ever-wider candidate angles so it steers around hills/water/cliffs instead
    *  of jamming straight into the obstacle. Returns whether it actually moved. */
@@ -8065,6 +8185,7 @@ export class VoxelEngine {
     // host is the foe authority: foes can target ANY connected player (our own
     // local player + every embodied, living peer), picking the nearest each tick.
     const targets = this.collectFoeTargets();
+    this.navComputeThisFrame = 0; // reset the per-frame A* path-recompute budget
     let bossTelegraphing = false;
     for (const f of this.foes) {
       if (f.flashT > 0) f.flashT = Math.max(0, f.flashT - dt);
@@ -8215,7 +8336,22 @@ export class VoxelEngine {
             Math.hypot(tx - f.holder.position.x, tz - f.holder.position.z) <=
             f.reach * 0.85;
           if (!reached) {
-            this.stepFoeToward(f, tx, tz, dt);
+            // route through the dungeon via A* when one is active; the next
+            // waypoint feeds the existing fan-of-headings steering for the
+            // fine-grained move. Off-grid/no-path → steer straight (open world).
+            const wp = this.navWaypoint(
+              f,
+              f.holder.position.x,
+              f.holder.position.z,
+              tx,
+              tz,
+              dt,
+            );
+            const moved = wp
+              ? this.stepFoeToward(f, wp.x, wp.z, dt)
+              : this.stepFoeToward(f, tx, tz, dt);
+            // blocked on a waypoint → drop the path so it re-routes next tick
+            if (!moved && f.nav) f.nav.idx = f.nav.path.length;
           } else if (!los) {
             // arrived at the last-known spot and still can't see them — search ends
             f.state = "idle";
