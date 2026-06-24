@@ -19,6 +19,9 @@
       "path": "../../lib/api-zod"
     },
     {
+      "path": "../../lib/dungeon-spec"
+    },
+    {
       "path": "../../lib/integrations-anthropic-ai"
     }
   ]

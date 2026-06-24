@@ -12,6 +12,8 @@ tags:
     description: Health operations
   - name: npc
     description: NPC AI chat operations
+  - name: dungeon
+    description: AI dungeon generation
   - name: worlds
     description: Shared world storage
   - name: definitions
@@ -167,6 +169,43 @@ paths:
                 $ref: "#/components/schemas/NpcChatReply"
         "400":
           description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /dungeon/generate:
+    post:
+      operationId: generateDungeon
+      tags: [dungeon]
+      summary: Generate a dungeon from a description
+      description: Turns a plain-language dungeon description into a structured, validated DungeonSpec the game can load.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateDungeonInput"
+      responses:
+        "200":
+          description: Generated dungeon spec
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateDungeonReply"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "429":
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "502":
+          description: Generation failed
           content:
             application/json:
               schema:
@@ -633,6 +672,80 @@ components:
       properties:
         reply:
           type: string
+    GenerateDungeonInput:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 600
+          description: Plain-language description of the dungeon to generate
+    DungeonRoom:
+      type: object
+      required: [name, x, z, w, l, height]
+      properties:
+        name:
+          type: string
+        x:
+          type: number
+        z:
+          type: number
+        w:
+          type: number
+        l:
+          type: number
+        height:
+          type: number
+    DungeonBoss:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        scale:
+          type: number
+    DungeonSpec:
+      type: object
+      required: [kind, cellSize, floorY, corridorHeight, cells]
+      properties:
+        kind:
+          type: string
+          enum: [dungeon]
+        cellSize:
+          type: number
+        floorY:
+          type: number
+        corridorHeight:
+          type: number
+        wallBlock:
+          type: string
+        floorBlock:
+          type: string
+        ceilingBlock:
+          type: string
+        bedrockLayers:
+          type: number
+        cells:
+          type: array
+          items:
+            type: string
+        rooms:
+          type: array
+          items:
+            $ref: "#/components/schemas/DungeonRoom"
+        boss:
+          $ref: "#/components/schemas/DungeonBoss"
+          nullable: true
+    GenerateDungeonReply:
+      type: object
+      required: [name, spec]
+      properties:
+        name:
+          type: string
+          description: A short, evocative name for the generated dungeon
+        spec:
+          $ref: "#/components/schemas/DungeonSpec"
     ShareWorldInput:
       type: object
       required: [name, data]

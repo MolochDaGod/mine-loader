@@ -7,6 +7,12 @@ import type {
   Vec3,
 } from "./editorTypes";
 import { emptyScene } from "./editorTypes";
+import {
+  MOLTEN_DEPTHS,
+  CRYPT_OF_SOULS,
+  SUNKEN_SANCTUM,
+  STONE_KEEP,
+} from "@workspace/dungeon-spec";
 import { dungeonSpawnPoint } from "./dungeonBuilder";
 import {
   WORLD_FILE_FORMAT,
@@ -270,9 +276,6 @@ function buildHollowArena(): WorldFile {
  * crystals/torches/statues/altars/wells/pillars/rituals/cracked walls) and the
  * entrance/boss/enemy spawns are baked into the grid chars (see DUNGEON_CHARS).
  */
-const DUNGEON_CELL = 6; // 21 grid cells × 6 = 126 blocks, fits chunkIdx 4 (128)
-const DUNGEON_FLOOR = 40;
-
 function buildDungeonFile(
   name: string,
   spec: DungeonSpec,
@@ -295,183 +298,28 @@ function buildDungeonFile(
   };
 }
 
-/* ---------------------------- Molten Depths ----------------------------- */
-const MOLTEN_DEPTHS: DungeonSpec = {
-  kind: "dungeon",
-  cellSize: DUNGEON_CELL,
-  floorY: DUNGEON_FLOOR,
-  corridorHeight: 4,
-  bedrockLayers: 2,
-  wallBlock: "brickRed",
-  floorBlock: "stone",
-  ceilingBlock: "brickDark",
-  boss: { name: "The Molten Tyrant", scale: 2.6 },
-  cells: [
-    "#####################",
-    "#....#~~~~~##..E...##",
-    "#.S..#~~~~~.....T..##",
-    "#e.e.#~~~~~##......##",
-    "#.e..#~~~~~##......##",
-    "#....#~~~~~#LLLLLLL##",
-    "#....#......LLLLLLL##",
-    "###.####..##LLLLLLL##",
-    "###.##........#######",
-    "#.S..#....*...##....#",
-    "#..T.#..*..I..##.C..#",
-    "#.A.........*.......#",
-    "#....#...*....##..T.#",
-    "#.............##....#",
-    "##.###.###.##########",
-    "#....#.T.....T.#....#",
-    "#.e..#....B.....K...#",
-    "#..e.#....R....#..C.#",
-    "#....#..^...^..#....#",
-    "#####################",
-  ],
-  rooms: [
-    { name: "Spider Nest", x: 1, z: 1, w: 4, l: 6, height: 5 },
-    { name: "Flooded Hall", x: 6, z: 1, w: 5, l: 6, height: 3 },
-    { name: "Entrance", x: 13, z: 1, w: 6, l: 4, height: 4 },
-    { name: "Lava River", x: 12, z: 5, w: 7, l: 3, height: 2 },
-    { name: "Library", x: 1, z: 9, w: 4, l: 5, height: 4 },
-    { name: "Crystal Cavern", x: 6, z: 8, w: 8, l: 6, height: 6 },
-    { name: "Armory", x: 16, z: 9, w: 4, l: 5, height: 4 },
-    { name: "Boss Arena", x: 6, z: 15, w: 9, l: 4, height: 6 },
-    { name: "SW Corridor", x: 1, z: 15, w: 4, l: 4, height: 3 },
-    { name: "Hidden Passage", x: 16, z: 15, w: 4, l: 4, height: 2 },
-  ],
-};
-
-/* ---------------------------- Crypt of Souls ---------------------------- */
-const CRYPT_OF_SOULS: DungeonSpec = {
-  kind: "dungeon",
-  cellSize: DUNGEON_CELL,
-  floorY: DUNGEON_FLOOR,
-  corridorHeight: 4,
-  bedrockLayers: 2,
-  boss: { name: "The Bone Sovereign", scale: 2.6 },
-  cells: [
-    "#####################",
-    "#########.....#######",
-    "#########..ee.#######",
-    "#########.....#######",
-    "####..........#######",
-    "####.T..T.#.#########",
-    "####..A...#.##......#",
-    "####..R...#.##.T..T.#",
-    "#.........#.##..B...#",
-    "#E..............R...#",
-    "#......e.^..........#",
-    "####...........T..T.#",
-    "#####.#####.##......#",
-    "###.....#.K..########",
-    "###.T...#....########",
-    "###..O..#....########",
-    "###...T.#.C..########",
-    "###.....#....########",
-    "#####################",
-    "#####################",
-  ],
-  rooms: [
-    { name: "Entrance", x: 1, z: 8, w: 3, l: 3, height: 2 },
-    { name: "Altar Room", x: 4, z: 4, w: 6, l: 6, height: 4 },
-    { name: "North Corridor", x: 9, z: 1, w: 5, l: 4, height: 3 },
-    { name: "Central Hall", x: 4, z: 9, w: 10, l: 3, height: 3 },
-    { name: "Well of Souls", x: 3, z: 13, w: 5, l: 5, height: 4 },
-    { name: "Hidden Treasure", x: 9, z: 13, w: 4, l: 5, height: 3 },
-    { name: "Boss Arena", x: 14, z: 6, w: 6, l: 7, height: 5 },
-  ],
-};
-
-/* --------------------------- Sunken Sanctum ----------------------------- */
-const SUNKEN_SANCTUM: DungeonSpec = {
-  kind: "dungeon",
-  cellSize: DUNGEON_CELL,
-  floorY: DUNGEON_FLOOR,
-  corridorHeight: 4,
-  bedrockLayers: 2,
-  boss: { name: "The Drowned King", scale: 2.6 },
-  cells: [
-    "#####################",
-    "######.T.....T#######",
-    "######....B...#.....#",
-    "#~~~~#....R...#.S...#",
-    "#~*~~#........#...A.#",
-    "#~~~~#.T.....T......#",
-    "#~~*~#........#.T...#",
-    "#~~~~#.###.####.....#",
-    "#~*~~.e..#.####.....#",
-    "#......e.....##.....#",
-    "#.........^..#......#",
-    "#.L..##.#^.^........#",
-    "#..L..#.#....#..C...#",
-    "#............#....T.#",
-    "#####........#.K....#",
-    "#####........#......#",
-    "######........#######",
-    "######.T....T.#######",
-    "######...E....#######",
-    "######........#######",
-    "#####################",
-  ],
-  rooms: [
-    { name: "Boss Arena", x: 6, z: 1, w: 8, l: 6, height: 6 },
-    { name: "Crystal Cavern", x: 1, z: 3, w: 4, l: 11, height: 4 },
-    { name: "Library", x: 15, z: 2, w: 5, l: 8, height: 4 },
-    { name: "Armory", x: 14, z: 10, w: 6, l: 6, height: 4 },
-    { name: "Spider Nest", x: 5, z: 8, w: 4, l: 3, height: 3 },
-    { name: "Spike Pit", x: 9, z: 9, w: 4, l: 4, height: 3 },
-    { name: "West Corridor", x: 5, z: 13, w: 4, l: 3, height: 3 },
-    { name: "South Corridor", x: 9, z: 13, w: 4, l: 3, height: 3 },
-    { name: "Entrance", x: 6, z: 16, w: 8, l: 4, height: 3 },
-  ],
-};
-
-/* ----------------------------- Stone Keep ------------------------------- */
-const STONE_KEEP: DungeonSpec = {
-  kind: "dungeon",
-  cellSize: DUNGEON_CELL,
-  floorY: DUNGEON_FLOOR,
-  corridorHeight: 4,
-  bedrockLayers: 2,
-  wallBlock: "brickGrey",
-  floorBlock: "stone",
-  boss: { name: "The Warden", scale: 2.6 },
-  cells: [
-    "#####################",
-    "#......##.E..#.....##",
-    "#..S...##T..T...e..##",
-    "#....e.......#....K##",
-    "#......##....#.....##",
-    "#......##....#####.##",
-    "#...................#",
-    "#...................#",
-    "#.C...C........^.^C.#",
-    "#...............^...#",
-    "#..C................#",
-    "#............###.####",
-    "###.######.#####.####",
-    "#.....#.T....T.#....#",
-    "#..T..#........#....#",
-    "#.........B......C..#",
-    "#.A...#........#....#",
-    "#...I.#...R....#..T.#",
-    "#.....#.T....T.#....#",
-    "#######........######",
-    "#####################",
-  ],
-  rooms: [
-    { name: "Entrance", x: 9, z: 1, w: 4, l: 4, height: 4 },
-    { name: "Guard Room", x: 1, z: 1, w: 6, l: 5, height: 4 },
-    { name: "Prison Cell", x: 14, z: 1, w: 5, l: 4, height: 4 },
-    { name: "Treasure Vault", x: 1, z: 6, w: 8, l: 6, height: 4 },
-    { name: "North Corridor", x: 9, z: 5, w: 4, l: 7, height: 4 },
-    { name: "Trap Corridor", x: 13, z: 6, w: 7, l: 5, height: 4 },
-    { name: "Puzzle Room", x: 1, z: 13, w: 5, l: 6, height: 4 },
-    { name: "Boss Arena", x: 7, z: 13, w: 8, l: 7, height: 5 },
-    { name: "Storeroom", x: 16, z: 13, w: 4, l: 6, height: 4 },
-  ],
-};
+/**
+ * Wrap a (normalized) DungeonSpec into a loadable WorldFile, picking the
+ * smallest chunk that fits the dungeon's grid footprint (grid cells × cellSize)
+ * so a generated dungeon of any size loads without spilling past the world edge.
+ * Used by the AI Dungeon Forge — the spec it gets has already been clamped
+ * server-side, but we still size the world defensively from the actual grid.
+ */
+export function buildDungeonWorldFile(
+  name: string,
+  spec: DungeonSpec,
+  seed = Math.floor(Math.random() * 1_000_000),
+): WorldFile {
+  // Mirror voxelEngine's CHUNK_SIZES (kept inline to avoid importing the whole
+  // engine module just for the size ladder).
+  const chunkSizes = [16, 32, 64, 96, 128, 256, 512, 1024];
+  const rows = spec.cells.length;
+  const cols = spec.cells.reduce((m, r) => Math.max(m, r.length), 1);
+  const footprint = Math.max(rows, cols) * spec.cellSize;
+  let chunkIdx = chunkSizes.findIndex((s) => s >= footprint);
+  if (chunkIdx === -1) chunkIdx = chunkSizes.length - 1;
+  return buildDungeonFile(name, spec, { seed, chunkIdx, tod: 0 });
+}
 
 export const DUNGEON_TEMPLATES: MapTemplate[] = [
   {

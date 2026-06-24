@@ -179,6 +179,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/dungeon-spec':
+        specifier: workspace:*
+        version: link:../../lib/dungeon-spec
       '@workspace/integrations-anthropic-ai':
         specifier: workspace:*
         version: link:../../lib/integrations-anthropic-ai
@@ -577,6 +580,9 @@ importers:
       '@workspace/asset-catalog':
         specifier: workspace:*
         version: link:../../lib/asset-catalog
+      '@workspace/dungeon-spec':
+        specifier: workspace:*
+        version: link:../../lib/dungeon-spec
       '@workspace/world-protocol':
         specifier: workspace:*
         version: link:../../lib/world-protocol
@@ -716,6 +722,8 @@ importers:
       tsx:
         specifier: 'catalog:'
         version: 4.21.0
+
+  lib/dungeon-spec: {}
 
   lib/integrations-anthropic-ai:
     dependencies:

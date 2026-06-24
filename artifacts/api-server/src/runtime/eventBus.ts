@@ -21,6 +21,7 @@ export interface AppEventMap {
   "world.room.evicted": { worldId: string };
   "world.flushed": { worlds: number; durationMs: number };
   "ai.chat.completed": { npcId: string; durationMs: number };
+  "ai.dungeon.generated": { durationMs: number; rows: number };
   "job.enqueued": { id: string; type: string };
   "job.started": { id: string; type: string };
   "job.completed": { id: string; type: string; durationMs: number };

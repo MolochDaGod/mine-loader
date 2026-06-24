@@ -33,6 +33,56 @@ export interface NpcChatReply {
   reply: string;
 }
 
+export interface GenerateDungeonInput {
+  /**
+     * Plain-language description of the dungeon to generate
+     * @minLength 1
+     * @maxLength 600
+     */
+  prompt: string;
+}
+
+export interface DungeonRoom {
+  name: string;
+  x: number;
+  z: number;
+  w: number;
+  l: number;
+  height: number;
+}
+
+export interface DungeonBoss {
+  name: string;
+  scale?: number;
+}
+
+export type DungeonSpecKind = typeof DungeonSpecKind[keyof typeof DungeonSpecKind];
+
+
+export const DungeonSpecKind = {
+  dungeon: 'dungeon',
+} as const;
+
+export interface DungeonSpec {
+  kind: DungeonSpecKind;
+  cellSize: number;
+  floorY: number;
+  corridorHeight: number;
+  wallBlock?: string;
+  floorBlock?: string;
+  ceilingBlock?: string;
+  bedrockLayers?: number;
+  cells: string[];
+  rooms?: DungeonRoom[];
+  boss?: DungeonBoss | null;
+}
+
+export interface GenerateDungeonReply {
+  /** A short, evocative name for the generated dungeon */
+  name: string;
+  spec: DungeonSpec;
+}
+
 /**
  * The full WorldFile JSON (gen params + authored scene)
  */

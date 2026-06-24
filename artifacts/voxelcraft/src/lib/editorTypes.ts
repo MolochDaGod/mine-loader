@@ -1,3 +1,16 @@
+import {
+  normalizeDungeon,
+  type DungeonRoom,
+  type DungeonSpec,
+} from "@workspace/dungeon-spec";
+
+// The dungeon spec, its grid alphabet, and the engine-safe normalizer live in
+// the shared `@workspace/dungeon-spec` lib so the engine, the 2D minimap, the
+// pre-made templates, and the AI dungeon generator (api-server) all agree.
+// Re-exported here so existing voxelcraft imports keep resolving from this file.
+export type { DungeonRoom, DungeonSpec } from "@workspace/dungeon-spec";
+export { DUNGEON_CHARS } from "@workspace/dungeon-spec";
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -137,54 +150,6 @@ export interface ArenaSpec {
     skills?: string[];
     scale?: number;
   }[];
-}
-
-/**
- * A modular grid-based dungeon map. The layout is an ASCII grid: each character
- * is one square cell (see DUNGEON_CHARS) encoding both whether the cell is solid
- * rock (a wall) or carved open floor, AND an optional feature/role baked onto an
- * open cell (lava/water pool, spike trap, chest, crystal, torch, statue, pillar,
- * altar, well, ritual, door, cracked-wall passage, the player entrance, enemy
- * spawns, the boss). The engine's `genDungeon` turns this into a fully enclosed
- * 3D voxel dungeon (solid rock walls, carved rooms + corridors, a ceiling cap).
- * Like the arena spec it rides `SceneDoc.map`, so it flows through solo saves +
- * multiplayer snapshots for free. Measurements are in voxels; world footprint =
- * grid size × cellSize and must fit the chunk (set by world.chunkIdx).
- */
-export interface DungeonRoom {
-  /** Label shown on the 2D minimap. */
-  name: string;
-  /** Room rect in GRID cells (origin + size). */
-  x: number;
-  z: number;
-  w: number;
-  l: number;
-  /** Ceiling height in blocks above the floor for cells inside this rect. */
-  height: number;
-}
-
-export interface DungeonSpec {
-  kind: "dungeon";
-  /** World blocks per grid cell. */
-  cellSize: number;
-  /** Floor surface Y (entities stand at floorY + 1). */
-  floorY: number;
-  /** Ceiling height (blocks) for open cells not inside any room rect. */
-  corridorHeight: number;
-  /** Solid wall/void block. Default "brickGrey". */
-  wallBlock?: string;
-  /** Floor cap block. Default "stone". */
-  floorBlock?: string;
-  /** Ceiling cap block. Default "brickDark". */
-  ceilingBlock?: string;
-  /** Unbreakable bedrock layers at the very bottom. Default 2. */
-  bedrockLayers?: number;
-  /** ASCII layout rows (top→bottom = +z). Each char is one cell. */
-  cells: string[];
-  /** Optional per-room ceiling heights + labels (rects in grid cells). */
-  rooms?: DungeonRoom[];
-  /** Boss name/scale; its position comes from the 'B' cell in the grid. */
-  boss?: { name: string; scale?: number } | null;
 }
 
 export type MapSpec = ArenaSpec | DungeonSpec;
@@ -328,101 +293,6 @@ function normalizeMap(raw: unknown): MapSpec | null {
     boss,
     minions,
     allies,
-  };
-}
-
-/**
- * The dungeon grid alphabet. Each character is one square cell; uppercase/symbol
- * chars bake a feature or role onto an open floor cell. Anything not listed (and
- * space) is treated as solid rock (a wall). Shared by the builder + minimap.
- */
-export const DUNGEON_CHARS = {
-  WALL: "#",
-  FLOOR: ".",
-  DOOR: "D",
-  ENTRANCE: "E",
-  BOSS: "B",
-  ENEMY: "e",
-  LAVA: "L",
-  WATER: "~",
-  SPIKE: "^",
-  CHEST: "C",
-  CRYSTAL: "*",
-  ALTAR: "A",
-  WELL: "O",
-  PILLAR: "I",
-  TORCH: "T",
-  STATUE: "S",
-  RITUAL: "R",
-  CRACKED: "K",
-} as const;
-
-/** Validate a possibly-partial dungeon blob into a DungeonSpec, or null. */
-function normalizeDungeon(raw: unknown): DungeonSpec | null {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw as Partial<DungeonSpec>;
-  if (r.kind !== "dungeon") return null;
-  const n = (v: unknown, d: number) =>
-    typeof v === "number" && Number.isFinite(v) ? v : d;
-  const clamp = (v: number, lo: number, hi: number) =>
-    Math.min(hi, Math.max(lo, v));
-  const num = (v: unknown, d: number, lo: number, hi: number) =>
-    clamp(n(v, d), lo, hi);
-  const str = (v: unknown) =>
-    typeof v === "string" && v.length ? v : undefined;
-  // Bound the grid so a hostile/garbage map can't drive runaway generation.
-  const MAX_ROWS = 96;
-  const MAX_COLS = 96;
-  const MAX_ROOMS = 64;
-  const rows = Array.isArray(r.cells)
-    ? r.cells
-        .slice(0, MAX_ROWS)
-        .map((row) => (typeof row === "string" ? row.slice(0, MAX_COLS) : ""))
-    : [];
-  if (rows.length === 0) return null;
-  const rooms = Array.isArray(r.rooms)
-    ? r.rooms.slice(0, MAX_ROOMS).map((raw) => {
-        const rm = (raw ?? {}) as {
-          name?: unknown;
-          x?: unknown;
-          z?: unknown;
-          w?: unknown;
-          l?: unknown;
-          height?: unknown;
-        };
-        return {
-          name: str(rm.name) ?? "Room",
-          x: Math.trunc(num(rm.x, 0, 0, MAX_COLS)),
-          z: Math.trunc(num(rm.z, 0, 0, MAX_ROWS)),
-          w: Math.trunc(num(rm.w, 1, 1, MAX_COLS)),
-          l: Math.trunc(num(rm.l, 1, 1, MAX_ROWS)),
-          height: Math.trunc(num(rm.height, 4, 1, 64)),
-        };
-      })
-    : undefined;
-  const b = r.boss && typeof r.boss === "object" ? r.boss : null;
-  const boss = b
-    ? {
-        name: str((b as { name?: unknown }).name) ?? "Boss",
-        scale:
-          typeof (b as { scale?: unknown }).scale === "number" &&
-          Number.isFinite((b as { scale: number }).scale)
-            ? clamp((b as { scale: number }).scale, 0.1, 8)
-            : undefined,
-      }
-    : undefined;
-  return {
-    kind: "dungeon",
-    cellSize: Math.trunc(num(r.cellSize, 6, 2, 24)),
-    floorY: Math.trunc(num(r.floorY, 40, -32, 200)),
-    corridorHeight: Math.trunc(num(r.corridorHeight, 4, 1, 64)),
-    wallBlock: str(r.wallBlock),
-    floorBlock: str(r.floorBlock),
-    ceilingBlock: str(r.ceilingBlock),
-    bedrockLayers: Math.trunc(num(r.bedrockLayers, 2, 1, 8)),
-    cells: rows,
-    rooms,
-    boss,
   };
 }
 

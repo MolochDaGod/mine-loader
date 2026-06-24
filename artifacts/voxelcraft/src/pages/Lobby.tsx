@@ -5,6 +5,7 @@ import {
   useCreateLobbyWorld,
   useRotateLobbyInvite,
   useJoinLobbyWorld,
+  useGenerateDungeon,
 } from "@workspace/api-client-react";
 import type { LobbyWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
@@ -12,8 +13,11 @@ import { Button } from "@/components/ui/button";
 import {
   MAP_TEMPLATES,
   DUNGEON_TEMPLATES,
+  buildDungeonWorldFile,
   type MapTemplate,
 } from "@/lib/mapTemplates";
+import type { DungeonSpec } from "@/lib/editorTypes";
+import type { WorldFile } from "@/lib/worldShare";
 import { DungeonMinimap } from "@/components/DungeonMinimap";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
@@ -60,10 +64,9 @@ export default function Lobby() {
     navigate("/play");
   };
 
-  // Load a pre-made map into the solo save and drop straight into it. Clearing
+  // Load a WorldFile into the solo save and drop straight into it. Clearing
   // currentWorld keeps it a purely local (single-player) world — no lobby join.
-  const enterMap = (tpl: MapTemplate) => {
-    const file = tpl.build();
+  const enterWorldFile = (file: WorldFile) => {
     setCurrentWorld(null);
     flushWorld(
       {
@@ -75,6 +78,8 @@ export default function Lobby() {
     );
     navigate("/play");
   };
+
+  const enterMap = (tpl: MapTemplate) => enterWorldFile(tpl.build());
 
   const handleCreate = async () => {
     const name = newName.trim();
@@ -162,6 +167,10 @@ export default function Lobby() {
         {MAP_TEMPLATES.map((tpl) => (
           <MapRow key={tpl.id} template={tpl} onEnter={() => enterMap(tpl)} />
         ))}
+      </Section>
+
+      <Section title="Dungeon Forge">
+        <DungeonForge onPlay={(file) => enterWorldFile(file)} />
       </Section>
 
       <Section title="Dungeons">
@@ -345,6 +354,112 @@ function DungeonRow({
       <Button size="sm" onClick={onEnter}>
         Enter
       </Button>
+    </div>
+  );
+}
+
+/**
+ * The AI Dungeon Forge: a player types a plain-language dungeon description, the
+ * server turns it into a validated DungeonSpec, and we render a live 2D minimap
+ * preview. "Forge" (re)generates; "Play" wraps the spec into a solo WorldFile
+ * (sized to the grid) and drops the player straight into the 3D dungeon, reusing
+ * the exact same scene pipeline as the pre-made dungeons.
+ */
+function DungeonForge({ onPlay }: { onPlay: (file: WorldFile) => void }) {
+  const [prompt, setPrompt] = useState("");
+  const [result, setResult] = useState<{ name: string; spec: DungeonSpec } | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const generate = useGenerateDungeon();
+
+  const forge = async () => {
+    const text = prompt.trim();
+    if (!text) return;
+    setError(null);
+    try {
+      const reply = await generate.mutateAsync({ data: { prompt: text } });
+      setResult({ name: reply.name, spec: reply.spec as DungeonSpec });
+    } catch {
+      setResult(null);
+      setError(
+        "The forge couldn't shape that dungeon. Tweak your description and try again.",
+      );
+    }
+  };
+
+  const play = () => {
+    if (!result) return;
+    onPlay(buildDungeonWorldFile(result.name, result.spec));
+  };
+
+  return (
+    <div className="rounded-lg border border-card-border bg-background/50 p-3">
+      <p className="mb-2 font-mono text-[10px] leading-tight text-muted-foreground">
+        Describe a dungeon and forge it into a playable map — e.g.{" "}
+        <span className="text-accent">
+          "an icy crypt with a frozen lake, hidden treasure and a dragon boss"
+        </span>
+        .
+      </p>
+      <textarea
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void forge();
+        }}
+        maxLength={600}
+        rows={2}
+        placeholder="Describe your dungeon…"
+        className="w-full resize-none rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+      />
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          size="sm"
+          onClick={forge}
+          disabled={!prompt.trim() || generate.isPending}
+        >
+          {generate.isPending
+            ? "Forging…"
+            : result
+              ? "Re-forge"
+              : "Forge dungeon"}
+        </Button>
+        {generate.isPending && (
+          <span className="font-mono text-[10px] text-muted-foreground">
+            The forge is shaping your dungeon…
+          </span>
+        )}
+      </div>
+
+      {error && (
+        <div className="mt-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-[11px] text-destructive">
+          {error}
+        </div>
+      )}
+
+      {result && !generate.isPending && (
+        <div className="mt-3 flex items-center gap-3 rounded-lg border border-card-border bg-background/40 px-3 py-2.5">
+          <DungeonMinimap
+            spec={result.spec}
+            size={72}
+            className="shrink-0 rounded border border-card-border"
+          />
+          <div className="min-w-0 flex-1">
+            <span className="block truncate font-mono text-sm font-bold text-foreground">
+              🏰 {result.name}
+            </span>
+            <span className="font-mono text-[10px] leading-tight text-muted-foreground">
+              {result.spec.cells.length}×
+              {result.spec.cells.reduce((m, r) => Math.max(m, r.length), 0)} grid
+              {result.spec.boss ? ` · boss: ${result.spec.boss.name}` : ""}
+            </span>
+          </div>
+          <Button size="sm" onClick={play}>
+            Play
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

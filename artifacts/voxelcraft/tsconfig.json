@@ -22,6 +22,9 @@
     },
     {
       "path": "../../lib/asset-catalog"
+    },
+    {
+      "path": "../../lib/dungeon-spec"
     }
   ]
 }

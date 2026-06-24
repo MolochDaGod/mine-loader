@@ -14,6 +14,7 @@
     "@workspace/api-zod": "workspace:*",
     "@workspace/asset-catalog": "workspace:*",
     "@workspace/db": "workspace:*",
+    "@workspace/dungeon-spec": "workspace:*",
     "@workspace/integrations-anthropic-ai": "workspace:*",
     "@workspace/world-protocol": "workspace:*",
     "archiver": "^8.0.0",

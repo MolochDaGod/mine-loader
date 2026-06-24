@@ -32,6 +32,8 @@ import type {
   DefinitionCategoryResponse,
   DefinitionsResponse,
   DistributableAsset,
+  GenerateDungeonInput,
+  GenerateDungeonReply,
   GetAssetsParams,
   GetBlocksParams,
   HealthStatus,
@@ -594,6 +596,78 @@ export const useChatWithNpc = <TError = ErrorType<ApiErrorResponse>,
         TContext
       > => {
       return useMutation(getChatWithNpcMutationOptions(options));
+    }
+
+export const getGenerateDungeonUrl = () => {
+
+
+
+
+  return `/api/dungeon/generate`
+}
+
+/**
+ * Turns a plain-language dungeon description into a structured, validated DungeonSpec the game can load.
+ * @summary Generate a dungeon from a description
+ */
+export const generateDungeon = async (generateDungeonInput: GenerateDungeonInput, options?: RequestInit): Promise<GenerateDungeonReply> => {
+
+  return customFetch<GenerateDungeonReply>(getGenerateDungeonUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      generateDungeonInput,)
+  }
+);}
+
+
+
+
+export const getGenerateDungeonMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateDungeon>>, TError,{data: BodyType<GenerateDungeonInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof generateDungeon>>, TError,{data: BodyType<GenerateDungeonInput>}, TContext> => {
+
+const mutationKey = ['generateDungeon'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof generateDungeon>>, {data: BodyType<GenerateDungeonInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  generateDungeon(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GenerateDungeonMutationResult = NonNullable<Awaited<ReturnType<typeof generateDungeon>>>
+    export type GenerateDungeonMutationBody = BodyType<GenerateDungeonInput>
+    export type GenerateDungeonMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Generate a dungeon from a description
+ */
+export const useGenerateDungeon = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateDungeon>>, TError,{data: BodyType<GenerateDungeonInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof generateDungeon>>,
+        TError,
+        {data: BodyType<GenerateDungeonInput>},
+        TContext
+      > => {
+      return useMutation(getGenerateDungeonMutationOptions(options));
     }
 
 export const getShareWorldUrl = () => {

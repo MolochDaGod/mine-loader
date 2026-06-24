@@ -118,6 +118,46 @@ export const ChatWithNpcResponse = zod.object({
 
 
 /**
+ * Turns a plain-language dungeon description into a structured, validated DungeonSpec the game can load.
+ * @summary Generate a dungeon from a description
+ */
+export const generateDungeonBodyPromptMax = 600;
+
+
+
+export const GenerateDungeonBody = zod.object({
+  "prompt": zod.string().min(1).max(generateDungeonBodyPromptMax).describe('Plain-language description of the dungeon to generate')
+})
+
+export const GenerateDungeonResponse = zod.object({
+  "name": zod.string().describe('A short, evocative name for the generated dungeon'),
+  "spec": zod.object({
+  "kind": zod.enum(['dungeon']),
+  "cellSize": zod.number(),
+  "floorY": zod.number(),
+  "corridorHeight": zod.number(),
+  "wallBlock": zod.string().optional(),
+  "floorBlock": zod.string().optional(),
+  "ceilingBlock": zod.string().optional(),
+  "bedrockLayers": zod.number().optional(),
+  "cells": zod.array(zod.string()),
+  "rooms": zod.array(zod.object({
+  "name": zod.string(),
+  "x": zod.number(),
+  "z": zod.number(),
+  "w": zod.number(),
+  "l": zod.number(),
+  "height": zod.number()
+})).optional(),
+  "boss": zod.object({
+  "name": zod.string(),
+  "scale": zod.number().optional()
+}).nullish()
+})
+})
+
+
+/**
  * Saves an authored world server-side and returns a short share code
  * @summary Store a shared world
  */

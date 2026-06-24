@@ -19,6 +19,9 @@
       "path": "./lib/world-protocol"
     },
     {
+      "path": "./lib/dungeon-spec"
+    },
+    {
       "path": "./lib/integrations-anthropic-ai"
     }
   ]
