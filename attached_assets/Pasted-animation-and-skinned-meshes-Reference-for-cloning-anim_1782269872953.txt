@@ -1,0 +1,23 @@
+animation-and-skinned-meshes
+Reference for cloning, animating, and rendering many skinned (rigged) meshes in three.js + R3F. Covers SkeletonUtils.clone, AnimationMixer / AnimationAction lifecycle, drei's useAnimations hook, the shared-skeleton crowd optimization (DetachedBindMode), cross-fading between clips, material tinting per-instance without breaking shared GLB materials, and proper disposal. Use whenever spawning multiple animated characters (zombies, NPCs, players), debugging T-pose / wrong-pose / no-animation bugs, or optimizing crowd render cost.
+
+
+
+asset-deployment-r2-library
+Reference for deploying and cataloging 3D/audio/image assets into GameForge's Cloudflare R2 public asset library — the ingest-assets pipeline, classification + dedupe + idempotent resume, in-memory zip extraction, durable asset keys for portable scenes, and the R2/Cloudflare gotchas. Use whenever ingesting an asset pack, bulk-uploading attached_assets, building/refreshing the asset catalog, wiring scenes to library assets, or deploying assets for the editor's asset browser.
+
+
+
+procedural-world-generation
+Reference for procedurally generating game worlds in GameForge — seeded deterministic RNG, the real proceduralTerrain heightfield engine, height/moisture biomes mapped to the Material registry, blue-noise asset scatter with terrain snapping, and composing prefabs into SceneData entities (not raw three.js). Use whenever generating terrain, levels, dungeons, "game design generation", scattering trees/rocks/props, or building a world from a seed. Pairs with skills voxel-chunks-and-meshing and asset-deployment-r2-library.
+
+
+
+spatial-queries-and-surfaces
+Reference for 3D spatial queries (raycasts, shape casts, BVH, sensor volumes), the 8-direction probe fan, the ground/ceiling first-contact pattern, and surface tagging (walk / climb / swim / dig). Use whenever working on character controllers, AI perception, weapons hit detection, navmesh, terrain interaction, or any "what is the player standing on / looking at / about to bump into" problem in the R3F + Rapier game-forge stack.
+
+
+
+voxel-chunks-and-meshing
+Reference for building scalable voxel worlds in the GameForge R3F + Rapier stack — chunked block storage, face-culling and greedy meshing into one BufferGeometry per chunk, DDA voxel raycasting for place/remove, per-chunk static colliders, navmesh rebake on edit, chunk streaming, and compact persistence into SceneData. Use whenever working on voxel terrain/builds, "chunks", block editing, Minecraft-style worlds, or destructible blocky environments. Read this BEFORE writing any per-voxel InstancedMesh — that approach does not scale.
+

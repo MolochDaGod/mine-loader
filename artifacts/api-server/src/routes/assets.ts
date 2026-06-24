@@ -27,27 +27,14 @@ import {
   GetAssetManifestResponse,
   GetAssetLicenseResponse,
 } from "@workspace/api-zod";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 
 /* ---------- rate limiting (per client IP, fixed window) ---------- */
-const hits = new Map<string, { count: number; resetAt: number }>();
-function rateLimited(bucket: string, ip: string, limit: number, windowMs: number): boolean {
-  const now = Date.now();
-  const key = `${bucket}:${ip}`;
-  const entry = hits.get(key);
-  if (!entry || now > entry.resetAt) {
-    hits.set(key, { count: 1, resetAt: now + windowMs });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > limit;
-}
-const JSON_LIMIT = 120;
-const JSON_WINDOW_MS = 60_000;
+const jsonLimited = createRateLimiter(120, 60_000);
 // Zip packs fetch + compress many files; keep this aggressive (separate bucket).
-const PACK_LIMIT = 6;
-const PACK_WINDOW_MS = 60_000;
+const packLimited = createRateLimiter(6, 60_000);
 
 /* ---------- license payload (wire shape) ---------- */
 const licensePayload = {
@@ -208,7 +195,7 @@ async function readAssetBytes(req: Request, src: AssetSource): Promise<Buffer | 
 // catch-all `/assets/:id` or `:id` would swallow them.
 
 router.get("/assets", async (req, res) => {
-  if (rateLimited("json", req.ip ?? "unknown", JSON_LIMIT, JSON_WINDOW_MS)) {
+  if (jsonLimited(req.ip ?? "unknown")) {
     res.status(429).json({ error: "Too many requests" });
     return;
   }
@@ -257,7 +244,7 @@ router.get("/assets", async (req, res) => {
 });
 
 router.get("/assets/manifest", async (req, res) => {
-  if (rateLimited("json", req.ip ?? "unknown", JSON_LIMIT, JSON_WINDOW_MS)) {
+  if (jsonLimited(req.ip ?? "unknown")) {
     res.status(429).json({ error: "Too many requests" });
     return;
   }
@@ -273,7 +260,7 @@ router.get("/assets/manifest", async (req, res) => {
 });
 
 router.get("/assets/license", (req, res) => {
-  if (rateLimited("json", req.ip ?? "unknown", JSON_LIMIT, JSON_WINDOW_MS)) {
+  if (jsonLimited(req.ip ?? "unknown")) {
     res.status(429).json({ error: "Too many requests" });
     return;
   }
@@ -281,7 +268,7 @@ router.get("/assets/license", (req, res) => {
 });
 
 router.get("/assets/pack/:category", async (req, res) => {
-  if (rateLimited("pack", req.ip ?? "unknown", PACK_LIMIT, PACK_WINDOW_MS)) {
+  if (packLimited(req.ip ?? "unknown")) {
     res.status(429).json({ error: "Too many requests" });
     return;
   }
@@ -332,7 +319,7 @@ router.get("/assets/pack/:category", async (req, res) => {
 });
 
 router.get("/assets/:id", async (req, res) => {
-  if (rateLimited("json", req.ip ?? "unknown", JSON_LIMIT, JSON_WINDOW_MS)) {
+  if (jsonLimited(req.ip ?? "unknown")) {
     res.status(429).json({ error: "Too many requests" });
     return;
   }
