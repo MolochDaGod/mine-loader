@@ -29,7 +29,9 @@ import {
 import {
   cloneScene,
   newId,
+  type ArenaSpec,
   type ColliderObject,
+  type DungeonSpec,
   type EditorTool,
   type MapSpec,
   type NpcObject,
@@ -40,6 +42,13 @@ import {
   type TriggerObject,
   type Vec3,
 } from "./editorTypes";
+import {
+  resolveDungeon,
+  dungeonColumn,
+  dungeonContent,
+  type ResolvedDungeon,
+  type DungeonSpike,
+} from "./dungeonBuilder";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -994,6 +1003,15 @@ export class VoxelEngine {
     z1: number;
     top: number;
   }[] = [];
+  // Pre-made "dungeon" map state (set in genDungeon, cleared elsewhere). When
+  // active, the mining guard keeps the rock walls + bedrock unbreakable (only
+  // ore/stone interiors + cracked-wall passages stay mineable), and `dungeon`
+  // (the resolved grid) drives the mine guard. `dungeonSpikes` are spike-trap
+  // hazards that damage the player who stands on them (DoT in updatePlay).
+  private dungeonActive = false;
+  private dungeon: ResolvedDungeon | null = null;
+  private dungeonSpikes: DungeonSpike[] = [];
+  private dungeonSpikeAcc = 0;
   private getBlockFn:
     | ((x: number, y: number, z: number) => string | null)
     | null = null;
@@ -2007,14 +2025,27 @@ export class VoxelEngine {
     // Pre-made bounded "arena" map: a finite containment box instead of the
     // infinite procedural terrain. Returns the SAME shape so the rest of the
     // generate() pipeline is unchanged.
-    const arenaMap = this.scene_?.map;
-    if (arenaMap && arenaMap.kind === "arena")
-      return this.genArena(seed, arenaMap);
+    const premade = this.scene_?.map;
+    if (premade && premade.kind === "arena") {
+      this.dungeonActive = false;
+      this.dungeon = null;
+      this.dungeonSpikes = [];
+      return this.genArena(seed, premade);
+    }
+    if (premade && premade.kind === "dungeon") {
+      this.arenaActive = false;
+      this.arenaBedrockTop = -Infinity;
+      this.arenaPillars = [];
+      return this.genDungeon(seed, premade);
+    }
 
-    // Procedural path: make sure no stale arena bounds linger from a prior map.
+    // Procedural path: make sure no stale arena/dungeon bounds linger.
     this.arenaActive = false;
     this.arenaBedrockTop = -Infinity;
     this.arenaPillars = [];
+    this.dungeonActive = false;
+    this.dungeon = null;
+    this.dungeonSpikes = [];
 
     const cfg = this.cfg;
     const CHUNK = CHUNK_SIZES[cfg.chunkIdx];
@@ -2441,7 +2472,7 @@ export class VoxelEngine {
    * Authored villagers/animals/props are layered on top via the scene
    * (applyScene/respawnAuthored). Returns the SAME shape as genWorld.
    */
-  private genArena(seed: number, map: MapSpec) {
+  private genArena(seed: number, map: ArenaSpec) {
     const CHUNK = CHUNK_SIZES[this.cfg.chunkIdx];
     const T = Math.max(1, Math.min(map.wallThickness, Math.floor(CHUNK / 2) - 1));
     const G = map.ground; // grass surface (land play floor)
@@ -2557,6 +2588,64 @@ export class VoxelEngine {
       pineLine: G + 9999,
       sandLine: 0,
       WATER: waterSurf, // waterLevel = sunken lake surface
+      villages: [] as { x: number; z: number; y: number }[],
+      enemies: [] as { x: number; z: number; y: number }[],
+      caverns: [] as { x: number; z: number; y: number; dungeon: boolean }[],
+    };
+  }
+
+  /**
+   * Pre-made grid "dungeon" map: a fully enclosed modular dungeon (rock walls,
+   * carved rooms + corridors, stepped ceilings, fluid pools, hazards) built from
+   * a `DungeonSpec` by the pure `dungeonBuilder`. Returns the SAME shape as
+   * genWorld so the rest of generate() is unchanged; authored scene props/npcs
+   * still layer on top, while the dungeon's own kit content (chest/altar props +
+   * spike hazards) is spawned imperatively in populateModels' dungeon branch.
+   */
+  private genDungeon(seed: number, spec: DungeonSpec) {
+    const CHUNK = CHUNK_SIZES[this.cfg.chunkIdx];
+    const d = resolveDungeon(spec);
+
+    // Expose the resolved grid to the mining guard + spike DoT.
+    this.dungeonActive = true;
+    this.dungeon = d;
+    this.dungeonSpikes = dungeonContent(d).spikes;
+
+    const typeNames: string[] = [];
+    const typeIds: Record<string, number> = Object.create(null);
+    const tid = (s: string) => {
+      if (typeIds[s] != null) return typeIds[s];
+      const id = typeNames.length;
+      typeNames.push(s);
+      typeIds[s] = id;
+      return id;
+    };
+
+    const heights = new Int32Array(CHUNK * CHUNK);
+    const biome = new Uint8Array(CHUNK * CHUNK); // all plains (0)
+    const colMap: number[][] = new Array(CHUNK * CHUNK);
+
+    for (let z = 0; z < CHUNK; z++)
+      for (let x = 0; x < CHUNK; x++) {
+        const idx = z * CHUNK + x;
+        const { segs, height } = dungeonColumn(d, x, z);
+        const col: number[] = [];
+        for (const s of segs) col.push(s.y, tid(s.block));
+        colMap[idx] = col;
+        heights[idx] = height;
+      }
+
+    return {
+      colMap,
+      typeNames,
+      CHUNK,
+      heights,
+      biome,
+      snowLine: d.capTop + 9999, // never snow / trees underground
+      treeLine: d.capTop + 9999,
+      pineLine: d.capTop + 9999,
+      sandLine: 0,
+      WATER: d.waterLevel, // water pools share one surface level
       villages: [] as { x: number; z: number; y: number }[],
       enemies: [] as { x: number; z: number; y: number }[],
       caverns: [] as { x: number; z: number; y: number; dungeon: boolean }[],
@@ -3606,6 +3695,126 @@ export class VoxelEngine {
       });
   }
 
+  /**
+   * Spawn a dungeon map's KIT content: feature props (chests/altars/torches/
+   * statues/pillars/spike traps) placed imperatively (authored props don't
+   * register openable chests), plus enemy + boss combatants on the animated
+   * box_hero path (authored NPCs don't animate attacks — see boss-arena memory).
+   */
+  private async spawnDungeonContent(
+    result: { CHUNK: number; heights: Int32Array },
+    seed: number,
+  ) {
+    const map = this.scene_?.map;
+    if (!map || map.kind !== "dungeon") return;
+    const d = this.dungeon ?? resolveDungeon(map);
+    const content = dungeonContent(d);
+    const { CHUNK, heights } = result;
+    const clampI = (n: number) => Math.max(0, Math.min(CHUNK - 1, Math.round(n)));
+    const myToken = this.modelsToken.id;
+
+    // --- feature props (run on the same template-cache + token guard) ---
+    const propKeys = Array.from(new Set(content.props.map((p) => p.model)));
+    const propDefs = new Map(
+      propKeys.map((k) => [k, PROPS.find((dd) => dd.key === k)] as const),
+    );
+    const propTmpls = await Promise.all(
+      propKeys.map(async (k) => {
+        const def = propDefs.get(k);
+        return [k, def ? await getTemplate(def) : null] as const;
+      }),
+    );
+    if (this.disposed || this.modelsToken.id !== myToken || !this.propGroup)
+      return;
+    const tmplByKey = new Map(propTmpls);
+    for (const p of content.props) {
+      const def = propDefs.get(p.model);
+      const t = tmplByKey.get(p.model);
+      if (!def || !t) continue;
+      const ix = clampI(p.x);
+      const iz = clampI(p.z);
+      const y = heights[iz * CHUNK + ix] + 1;
+      const inst = instantiate(def, t);
+      inst.holder.position.set(p.x, y, p.z);
+      inst.holder.rotation.y = p.yaw;
+      if (p.scale !== 1) inst.holder.scale.multiplyScalar(p.scale);
+      this.propGroup.add(inst.holder);
+      if (p.model === "dungeon_chest" || p.model === "chest") {
+        this.chests.push({
+          holder: inst.holder,
+          dungeon: true,
+          opened: false,
+        });
+      } else {
+        // static decor: freeze the matrix (perf), like the procedural path
+        inst.holder.updateWorldMatrix(true, true);
+        inst.holder.matrixAutoUpdate = false;
+        inst.holder.matrixWorldAutoUpdate = false;
+      }
+    }
+
+    // --- combatants (animated box_hero, like the arena) ---
+    const def = CHARACTERS.find((dd) => dd.key === "box_hero");
+    if (!def) return;
+    const t = await getTemplate(def);
+    if (
+      this.disposed ||
+      this.modelsToken.id !== myToken ||
+      !this.entityGroup ||
+      !t
+    )
+      return;
+    const rng = PRNG(seed + 5151);
+    const spawnFoe = (
+      cx: number,
+      cz: number,
+      isBoss: boolean,
+      name: string,
+      scale: number,
+    ) => {
+      const inst = instantiate(def, t);
+      if (!inst.mixer || !inst.actions) return;
+      const ix = clampI(cx);
+      const iz = clampI(cz);
+      const y = heights[iz * CHUNK + ix] + 1;
+      const role: HumanoidRole = isBoss ? "boss" : "villager";
+      const model = inst.holder.children[0];
+      if (model) model.rotation.y += HUMANOID_FACE_YAW;
+      this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
+      inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+      inst.holder.scale.multiplyScalar(scale);
+      inst.holder.rotation.y = rng() * Math.PI * 2;
+      this.entityGroup!.add(inst.holder);
+      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      animator.setBase("Idle");
+      const style: AttackStyle = isBoss ? "magic" : "sword";
+      this.humanoids.push({ holder: inst.holder, animator, role, style });
+      this.foeAnim.set(inst.holder, { animator, style });
+      this.patrols.push({
+        holder: inst.holder,
+        homeX: ix + 0.5,
+        homeZ: iz + 0.5,
+        roam: isBoss ? 6 : 4,
+        speed: isBoss ? 1.6 : 1.4,
+        dir: rng() * Math.PI * 2,
+        timer: 1 + rng() * 3,
+        isBoss,
+        bossName: name,
+        baseScale: inst.holder.scale.x,
+      });
+    };
+    if (content.boss)
+      spawnFoe(
+        content.boss.x,
+        content.boss.z,
+        true,
+        content.boss.name,
+        content.boss.scale ?? 2.4,
+      );
+    for (const e of content.enemies)
+      spawnFoe(e.x, e.z, false, "Enemy", 1);
+  }
+
   private async populateModels(
     result: {
       CHUNK: number;
@@ -3623,6 +3832,12 @@ export class VoxelEngine {
     // scatter so only the scene's authored villagers + animals appear.
     if (this.scene_?.map?.kind === "arena") {
       await this.spawnArenaCombatants(result, seed);
+      return;
+    }
+    // Dungeon maps: hand-authored too — spawn the kit content (chest/altar/torch
+    // props + enemy/boss combatants) imperatively, then skip procedural scatter.
+    if (this.scene_?.map?.kind === "dungeon") {
+      await this.spawnDungeonContent(result, seed);
       return;
     }
     const myToken = this.modelsToken.id;
@@ -6213,6 +6428,7 @@ export class VoxelEngine {
     this.airborneT = 0;
     // clear transient damage/recoil accumulators so they can't leak across sessions
     this.lavaDmgAcc = 0;
+    this.dungeonSpikeAcc = 0;
     this.heldRecoilT = 0;
     this.setupMovers();
     // Path movers and patrolling NPCs reposition authored nodes during play, so
@@ -6455,6 +6671,30 @@ export class VoxelEngine {
     // tick combat timers / stamina / death-respawn first so the rest of the
     // frame (movement override, foe AI) sees fresh state
     this.tickCombat(dt);
+    // dungeon spike traps: damage the player standing on a spike cell, on the
+    // same 0.5s DoT cadence as lava (mirrors lavaDmgAcc).
+    if (this.dungeonActive && this.dungeonSpikes.length && !this.playDead) {
+      let onSpike = 0;
+      for (const s of this.dungeonSpikes) {
+        const dx = this.playPos.x - s.x;
+        const dz = this.playPos.z - s.z;
+        if (
+          dx * dx + dz * dz <= s.radius * s.radius &&
+          Math.abs(this.playPos.y - s.y) < 2.5
+        ) {
+          onSpike = Math.max(onSpike, s.damage);
+        }
+      }
+      if (onSpike > 0) {
+        this.dungeonSpikeAcc += dt;
+        if (this.dungeonSpikeAcc >= 0.5) {
+          this.dungeonSpikeAcc = 0;
+          this.damagePlayer(onSpike);
+        }
+      } else {
+        this.dungeonSpikeAcc = 0;
+      }
+    }
     // driving a boat takes over the whole movement model (throttle/turn on the
     // water plane); skip the on-foot walking/gravity path entirely.
     if (this.mountedBoat) {
@@ -8209,6 +8449,18 @@ export class VoxelEngine {
       for (const p of this.arenaPillars)
         if (x >= p.x0 && x < p.x1 && z >= p.z0 && z < p.z1 && y <= p.top)
           return false;
+    }
+    // Dungeon maps: solid rock walls + the bedrock floor are unbreakable so the
+    // enclosure can't be dug through. Carved interiors (stone/ore floors) stay
+    // mineable, and CRACKED-wall cells are deliberately mineable secret passages.
+    if (this.dungeonActive && this.dungeon) {
+      const d = this.dungeon;
+      const gx = Math.floor((x - d.ox) / d.cell);
+      const gz = Math.floor((z - d.oz) / d.cell);
+      if (gx < 0 || gx >= d.gw || gz < 0 || gz >= d.gh) return false; // outer void
+      const ci = gz * d.gw + gx;
+      if (d.solid[ci]) return false; // a real rock wall / void column
+      if (y <= d.bedrockTop) return false; // unbreakable bedrock base
     }
     const type = this.getBlockFn(x, y, z);
     if (!type) return false;

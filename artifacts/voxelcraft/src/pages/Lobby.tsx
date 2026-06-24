@@ -9,7 +9,12 @@ import {
 import type { LobbyWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import { Button } from "@/components/ui/button";
-import { MAP_TEMPLATES, type MapTemplate } from "@/lib/mapTemplates";
+import {
+  MAP_TEMPLATES,
+  DUNGEON_TEMPLATES,
+  type MapTemplate,
+} from "@/lib/mapTemplates";
+import { DungeonMinimap } from "@/components/DungeonMinimap";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
 /** Build a shareable invite URL (hash route) for a code. */
@@ -159,6 +164,16 @@ export default function Lobby() {
         ))}
       </Section>
 
+      <Section title="Dungeons">
+        {DUNGEON_TEMPLATES.map((tpl) => (
+          <DungeonRow
+            key={tpl.id}
+            template={tpl}
+            onEnter={() => enterMap(tpl)}
+          />
+        ))}
+      </Section>
+
       {publicWorlds.length > 0 && (
         <Section title="Public">
           {publicWorlds.map((w) => (
@@ -293,6 +308,42 @@ function MapRow({
       </div>
       <Button size="sm" onClick={onEnter}>
         Play
+      </Button>
+    </div>
+  );
+}
+
+function DungeonRow({
+  template,
+  onEnter,
+}: {
+  template: MapTemplate;
+  onEnter: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+      {template.dungeon && (
+        <DungeonMinimap
+          spec={template.dungeon}
+          size={64}
+          className="shrink-0 rounded border border-card-border"
+        />
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate font-mono text-sm font-bold text-foreground">
+            🏰 {template.name}
+          </span>
+          <span className="rounded bg-rose-400/20 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-rose-400">
+            {template.size}
+          </span>
+        </div>
+        <span className="font-mono text-[10px] leading-tight text-muted-foreground">
+          {template.blurb}
+        </span>
+      </div>
+      <Button size="sm" onClick={onEnter}>
+        Enter
       </Button>
     </div>
   );
