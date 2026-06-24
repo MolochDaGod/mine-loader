@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, sharedWorldsTable } from "@workspace/db";
 import { ShareWorldBody, ShareWorldResponse } from "@workspace/api-zod";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 
@@ -10,20 +11,7 @@ const router: IRouter = Router();
 const MAX_WORLD_BYTES = 2_000_000; // ~2 MB of JSON
 
 // Lightweight in-memory fixed-window rate limiter (per client IP).
-const RATE_LIMIT = 30;
-const RATE_WINDOW_MS = 60_000;
-const hits = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > RATE_LIMIT;
-}
+const rateLimited = createRateLimiter(30, 60_000);
 
 function makeCode(): string {
   // 8 url-safe chars from 6 random bytes.

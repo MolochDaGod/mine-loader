@@ -2,24 +2,12 @@ import { Router, type IRouter } from "express";
 import { EnqueueAiJobBody, GetJobStatusResponse } from "@workspace/api-zod";
 import { enqueueJob, getJob } from "../runtime/jobQueue";
 import { AI_GENERATE } from "../ai/aiJobs";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 
 // AI jobs are expensive; cap enqueues per client IP (open, like /npc/chat).
-const RATE_LIMIT = 10;
-const RATE_WINDOW_MS = 60_000;
-const hits = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > RATE_LIMIT;
-}
+const rateLimited = createRateLimiter(10, 60_000);
 
 /** Enqueue an async AI generation job; returns immediately with a job id. */
 router.post("/jobs/ai", (req, res) => {

@@ -6,24 +6,12 @@ import {
   GetBlockResponse,
   GetBlocksQueryParams,
 } from "@workspace/api-zod";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 
 // Lightweight in-memory fixed-window rate limiter (per client IP).
-const RATE_LIMIT = 120;
-const RATE_WINDOW_MS = 60_000;
-const hits = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > RATE_LIMIT;
-}
+const rateLimited = createRateLimiter(120, 60_000);
 
 /**
  * Public base URL for block images on Cloudflare R2. Prefer the branded CDN

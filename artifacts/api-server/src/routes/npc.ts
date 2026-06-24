@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { ChatWithNpcBody, ChatWithNpcResponse } from "@workspace/api-zod";
 import { runCompletion } from "../ai/aiService";
 import { bus } from "../runtime/eventBus";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 
@@ -61,20 +62,7 @@ const MAX_MESSAGE_CHARS = 1000;
 const MAX_TOTAL_CHARS = 8000;
 
 // Lightweight in-memory fixed-window rate limiter (per client IP).
-const RATE_LIMIT = 20;
-const RATE_WINDOW_MS = 60_000;
-const hits = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > RATE_LIMIT;
-}
+const rateLimited = createRateLimiter(20, 60_000);
 
 function buildSystemPrompt(npc: NpcDef): string {
   return [
