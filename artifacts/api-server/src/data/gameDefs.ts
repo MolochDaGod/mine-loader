@@ -432,6 +432,57 @@ const CATEGORIES: RawCategory[] = [
     ],
   },
   {
+    id: "crafting",
+    name: "Crafting & Containers",
+    icon: "🛠️",
+    description:
+      "The 5×5 shaped crafting grid, recipe discovery, blueprint gear, and chest container windows.",
+    entries: [
+      {
+        id: "grid-crafting",
+        name: "5×5 Grid Crafting",
+        icon: "🔨",
+        summary: "Shape items on a 5×5 grid — placement-invariant Minecraft-style recipes.",
+        details:
+          "Crafting is a 5×5 shaped grid: lay ingredients in the recipe's pattern anywhere on the grid and the match is found by its normalized minimal bounding box, so position doesn't matter — only the shape. Recipes cover sticks, torches, bolts, and the wood/stone tool tiers up through blueprint-locked premium gear.",
+        properties: [
+          { label: "Grid", value: "5 × 5 (25 cells)" },
+          { label: "Matching", value: "Placement-invariant shaped patterns" },
+          { label: "Recipes", value: "~15 (tools, weapons, ammo, materials)" },
+        ],
+        tags: ["crafting", "grid", "recipes"],
+      },
+      {
+        id: "recipe-discovery",
+        name: "Recipe Discovery & Blueprints",
+        icon: "📜",
+        summary: "Experiment recipes are learned by crafting; premium gear needs a found blueprint.",
+        details:
+          "Most recipes are 'experiment' recipes — figure out the shape by trial and error, and the recipe is revealed in your book on the first successful craft. Premium gear (gold/diamond swords, the diamond pickaxe, the crossbow, the iron chestplate) is blueprint-locked: it cannot be crafted until you loot its blueprint item, which teaches the recipe instantly instead of taking an inventory slot.",
+        properties: [
+          { label: "Experiment", value: "Revealed on first successful craft" },
+          { label: "Blueprints", value: "Loot items that teach a recipe on pickup" },
+          { label: "Blueprint gear", value: "Gold/Diamond Sword, Diamond Pickaxe, Crossbow, Iron Chestplate" },
+        ],
+        tags: ["crafting", "discovery", "blueprint", "loot"],
+      },
+      {
+        id: "chest-containers",
+        name: "Chest Containers",
+        icon: "📦",
+        summary: "Opening a chest shows a loot window — take items one by one or all at once.",
+        details:
+          "Chests open a container window listing their loot as icon slots. Click a slot to take that stack or use Take All; blueprint items are highlighted and labeled 'Learn' — clicking one teaches its recipe directly. Dungeon chests (💰) are distinguished from standard chests (📦).",
+        properties: [
+          { label: "Interact", value: "E (within 2.6 units)" },
+          { label: "Actions", value: "Take per-stack or Take All" },
+          { label: "Blueprints", value: "Highlighted; click = learn recipe" },
+        ],
+        tags: ["container", "chest", "loot", "ui"],
+      },
+    ],
+  },
+  {
     id: "physics",
     name: "Physics Controllers",
     icon: "🧮",
@@ -579,13 +630,14 @@ const CATEGORIES: RawCategory[] = [
         icon: "⚔️",
         summary: "Attack, parry, dodge, lock-on, aim, and fire.",
         details:
-          "Left click attacks (or fires while aiming), F parries, Q dodge-rolls with i-frames, R locks onto a target, and holding RMB aims the crossbow down sights. Aiming is honest to the crosshair — hits land where the reticle points in any view.",
+          "Left click attacks (or fires while aiming), F parries, Q dodge-rolls with i-frames, R locks onto a target, and holding RMB aims the crossbow down sights. Aiming is honest to the crosshair — hits land where the reticle points in any view. All of these are defaults and can be remapped in the Controls panel.",
         properties: [
-          { label: "Attack / fire", value: "Left click" },
-          { label: "Parry", value: "F" },
-          { label: "Dodge roll", value: "Q" },
-          { label: "Lock-on", value: "R" },
-          { label: "Aim (ADS)", value: "Hold right mouse" },
+          { label: "Attack / fire", value: "Left click (default)" },
+          { label: "Parry", value: "F (default)" },
+          { label: "Dodge roll", value: "Q (default)" },
+          { label: "Lock-on", value: "R (default)" },
+          { label: "Aim (ADS)", value: "Hold right mouse (default)" },
+          { label: "Remapping", value: "All rebindable (Controls panel)" },
         ],
         tags: ["combat", "controls"],
       },
@@ -614,6 +666,21 @@ const CATEGORIES: RawCategory[] = [
           { label: "Dive", value: "C" },
         ],
         tags: ["controls", "swimming"],
+      },
+      {
+        id: "custom-keybindings",
+        name: "Custom Keybindings",
+        icon: "⌨️",
+        summary: "Every Play-mode control is remappable from the Controls panel.",
+        details:
+          "All 25 Play-mode actions — movement, jump/dive, sprint, attack/fire, aim, parry, dodge, lock-on, interact, camera toggle, parachute, and the nine hotbar slots — are rebindable to any keyboard key or mouse button (left/middle/right/back/forward). Bindings persist with your save; conflicts are flagged, and a reset restores the classic WASD scheme.",
+        properties: [
+          { label: "Rebindable actions", value: "25 (movement, combat, interaction, hotbar)" },
+          { label: "Inputs", value: "Any key or mouse button (mouse0–mouse4)" },
+          { label: "Persistence", value: "Saved per-user with the game save" },
+          { label: "Defaults", value: "WASD + Space, LMB attack, RMB aim" },
+        ],
+        tags: ["controls", "keybindings", "settings"],
       },
     ],
   },
@@ -661,6 +728,112 @@ const CATEGORIES: RawCategory[] = [
           { label: "Combat", value: "Melee, ranged, parry, dodge, boss" },
         ],
         tags: ["mode", "play", "combat"],
+      },
+    ],
+  },
+  {
+    id: "multiplayer",
+    name: "Multiplayer",
+    icon: "🌐",
+    description:
+      "Playing together — serverless P2P co-op, PvP with parties, and the persistent shared-world lobby.",
+    entries: [
+      {
+        id: "p2p-coop",
+        name: "P2P Co-op",
+        icon: "🤝",
+        summary: "Serverless browser-to-browser co-op over WebRTC with a host-authoritative world.",
+        details:
+          "Co-op connects browsers directly over WebRTC — no game server required. The room creator is the host and world authority: it streams the authored scene to joiners, broadcasts enemy snapshots (~15 times/sec), and applies hit reports from peers. Everyone relays their own movement and combat actions. Join with a 6-character room code.",
+        properties: [
+          { label: "Transport", value: "WebRTC P2P (serverless)" },
+          { label: "Authority", value: "Host owns world + enemies" },
+          { label: "Room code", value: "6 characters (letters + digits)" },
+          { label: "Foe sync", value: "~15 snapshots / second" },
+        ],
+        tags: ["multiplayer", "coop", "p2p"],
+      },
+      {
+        id: "pvp-parties",
+        name: "PvP & Parties",
+        icon: "⚔️",
+        summary: "Open PvP between players, with party tags that make teammates immune to friendly fire.",
+        details:
+          "Players in a session can fight each other with the full combat kit — melee, projectiles, and explosions. Set a shared party tag to team up: players with the same non-empty party can never damage each other, while no party means open PvP. The attacker decides that a hit landed; the victim applies the damage locally so their own armor and dodge invulnerability count.",
+        properties: [
+          { label: "Teams", value: "Shared party tag = friendly (no damage)" },
+          { label: "No party", value: "Open PvP" },
+          { label: "Hits", value: "Attacker-authoritative; victim applies armor/i-frames" },
+          { label: "Armor", value: "4% damage reduction per defense point (80% cap)" },
+        ],
+        tags: ["multiplayer", "pvp", "party", "combat"],
+      },
+      {
+        id: "shared-worlds",
+        name: "Lobby & Shared Worlds",
+        icon: "🏰",
+        summary: "A persistent public world plus private player-owned worlds, saved on the server.",
+        details:
+          "The lobby hosts one always-on public world and private worlds owned by players, all persisted server-side in a database — block edits and world state survive leaving and redeploys. Private worlds gate entry by membership, and invite links let friends join. The server-backed shared worlds coexist with P2P co-op rooms.",
+        properties: [
+          { label: "Public world", value: "Always on, open to everyone" },
+          { label: "Private worlds", value: "Player-owned, membership-gated, invite links" },
+          { label: "Persistence", value: "Server database (survives restarts)" },
+        ],
+        tags: ["multiplayer", "lobby", "worlds", "persistence"],
+      },
+    ],
+  },
+  {
+    id: "creator",
+    name: "Creator",
+    icon: "🎨",
+    description:
+      "Author your own content — custom foes and bosses, missions, and movement physics presets that ride your world save.",
+    entries: [
+      {
+        id: "custom-foes",
+        name: "Custom Foes & Bosses",
+        icon: "👾",
+        summary: "Design enemies with your own stats, enrage stages, AOE slams, and loot drops.",
+        details:
+          "The Creator lets you author hostile definitions and link them to placed NPCs: tune HP (5–5000), speed (0.5–12), damage (0–200), reach, aggro range (2–120), and attack wind-up, and pick an attack style (auto/unarmed/sword). Boss foes drive the boss HUD bar, resist knockback, can enrage in up to 3 stages (at 50% and 25% HP), and slam a telegraphed AOE once enraged (radius up to 20). Each foe carries its own loot table dropped on death.",
+        properties: [
+          { label: "Stats", value: "HP 5–5000, Speed 0.5–12, Damage 0–200, Aggro 2–120" },
+          { label: "Boss stages", value: "Up to 3 (enrage at 50% / 25% HP)" },
+          { label: "AOE slam", value: "Radius up to 20 (bosses, once enraged)" },
+          { label: "Loot", value: "Up to 8 stacks per foe" },
+          { label: "Limit", value: "32 definitions per world" },
+        ],
+        tags: ["creator", "boss", "enemies", "editor"],
+      },
+      {
+        id: "custom-missions",
+        name: "Custom Missions",
+        icon: "🗺️",
+        summary: "Author kill, collect, and reach objectives tracked in the quest log.",
+        details:
+          "Missions are player-authored quests with one of three objectives: kill (any foe, any boss, or a specific custom foe, with a count), collect (an item id and count), or reach (a marked spot within a radius). Accepted missions appear in the quest log with live progress fed by engine events — kills, loot pickups, and arrival at the target.",
+        properties: [
+          { label: "Objectives", value: "Kill (any/boss/specific), Collect, Reach" },
+          { label: "Tracking", value: "Quest log with live progress" },
+          { label: "Limit", value: "32 missions per world" },
+        ],
+        tags: ["creator", "missions", "quests", "editor"],
+      },
+      {
+        id: "movement-presets",
+        name: "Movement Presets",
+        icon: "🏃",
+        summary: "Tune walk/sprint speed, jump power, gravity, and parachute physics per world.",
+        details:
+          "Movement presets rewrite the Play-mode physics for a world: walk speed (1–20), sprint speed (1–30), jump power (2–25), gravity (4–80), and the parachute's fall and drift rates. Because presets ride the world save, they flow through exports, share links, and co-op to every player in the world.",
+        properties: [
+          { label: "Tunables", value: "Walk 1–20, Sprint 1–30, Jump 2–25, Gravity 4–80, Parachute" },
+          { label: "Scope", value: "Per world — carried by the save/share/co-op" },
+          { label: "Limit", value: "32 presets per world" },
+        ],
+        tags: ["creator", "movement", "physics", "editor"],
       },
     ],
   },
@@ -720,10 +893,10 @@ const CATEGORIES: RawCategory[] = [
         icon: "👹",
         summary: "Awareness-driven foes and a telegraphed two-stage boss.",
         details:
-          "Foes aggro only with range AND line of sight, remember a last-seen spot, and steer around obstacles. The boss has two stages — it enrages below half health — and telegraphs a ground-slam AOE that you must dodge.",
+          "Foes aggro only with range AND line of sight, remember a last-seen spot, and steer around obstacles. The procedural boss has two stages — it enrages below half health — and telegraphs a ground-slam AOE that you must dodge. Creator-authored bosses can push this to three stages (second enrage at 25% HP).",
         properties: [
           { label: "Aggro", value: "Range + line of sight" },
-          { label: "Boss stages", value: "2 (enrage < 50% HP)" },
+          { label: "Boss stages", value: "2 procedural (custom bosses up to 3)" },
           { label: "Boss AOE", value: "Telegraphed ground slam" },
         ],
         tags: ["combat", "ai", "boss"],
@@ -758,12 +931,13 @@ const CATEGORIES: RawCategory[] = [
         id: "saving",
         name: "Saving & Accounts",
         icon: "💾",
-        summary: "Guest/named login with per-user browser autosave.",
+        summary: "Sign in with Grudge ID (or play offline as a guest) with per-user autosave.",
         details:
-          "Login is a localStorage account (guest or named). Each player's world, inventory, quests, and authored scene save to a per-user browser key with a 20-second autosave. There is no server-side save for game progress.",
+          "Sign in with your Grudge ID account, or play offline as a local guest. Solo progress — world, inventory, quests, discovered recipes, keybindings, and the authored scene — saves to a per-user browser key with a 20-second autosave, keyed to your Grudge identity so it survives name changes. Shared lobby worlds are the exception: their state persists on the server.",
         properties: [
-          { label: "Login", value: "Guest or named" },
+          { label: "Login", value: "Grudge ID (or offline guest)" },
           { label: "Autosave", value: "Every 20 s, browser localStorage" },
+          { label: "Shared worlds", value: "Server-side persistence" },
         ],
         tags: ["save", "account"],
       },
@@ -827,12 +1001,13 @@ const CATEGORIES: RawCategory[] = [
         id: "humanoid-rig",
         name: "Humanoid Rig",
         icon: "🕺",
-        summary: "Every humanoid shares one rigged GLB with ~23 baked clips.",
+        summary: "Every humanoid shares one rigged GLB with 23 baked clips.",
         details:
-          "Villagers, zombies, the boss, foes, and the player avatar all use a single rigged 'box hero' GLB baked with around 23 named clips (Idle, Walk, Run, Punch, Kick, Hit, Death, SwordAttack, MagicCast, SwordRun, …). A role only selects a tint and attack style — all share the one skeleton.",
+          "Villagers, zombies, bosses, foes, allies, and the player avatar all use a single rigged 'box hero' GLB baked with 23 named clips: Idle, Walk, WalkBack, Run, StrafeLeft, StrafeRight, Jump, Dodge, Punch, Kick, Hit, Death, SwordIdle, SwordRun, SwordAttack, SwordBlock, GreatSword, MagicCast, MagicArea, RifleIdle, RifleRun, BowAim, and BowDraw. A role only selects a tint and attack style — all share the one skeleton, and the animator falls back through ordered clip lists (e.g. SwordRun → Run) when a preferred clip is absent.",
         properties: [
-          { label: "Rig", value: "Single skinned GLB" },
-          { label: "Clips", value: "~23 (locomotion, attacks, hit, death)" },
+          { label: "Rig", value: "Single skinned GLB (box hero)" },
+          { label: "Clips", value: "23 (locomotion, combat, magic, ranged)" },
+          { label: "Fallbacks", value: "Ordered clip lists per state" },
         ],
         tags: ["animation", "rig", "humanoid"],
       },
@@ -856,9 +1031,10 @@ const CATEGORIES: RawCategory[] = [
         icon: "🐾",
         summary: "Self-contained skinned animal GLBs with embedded clips.",
         details:
-          "Animals are independent skinned-mesh GLBs that ship their own clips (Walk/Idle/Run/…) and texture, each driven by its own mixer. Critters run an idle↔walk wander loop; the render loop ticks all mixers and skips off-screen critters.",
+          "Animals are independent skinned-mesh GLBs that ship their own clips and texture, each driven by its own mixer. Most quadrupeds (Cat, Dog, Pig, Sheep, Horse, Wolf, Raccoon) carry a full set — Idle, Walk, Run, Jump, Death, Headbutt, Idle_Eating; birds (Chicken, Chick) swap Walk for Run/Idle_Peck; exotics (Axolotl, Crocodile, Cheetah, Rhino, Buffalo, Glow Squid, Owl) each ship their own model-specific clips. Critters run an idle↔walk wander loop; the render loop ticks all mixers and skips off-screen critters.",
         properties: [
-          { label: "Animals", value: "Cat, Dog, Pig, Sheep, Horse, Wolf, Raccoon, Chicken, Chick" },
+          { label: "Animals", value: "17 skinned GLBs (domestic, wild, exotic)" },
+          { label: "Common clips", value: "Idle, Walk/Run, Death, Headbutt, Eating" },
           { label: "Driver", value: "Per-clone AnimationMixer" },
         ],
         tags: ["animation", "animals"],
