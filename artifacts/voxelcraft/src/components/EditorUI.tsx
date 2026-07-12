@@ -10,7 +10,7 @@ import {
   type NpcBehavior,
   type TriggerEvent,
 } from "@/lib/editorTypes";
-import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS as TOOL_MODELS } from "@/lib/modelLibrary";
+import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS as TOOL_MODELS, WEAPONS } from "@/lib/modelLibrary";
 import {
   BLOCK_CATALOG,
   CATALOG_CATEGORIES,
@@ -1223,6 +1223,27 @@ function FoesTab({
               <option value="auto">Auto (match model)</option>
               <option value="sword">Sword swings</option>
               <option value="unarmed">Unarmed punches</option>
+            </select>
+          </Field>
+          <Field label="Held Weapon">
+            <select
+              value={editing.weaponModel ?? ""}
+              onChange={(e) =>
+                upFoe(editing.id, { weaponModel: e.target.value || null })
+              }
+              className={inputCls}
+            >
+              <option value="">Auto (match attack style)</option>
+              {WEAPONS.map((w) => (
+                <option key={w.key} value={w.key}>
+                  {w.key.replace(/_/g, " ")}
+                </option>
+              ))}
+              {TOOL_MODELS.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.key.replace(/_/g, " ")}
+                </option>
+              ))}
             </select>
           </Field>
           {editing.boss && (

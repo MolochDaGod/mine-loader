@@ -48,6 +48,7 @@ import type {
 } from "@/lib/editorTypes";
 import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 import { applyMissionEvent, type MissionEvent } from "@/lib/missions";
+import { summarizeEquipment } from "@/lib/characterEquipment";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
@@ -104,6 +105,8 @@ export default function Game() {
     crosshair,
     keybindings,
     totalDefense,
+    equipment,
+    cosmetics,
     takeContainerLoot,
     currentWorld,
   } = useGame();
@@ -502,6 +505,14 @@ export default function Game() {
     if (!eng) return;
     eng.setArmorDefense(totalDefense);
   }, [mode, totalDefense]);
+
+  // Mirror the visual equipment (armor tiers + cosmetics) onto the engine so
+  // the third-person avatar — and co-op/shared-world peers — show what's worn.
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    eng.setEquipment(summarizeEquipment(equipment, cosmetics));
+  }, [mode, equipment, cosmetics]);
 
   // A crafted trap was placed in the world — consume one from the inventory.
   const onTrapPlaced = (itemId: string) => {

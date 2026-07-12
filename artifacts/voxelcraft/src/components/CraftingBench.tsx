@@ -14,7 +14,7 @@ import {
   type Cell,
   type GridRecipe,
 } from "@/lib/gridCraft";
-import type { ArmorSlot, InventoryItem } from "@/lib/gameTypes";
+import type { ArmorSlot, CosmeticSlot, InventoryItem } from "@/lib/gameTypes";
 import { GameIcon } from "@/components/GameIcon";
 
 type Props = {
@@ -29,6 +29,11 @@ const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string; iconKey: stri
   { slot: "chest", label: "Chest", icon: "🦺", iconKey: "safety-gear" },
   { slot: "legs", label: "Legs", icon: "👖", iconKey: "" },
   { slot: "boots", label: "Boots", icon: "🥾", iconKey: "" },
+];
+
+const COSMETIC_SLOT_INFO: { slot: CosmeticSlot; label: string; icon: string }[] = [
+  { slot: "hat", label: "Hat", icon: "🎩" },
+  { slot: "back", label: "Back", icon: "🦸" },
 ];
 
 /** Resolve a display emoji for a cell/ingredient id from the material + tool
@@ -62,6 +67,9 @@ export function CraftingBench({ onClose }: Props) {
     totalDefense,
     equipArmor,
     unequipArmor,
+    cosmetics,
+    equipCosmetic,
+    unequipCosmetic,
   } = useGame();
 
   const [board, setBoard] = useState<Grid>(() => emptyGrid());
@@ -76,8 +84,15 @@ export function CraftingBench({ onClose }: Props) {
     for (const it of inventory) {
       if (!it || it.count <= 0 || seen.has(it.id)) continue;
       // blueprints/quest items aren't bench ingredients; keep it to materials,
-      // logs, sticks, ingots, etc. (anything not a finished tool/weapon/armor).
-      if (it.kind === "tool" || it.kind === "weapon" || it.kind === "armor") continue;
+      // logs, sticks, ingots, etc. (anything not a finished tool/weapon/armor
+      // or a cosmetic wearable).
+      if (
+        it.kind === "tool" ||
+        it.kind === "weapon" ||
+        it.kind === "armor" ||
+        it.kind === "cosmetic"
+      )
+        continue;
       seen.add(it.id);
       out.push({ id: it.id, count: it.count });
     }
@@ -150,6 +165,12 @@ export function CraftingBench({ onClose }: Props) {
   // Armor pieces sitting in the bag that can be equipped.
   const bagArmor = useMemo(
     () => inventory.filter((it) => it.kind === "armor" && it.count > 0),
+    [inventory],
+  );
+
+  // Cosmetic wearables (hat/cape) sitting in the bag.
+  const bagCosmetics = useMemo(
+    () => inventory.filter((it) => it.kind === "cosmetic" && it.count > 0),
     [inventory],
   );
 
@@ -385,6 +406,64 @@ export function CraftingBench({ onClose }: Props) {
                       className="btn-pop bg-sky-600 px-2 py-1 font-mono text-[9px] font-black uppercase tracking-wide text-white"
                     >
                       Equip {a.emoji} {a.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* cosmetics loadout (purely visual) */}
+            <div className="rounded-lg border border-card-border bg-background/40 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-mono text-[10px] font-black uppercase tracking-wide text-muted-foreground">
+                  Cosmetics
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground/70">
+                  visual only
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {COSMETIC_SLOT_INFO.map(({ slot, label, icon }) => {
+                  const piece = cosmetics[slot];
+                  return (
+                    <div
+                      key={slot}
+                      className="flex flex-col items-center gap-1 rounded-md border border-card-border bg-card/70 p-2 text-center"
+                    >
+                      <span className="flex items-center justify-center gap-1 font-mono text-[9px] uppercase text-muted-foreground">
+                        <span>{icon}</span>
+                        {label}
+                      </span>
+                      {piece ? (
+                        <>
+                          <span className="font-mono text-[10px] font-bold leading-tight">
+                            {piece.emoji} {piece.name}
+                          </span>
+                          <button
+                            onClick={() => unequipCosmetic(slot)}
+                            className="mt-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase hover:bg-destructive hover:text-destructive-foreground"
+                          >
+                            Remove
+                          </button>
+                        </>
+                      ) : (
+                        <span className="font-mono text-[10px] text-muted-foreground/60">
+                          empty
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {bagCosmetics.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {bagCosmetics.map((c) => (
+                    <button
+                      key={c.id}
+                      onClick={() => equipCosmetic({ ...c, count: 1 })}
+                      className="btn-pop bg-violet-600 px-2 py-1 font-mono text-[9px] font-black uppercase tracking-wide text-white"
+                    >
+                      Wear {c.emoji} {c.name}
                     </button>
                   ))}
                 </div>

@@ -28,3 +28,4 @@
 - [Public asset distribution API](voxel-asset-distribution-api.md) — read-only /api/assets (list/single/manifest/zip-pack/license); model catalogs moved to @workspace/asset-catalog lib; regenerate asset sizes; namespace rate-limit buckets.
 - [Custom content in multiplayer](voxel-custom-mp.md) — custom-driven play state must apply in BOTH enterPlay and applyRemoteScene; scene adoption must prime lastSceneSig or joiners echo the scene back.
 - [Voxel site prep & building kit](voxel-site-prep.md) — one pure planner for procedural+editor placement; procedural mutates colMap NOT blockEdits; footprint↔position inversion is centre-based (never floor); kit props snap to 3-block modules.
+- [Voxel character equipment](voxel-character-equipment.md) — visual armor/weapons/cosmetics on rigs; new PeerTransform fields MUST be added to the world-protocol Zod schema or the relay strips them; grip/offsets reasoned-not-verified.

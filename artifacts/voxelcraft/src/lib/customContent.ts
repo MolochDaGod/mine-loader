@@ -45,6 +45,9 @@ export interface CustomFoeDef {
   /** AOE slam radius once enraged (bosses only; 0 disables slams). */
   aoeRadius: number;
   style: FoeStyleChoice;
+  /** Weapon model key (TOOLS/WEAPONS catalog) shown in the foe's hand; null =
+   *  derive from attack style (sword → knight sword, unarmed → nothing). */
+  weaponModel: string | null;
   /** Dropped straight into the player's bag when this foe dies. */
   loot: CustomLootStack[];
 }
@@ -128,6 +131,7 @@ export function defaultFoeDef(id: string, boss = false): CustomFoeDef {
     stages: boss ? 3 : 1,
     aoeRadius: boss ? 6 : 0,
     style: "auto",
+    weaponModel: null,
     loot: [],
   };
 }
@@ -201,6 +205,7 @@ export function normalizeFoeDef(raw: unknown): CustomFoeDef | null {
     stages: boss ? Math.round(num(r.stages, 3, 1, 3)) : 1,
     aoeRadius: boss ? num(r.aoeRadius, 6, 0, 20) : 0,
     style,
+    weaponModel: str(r.weaponModel ?? "", "", 64) || null,
     loot: normalizeLoot(r.loot),
   };
 }
@@ -353,6 +358,8 @@ export interface ResolvedFoeStats {
   maxStage: number;
   aoeRadius: number;
   style: FoeStyleChoice;
+  /** validated at attach time against the model catalog; unknown keys no-op */
+  weaponModel: string | null;
   loot: CustomLootStack[];
 }
 
@@ -370,6 +377,10 @@ export function resolveFoeStats(def: CustomFoeDef): ResolvedFoeStats {
     maxStage: boss ? Math.round(num(def.stages, 3, 1, 3)) : 1,
     aoeRadius: boss ? num(def.aoeRadius, 6, 0, 20) : 0,
     style: def.style === "unarmed" || def.style === "sword" ? def.style : "auto",
+    weaponModel:
+      typeof def.weaponModel === "string" && def.weaponModel
+        ? def.weaponModel.slice(0, 64)
+        : null,
     loot: normalizeLoot(def.loot),
   };
 }

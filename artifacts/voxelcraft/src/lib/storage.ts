@@ -117,6 +117,7 @@ export function newGameSave(name: string): GameSave {
     scene: emptyScene(),
     crosshair: { ...DEFAULT_CROSSHAIR },
     equipment: {},
+    cosmetics: {},
     discovered: [],
     keybindings: { ...DEFAULT_BINDINGS },
     savedAt: Date.now(),

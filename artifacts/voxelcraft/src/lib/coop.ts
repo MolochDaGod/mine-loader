@@ -19,6 +19,13 @@ export interface PeerTransform {
   /** Party id (uppercased tag). Players sharing a non-empty party are friendly
    *  — they can't damage each other. Empty/null = no party = open to PvP. */
   party: string | null;
+  /** Visual equipment summary (armor tiers by slot + cosmetic model keys).
+   *  Optional for back-compat with older peers; treated as untrusted and
+   *  clamp-normalized by the engine on receipt. */
+  eq?: {
+    armor?: Record<string, string | undefined>;
+    cosmetics?: Record<string, string | undefined>;
+  } | null;
 }
 
 export interface WorldSnapshot {

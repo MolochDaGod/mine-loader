@@ -13,6 +13,7 @@ import {
 import type {
   AccountState,
   ArmorSlot,
+  CosmeticSlot,
   GameSave,
   InventoryItem,
   PlayerState,
@@ -104,6 +105,13 @@ interface GameContextValue {
   equipArmor: (piece: InventoryItem) => void;
   /** Unequip the piece in `slot` back into the inventory. Persists synchronously. */
   unequipArmor: (slot: ArmorSlot) => void;
+  /** equipped cosmetics by slot — purely visual (hat/cape); persisted */
+  cosmetics: Partial<Record<CosmeticSlot, InventoryItem>>;
+  /** Equip a cosmetic wearable into its slot (any piece already there is
+   *  returned to the inventory). Persists synchronously. */
+  equipCosmetic: (piece: InventoryItem) => void;
+  /** Unequip the cosmetic in `slot` back into the inventory. Persists synchronously. */
+  unequipCosmetic: (slot: CosmeticSlot) => void;
   /** Craft a recipe: consume ingredients, add the output, and (for hand-usable
    *  weapons/tools/traps) drop the result into the selected hotbar slot so it can
    *  be held in Play mode right away. Persists synchronously. */
@@ -271,6 +279,44 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
+  const cosmetics = useMemo(() => save.cosmetics ?? {}, [save.cosmetics]);
+
+  // Cosmetic wearables mirror the armor equip flow but live in their own slots
+  // (purely visual — no defense contribution).
+  const equipCosmetic = useCallback(
+    (piece: InventoryItem) => {
+      if (!piece.cosmeticSlot) return;
+      const slot = piece.cosmeticSlot;
+      const cur = saveRef.current;
+      const cos = { ...(cur.cosmetics ?? {}) };
+      let inv = removeItem(cur.inventory, piece.id, 1);
+      const prev = cos[slot];
+      if (prev) inv = addItem(inv, { ...prev, count: 1 });
+      cos[slot] = { ...piece, count: 1 };
+      const merged = { ...cur, inventory: inv, cosmetics: cos };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [persist],
+  );
+
+  const unequipCosmetic = useCallback(
+    (slot: CosmeticSlot) => {
+      const cur = saveRef.current;
+      const cos = { ...(cur.cosmetics ?? {}) };
+      const piece = cos[slot];
+      if (!piece) return;
+      delete cos[slot];
+      const inv = addItem(cur.inventory, { ...piece, count: 1 });
+      const merged = { ...cur, inventory: inv, cosmetics: cos };
+      saveRef.current = merged;
+      setSave(merged);
+      persist(merged);
+    },
+    [persist],
+  );
+
   // Synchronous-persist craft: consume ingredients + add the output, then make
   // hand-usable results (weapons/tools/traps) immediately holdable by swapping
   // the new stack into the selected hotbar slot (the first 9 inventory slots).
@@ -375,6 +421,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
           emoji: stack.emoji,
           count: stack.count,
           model: stack.model,
+          kind: stack.kind,
+          cosmeticSlot: stack.cosmeticSlot,
         });
         if (stack.id === BOLT_ITEM_ID) bolts += stack.count;
       }
@@ -627,6 +675,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
       totalDefense: totalDefenseVal,
       equipArmor,
       unequipArmor,
+      cosmetics,
+      equipCosmetic,
+      unequipCosmetic,
       craftItem,
       discovered: save.discovered ?? [],
       discoverRecipe,
@@ -648,7 +699,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       applyMissionUpdates,
       saveGame,
     }),
-    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame],
+    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

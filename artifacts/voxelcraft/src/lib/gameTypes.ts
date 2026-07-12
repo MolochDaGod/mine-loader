@@ -5,6 +5,10 @@ import type { Bindings } from "./keybindings";
 /** The four armor slots; equipping a piece in each contributes to defense. */
 export type ArmorSlot = "helmet" | "chest" | "legs" | "boots";
 
+/** Cosmetic wearable slots — purely visual (no defense): a hat on the head and
+ *  a back attachment (cape). */
+export type CosmeticSlot = "hat" | "back";
+
 /** Broad category used by the crafting bench + UI grouping. */
 export type ItemKind =
   | "weapon"
@@ -14,7 +18,8 @@ export type ItemKind =
   | "ammo"
   | "block"
   | "food"
-  | "material";
+  | "material"
+  | "cosmetic";
 
 /** Trap behavior baked onto a placeable trap item. Read by the engine when the
  *  player places the trap in Play mode; pure data so it's unit-testable. */
@@ -54,6 +59,9 @@ export interface InventoryItem {
   armorSlot?: ArmorSlot;
   /** armor: defense points contributed while equipped (reduces incoming damage) */
   defense?: number;
+  /** cosmetic: which visual slot this wearable occupies when equipped (`model`
+   *  is the PROPS key rendered on the avatar; no gameplay effect) */
+  cosmeticSlot?: CosmeticSlot;
   /** trap: placeable charge behavior (engine reads it on placement) */
   trap?: TrapSpec;
 }
@@ -109,6 +117,8 @@ export interface GameSave {
   crosshair?: CrosshairPref;
   /** equipped armor by slot — reduces Play-mode damage; optional for back-compat */
   equipment?: Partial<Record<ArmorSlot, InventoryItem>>;
+  /** equipped cosmetics by slot — purely visual; optional for back-compat */
+  cosmetics?: Partial<Record<CosmeticSlot, InventoryItem>>;
   /** grid-crafting recipe ids the player has learned (experimented into or found
    *  as blueprints); drives the recipe book ??? gating. Optional for back-compat. */
   discovered?: string[];

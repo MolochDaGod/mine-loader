@@ -65,6 +65,21 @@ import {
   type HeightSampler,
   type SitePlan,
 } from "./sitePrep";
+import {
+  ARMOR_PIECES,
+  ARMOR_SLOTS,
+  COSMETIC_ATTACH,
+  COSMETIC_SLOTS,
+  HAND_GRIP,
+  emptyEquipmentSummary,
+  equipmentKey,
+  findBone,
+  normalizeEquipmentSummary,
+  styleWeaponKey,
+  tierTint,
+  type AttachPoint,
+  type EquipmentSummary,
+} from "./characterEquipment";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -304,6 +319,14 @@ export interface RemotePlayerState {
   /** Party tag. Players sharing a non-empty party are friendly (no PvP damage);
    *  empty/null = no party = open to PvP. Mirrors coop's PeerTransform.party. */
   party: string | null;
+  /** Visual equipment summary (armor tiers + cosmetic model keys). Untrusted
+   *  network data — clamp-normalized before it touches the renderer. Typed
+   *  loosely (wire shape) so both co-op and shared-world transports fit;
+   *  optional for back-compat with older peers. */
+  eq?: {
+    armor?: Record<string, string | undefined>;
+    cosmetics?: Record<string, string | undefined>;
+  } | null;
 }
 
 /** Persistent block edit shared over the co-op network. */
@@ -1205,6 +1228,21 @@ export class VoxelEngine {
   private playerAvatar: THREE.Group | null = null;
   private playerAnimator: CharacterAnimator | null = null;
   private playerToken = 0; // guards stale async avatar builds across enter/exit
+
+  // ---- modular visual equipment (held weapon / armor / cosmetics) ----
+  // The local player's summary (mirrored from the React inventory via
+  // setEquipment and broadcast in getLocalPlayerState). Per-rig attachments are
+  // tracked in equipRigs so re-applies detach the old set first — attachments
+  // are clones/procedural meshes on shared cached geo+materials, so they are
+  // ONLY ever detached, never disposed (template-cache invariant). The caches
+  // themselves are engine-lifetime and disposed in dispose().
+  private localEquip: EquipmentSummary = emptyEquipmentSummary();
+  private equipRigs = new WeakMap<
+    THREE.Object3D,
+    { objs: THREE.Object3D[]; key: string; token: number }
+  >();
+  private equipGeoCache = new Map<string, THREE.BoxGeometry>();
+  private equipMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
   // ---- co-op (WebRTC P2P) remote players ----
   // Latest received transform per peer (always updated synchronously from the
@@ -3723,6 +3761,7 @@ export class VoxelEngine {
       const style: AttackStyle = isBoss ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
         homeX: ix + 0.5,
@@ -3758,6 +3797,7 @@ export class VoxelEngine {
       const style: AttackStyle = stats.role === "support" ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role: "hero", style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
         homeX: ix + 0.5,
@@ -3885,6 +3925,7 @@ export class VoxelEngine {
       const style: AttackStyle = isBoss ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
         homeX: ix + 0.5,
@@ -4079,6 +4120,7 @@ export class VoxelEngine {
       const style = ROLE_STYLE[role];
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       if (patrol)
         this.patrols.push({
           holder: inst.holder,
@@ -4267,6 +4309,7 @@ export class VoxelEngine {
               style: "magic",
             });
             this.foeAnim.set(inst.holder, { animator, style: "magic" });
+            this.attachStyleWeapon(inst.holder, "magic");
             this.patrols.push({
               holder: inst.holder,
               homeX: ix + 0.5,
@@ -4903,6 +4946,9 @@ export class VoxelEngine {
     this.heldTrapCount = meta?.trapCount ?? 0;
     if (modelKey === this.heldKey) return;
     this.heldKey = modelKey;
+    // mirror the held item onto the third-person avatar's hand
+    if (this.playerAvatar)
+      this.applyEquipmentTo(this.playerAvatar, this.localEquip, modelKey);
     this.heldRanged = meta?.ranged ?? modelKey === "crossbow";
     // play a quick equip dip whenever the item actually changes
     this.heldEquipT = EQUIP_DUR;
@@ -6105,6 +6151,8 @@ export class VoxelEngine {
     this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
     this.playerAnimator.forceBase("Idle");
     this.playerAvatar.visible = this.camView === "third";
+    // dress the avatar (after tint — tint replaces all mesh materials)
+    this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
   }
 
   private clearPlayerAvatar() {
@@ -6118,6 +6166,212 @@ export class VoxelEngine {
       this.entityGroup?.remove(this.playerAvatar);
       this.playerAvatar = null;
     }
+  }
+
+  /* ---------- modular visual equipment (weapons / armor / cosmetics) ---------- */
+
+  /** Update the local player's visual equipment (armor tiers + cosmetic model
+   *  keys) from the React inventory. Applies immediately to the third-person
+   *  avatar when one exists; peers pick it up via getLocalPlayerState. */
+  setEquipment(raw: unknown) {
+    this.localEquip = normalizeEquipmentSummary(raw);
+    if (this.playerAvatar)
+      this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
+  }
+
+  /** Shared cached box geometry for procedural armor pieces (keyed by dims). */
+  private equipGeo(size: [number, number, number]): THREE.BoxGeometry {
+    const key = size.join("x");
+    let g = this.equipGeoCache.get(key);
+    if (!g) {
+      g = new THREE.BoxGeometry(size[0], size[1], size[2]);
+      this.equipGeoCache.set(key, g);
+    }
+    return g;
+  }
+
+  /** Shared cached material per armor tier / procedural-prop color. */
+  private equipMatFor(key: string, hex: number): THREE.MeshStandardMaterial {
+    let m = this.equipMatCache.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.55,
+        metalness: 0.35,
+      });
+      this.equipMatCache.set(key, m);
+    }
+    return m;
+  }
+
+  /** Bone-space scale compensation so attachment sizes are authored in
+   *  character-local world units: divides out the model/armature scale chain
+   *  while keeping the holder's own scale (a 2.4× boss gets 2.4× gear). */
+  private boneComp(root: THREE.Object3D, bone: THREE.Object3D): number {
+    root.updateWorldMatrix(true, true);
+    const bs = bone.getWorldScale(new THREE.Vector3()).x || 1e-6;
+    const rs = root.getWorldScale(new THREE.Vector3()).x || 1;
+    return rs / bs;
+  }
+
+  /** Procedural mini-crossbow held prop (shared cached geo/materials; the
+   *  first-person view-model is a separate, richer build). */
+  private buildEquipCrossbow(): THREE.Group {
+    const g = new THREE.Group();
+    const wood = this.equipMatFor("xbow_wood", 0x6b4a2f);
+    const metal = this.equipMatFor("xbow_metal", 0x8f949c);
+    const stock = new THREE.Mesh(this.equipGeo([0.07, 0.07, 0.52]), wood);
+    stock.position.z = -0.1;
+    const bow = new THREE.Mesh(this.equipGeo([0.46, 0.045, 0.05]), metal);
+    bow.position.z = -0.32;
+    const rail = new THREE.Mesh(this.equipGeo([0.03, 0.03, 0.4]), metal);
+    rail.position.set(0, 0.05, -0.14);
+    g.add(stock, bow, rail);
+    return g;
+  }
+
+  /** Attach/refresh the full visual equipment set (held weapon + armor boxes +
+   *  cosmetics) on any rigged humanoid clone. Idempotent per (summary, held)
+   *  key; detaches the previous set first (never disposes — attachments ride
+   *  shared cached geometry/materials). Rigs without matching bones (static
+   *  FBX characters) no-op silently. `rawEq` may be untrusted network data —
+   *  it is clamp-normalized here. */
+  private applyEquipmentTo(
+    root: THREE.Object3D,
+    rawEq: unknown,
+    held: string | null,
+  ) {
+    const key = equipmentKey(rawEq ?? null, held);
+    let rig = this.equipRigs.get(root);
+    if (rig && rig.key === key) return;
+    if (!rig) {
+      rig = { objs: [], key: "", token: 0 };
+      this.equipRigs.set(root, rig);
+    }
+    rig.token++;
+    for (const o of rig.objs) o.parent?.remove(o);
+    rig.objs = [];
+    rig.key = key;
+    const sum = normalizeEquipmentSummary(rawEq);
+    // --- armor: procedural tier-tinted boxes on body bones (sync) ---
+    for (const slot of ARMOR_SLOTS) {
+      const tier = sum.armor[slot];
+      if (!tier) continue;
+      for (const spec of ARMOR_PIECES[slot]) {
+        const bone = findBone(root, spec.point);
+        if (!bone) continue;
+        const mesh = new THREE.Mesh(
+          this.equipGeo(spec.size),
+          this.equipMatFor("tier_" + tier, tierTint(tier)),
+        );
+        const comp = this.boneComp(root, bone);
+        mesh.scale.setScalar(comp);
+        mesh.position.set(
+          spec.offset[0] * comp,
+          spec.offset[1] * comp,
+          spec.offset[2] * comp,
+        );
+        bone.add(mesh);
+        rig.objs.push(mesh);
+      }
+    }
+    // --- held weapon in the right hand ---
+    if (held === "crossbow") {
+      const bone = findBone(root, "handR");
+      if (bone) {
+        const xb = this.buildEquipCrossbow();
+        const comp = this.boneComp(root, bone);
+        xb.scale.setScalar(comp * HAND_GRIP.scale);
+        xb.position.set(
+          HAND_GRIP.offset[0] * comp,
+          HAND_GRIP.offset[1] * comp,
+          HAND_GRIP.offset[2] * comp,
+        );
+        xb.rotation.set(
+          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[0]),
+          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[1]),
+          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[2]),
+        );
+        bone.add(xb);
+        rig.objs.push(xb);
+      }
+    } else if (held) {
+      this.attachModelToBone(
+        root,
+        rig.token,
+        held,
+        "handR",
+        HAND_GRIP.offset,
+        HAND_GRIP.rotDeg,
+        HAND_GRIP.scale,
+      );
+    }
+    // --- cosmetics (hat / cape) ---
+    for (const slot of COSMETIC_SLOTS) {
+      const mk = sum.cosmetics[slot];
+      if (!mk) continue;
+      const spec = COSMETIC_ATTACH[slot];
+      this.attachModelToBone(
+        root,
+        rig.token,
+        mk,
+        spec.point,
+        spec.offset,
+        spec.rotDeg,
+        spec.scale,
+      );
+    }
+  }
+
+  /** Async: load a catalog model (weapon/cosmetic) and hang its clone off a
+   *  named bone. Guarded by the rig token so a re-apply/clear that lands while
+   *  the template is loading discards the stale attachment. Unknown model keys
+   *  and boneless rigs no-op. */
+  private attachModelToBone(
+    root: THREE.Object3D,
+    token: number,
+    modelKey: string,
+    point: AttachPoint,
+    offset: [number, number, number],
+    rotDeg: [number, number, number],
+    scale: number,
+  ) {
+    const def = findModelDef(modelKey);
+    if (!def) return;
+    const bone = findBone(root, point);
+    if (!bone) return;
+    void getTemplate(def).then((tmpl) => {
+      if (this.disposed || !tmpl) return;
+      const rig = this.equipRigs.get(root);
+      if (!rig || rig.token !== token) return; // superseded — drop it
+      const inst = instantiate(def, tmpl);
+      const comp = this.boneComp(root, bone);
+      inst.holder.scale.multiplyScalar(scale * comp);
+      inst.holder.position.set(
+        offset[0] * comp,
+        offset[1] * comp,
+        offset[2] * comp,
+      );
+      inst.holder.rotation.set(
+        THREE.MathUtils.degToRad(rotDeg[0]),
+        THREE.MathUtils.degToRad(rotDeg[1]),
+        THREE.MathUtils.degToRad(rotDeg[2]),
+      );
+      bone.add(inst.holder);
+      rig.objs.push(inst.holder);
+    });
+  }
+
+  /** Give an NPC humanoid the weapon matching its attack style (or an explicit
+   *  Creator-authored weapon model). Unarmed styles hold nothing. */
+  private attachStyleWeapon(
+    holder: THREE.Object3D,
+    style: AttackStyle,
+    weaponKey?: string | null,
+  ) {
+    const key = weaponKey ?? styleWeaponKey(style);
+    if (!key) return;
+    this.applyEquipmentTo(holder, null, key);
   }
 
   /** Drive the visible player avatar each play frame: follow the player position,
@@ -6203,6 +6457,7 @@ export class VoxelEngine {
       dead: this.playDead,
       embodied: this.mode === "play",
       party: this.localParty,
+      eq: this.localEquip,
     };
   }
 
@@ -6387,6 +6642,9 @@ export class VoxelEngine {
         ? new CharacterAnimator(inst.mixer, inst.actions)
         : null;
     animator?.forceBase("Idle");
+    // reflect the peer's held weapon + armor + cosmetics (after tint — the
+    // tint pass replaces all mesh materials, which would repaint attachments)
+    this.applyEquipmentTo(inst.holder, s.eq ?? null, s.held);
     this.remoteAvatars.set(id, {
       holder: inst.holder,
       animator,
@@ -6414,6 +6672,9 @@ export class VoxelEngine {
         r.animator?.update(dt);
         continue;
       }
+      // keep visual equipment in sync with the latest received state (cheap:
+      // no-ops via the per-rig key check unless something actually changed)
+      this.applyEquipmentTo(r.holder, s.eq ?? null, s.held);
       r.cur.x += (s.x - r.cur.x) * k;
       r.cur.y += (s.y - r.cur.y) * k;
       r.cur.z += (s.z - r.cur.z) * k;
@@ -7842,6 +8103,9 @@ export class VoxelEngine {
           foe.aoeRadius = s.aoeRadius;
           if (s.style !== "auto") foe.style = s.style;
           if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
+          // authored weapon (or style-derived fallback) in the foe's hand —
+          // silently no-ops on boneless rigs (static FBX characters)
+          this.attachStyleWeapon(node, foe.style, s.weaponModel);
         }
         this.foes.push(foe);
         this.playDirty = true; // authored nodes get rebuilt on exit
@@ -10496,6 +10760,11 @@ export class VoxelEngine {
       this.audioMaster = null;
       this.noiseBuf = null;
     }
+    // visual-equipment caches (attachments themselves are detach-only clones)
+    for (const g of this.equipGeoCache.values()) g.dispose();
+    this.equipGeoCache.clear();
+    for (const m of this.equipMatCache.values()) m.dispose();
+    this.equipMatCache.clear();
     this.clearPlayerAvatar();
     this.resetRemotePlayers();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);

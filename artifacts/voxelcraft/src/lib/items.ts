@@ -1,4 +1,4 @@
-import type { InventoryItem } from "./gameTypes";
+import type { CosmeticSlot, InventoryItem, ItemKind } from "./gameTypes";
 import { blockMeta } from "./blockCatalogMeta";
 
 /** Tool/weapon items backed by 3D models (modelLibrary TOOLS keys). The emoji
@@ -228,7 +228,34 @@ export interface LootStack {
   count: number;
   /** modelLibrary key for tool loot (so it keeps its 3D icon in the inventory) */
   model?: string;
+  /** broad category (cosmetics need it so the bench/loadout UI can group them) */
+  kind?: ItemKind;
+  /** cosmetic wearables: which visual slot they occupy when worn */
+  cosmeticSlot?: CosmeticSlot;
 }
+
+/** Cosmetic wearables found in dungeon chests — purely visual (the `model` is
+ *  the PROPS key rendered on the avatar's rig when worn). */
+export const COSMETIC_ITEMS: LootStack[] = [
+  {
+    id: "pirate_hat",
+    name: "Pirate Hat",
+    emoji: "🏴‍☠️",
+    count: 1,
+    model: "pirate_hat",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+  },
+  {
+    id: "cape",
+    name: "Hero's Cape",
+    emoji: "🦸",
+    count: 1,
+    model: "cape",
+    kind: "cosmetic",
+    cosmeticSlot: "back",
+  },
+];
 
 /** Loot building blocks: each entry is a possible drop with its metadata and a
  *  randomized count range. The roller picks a few of these per chest. */
@@ -429,6 +456,11 @@ export function rollChestLoot(dungeon: boolean): LootStack[] {
       emoji: "📜",
       count: 1,
     });
+  }
+  // Rare cosmetic wearable (dungeon-only) — purely visual flex.
+  if (dungeon && Math.random() < 0.25) {
+    const c = COSMETIC_ITEMS[Math.floor(Math.random() * COSMETIC_ITEMS.length)];
+    loot.push({ ...c });
   }
   return loot;
 }

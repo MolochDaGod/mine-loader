@@ -133,6 +133,58 @@ describe("WorldRoom message relay", () => {
     expect(a.count("xf")).toBe(0);
   });
 
+  it("relays the optional equipment blob intact (survives validation)", () => {
+    const eq = {
+      armor: { helmet: "gold", chest: "iron" },
+      cosmetics: { hat: "pirate_hat" },
+    };
+    const ok = room.handleMessage(a, {
+      t: "xf",
+      p: {
+        x: 1,
+        y: 2,
+        z: 3,
+        yaw: 0,
+        pitch: 0,
+        vx: 0,
+        vz: 0,
+        held: "sword_iron",
+        inWater: false,
+        dead: false,
+        embodied: true,
+        party: null,
+        eq,
+      },
+    });
+    expect(ok).toBe(true);
+    const got = b.last("xf") as { p?: { eq?: unknown } } | undefined;
+    expect(got?.p?.eq).toEqual(eq);
+  });
+
+  it("rejects oversized equipment blobs", () => {
+    const armor: Record<string, string> = {};
+    for (let i = 0; i < 20; i++) armor[`slot${i}`] = "iron";
+    const ok = room.handleMessage(a, {
+      t: "xf",
+      p: {
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        pitch: 0,
+        vx: 0,
+        vz: 0,
+        held: null,
+        inWater: false,
+        dead: false,
+        embodied: true,
+        party: null,
+        eq: { armor },
+      },
+    });
+    expect(ok).toBe(false);
+  });
+
   it("rejects malformed messages", () => {
     expect(room.handleMessage(a, { t: "nope" })).toBe(false);
     expect(room.handleMessage(a, null)).toBe(false);

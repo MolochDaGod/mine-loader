@@ -18,6 +18,14 @@ import { z } from "zod/v4";
 /** Default room id for the single shared world this milestone ships. */
 export const MAIN_WORLD_ID = "main";
 
+/** Compact visual-equipment snapshot relayed with the transform: armor slot →
+ *  material tier, cosmetic slot → model key. The server only bounds-checks it;
+ *  clients clamp-normalize again at the render boundary. */
+export interface EquipmentBlob {
+  armor?: Record<string, string | undefined>;
+  cosmetics?: Record<string, string | undefined>;
+}
+
 /** A player's broadcast transform (mirror of the engine RemotePlayerState). */
 export interface PeerTransform {
   x: number;
@@ -32,6 +40,8 @@ export interface PeerTransform {
   dead: boolean;
   embodied: boolean;
   party: string | null;
+  /** Optional visual equipment (armor tiers + cosmetics) — relayed opaquely. */
+  eq?: EquipmentBlob | null;
 }
 
 /** A foe snapshot from the elected foe-authority client (mirror of FoeSnapshot). */
@@ -153,6 +163,17 @@ const coord = z.number().int().gte(-100_000).lte(100_000);
 const blockType = z.string().min(1).max(64).nullable();
 const sceneBlob = z.record(z.string(), z.unknown());
 
+/** Bounded slot→string map for the equipment blob: at most 8 short keys with
+ *  short values, so a hostile client can't inflate relayed transforms. */
+const eqSlotMap = z
+  .record(z.string().max(16), z.string().max(64))
+  .refine((m) => Object.keys(m).length <= 8, "too many slots");
+
+const equipmentBlob = z.object({
+  armor: eqSlotMap.optional(),
+  cosmetics: eqSlotMap.optional(),
+});
+
 const peerTransform = z.object({
   x: finite,
   y: finite,
@@ -166,6 +187,7 @@ const peerTransform = z.object({
   dead: z.boolean(),
   embodied: z.boolean(),
   party: z.string().max(16).nullable(),
+  eq: equipmentBlob.nullish(),
 });
 
 const foeSnap = z.object({
