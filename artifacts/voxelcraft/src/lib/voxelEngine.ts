@@ -83,6 +83,14 @@ import {
   type AttachPoint,
   type EquipmentSummary,
 } from "./characterEquipment";
+import {
+  OCEAN_MIN_CHUNK,
+  oceanHeight,
+  pickWorldSites,
+  planSiteStamp,
+  type SiteCell,
+  type WorldSite,
+} from "./worldSites";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -744,6 +752,11 @@ export function computeWorldOverview(
   const pRidge = makeNoise(seed + 31337);
   const pMount = makeNoise(seed + 4242);
   const pBiome = makeNoise(seed + 909);
+  // low-frequency ocean mask — only larger worlds get deep-water basins.
+  // Lives in the overview (not genWorld) so the pre-game setup map and the
+  // 3D terrain share the same ocean shape.
+  const pOcean = makeNoise(seed + 5150);
+  const hasOcean = CHUNK >= OCEAN_MIN_CHUNK;
 
   const heights = new Int32Array(CHUNK * CHUNK);
   const mountMask = new Float32Array(CHUNK * CHUNK);
@@ -789,10 +802,15 @@ export function computeWorldOverview(
       let h = base * cfg.basemix + detail + ridge;
       h += mountain * mountain * 0.9;
       h = Math.pow(Math.max(0, h), cfg.exp);
-      heights[z * CHUNK + x] = Math.max(
-        1,
-        Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)),
-      );
+      let hi = Math.max(1, Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)));
+      // OCEAN: sink large basins below the water line on bigger worlds —
+      // the smooth blend band gives sloping seafloor + beach shores, and
+      // the existing sand/beach/water column logic does the rest for free.
+      if (hasOcean) {
+        const o = fbm(pOcean, nx * 1.3 + 21, nz * 1.3 + 13, 3, 2.0, 0.5);
+        hi = oceanHeight(hi, o, WATER);
+      }
+      heights[z * CHUNK + x] = hi;
     }
 
   const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
@@ -2660,6 +2678,48 @@ export class VoxelEngine {
       caverns.push({ x: cv.x, z: cv.z, y: cv.y, dungeon: cv.dungeon });
     }
 
+    /* ---- WORLD SITES: camps, animal dens, cave mouths, dungeon entrances.
+       Pure seed-driven selection + stamp planning (worldSites.ts) so every
+       multiplayer client generates the identical world; the stamps mutate
+       colMap here (procedural terrain, NOT blockEdits) and the returned
+       sites drive prop/foe/animal spawns in populateModels. ---- */
+    const sites: WorldSite[] = [];
+    const siteCells: SiteCell[] = [];
+    {
+      const heightAt = (x: number, z: number) =>
+        x < 0 || z < 0 || x >= CHUNK || z >= CHUNK
+          ? null
+          : heights[z * CHUNK + x];
+      const picked = pickWorldSites({
+        seed,
+        CHUNK,
+        heights,
+        biome,
+        WATER,
+        avoid: [...villages, ...enemies],
+        // deep-carving sites keep extra distance from the carved cavern
+        // rooms + centre shafts so they can never intersect them
+        avoidUnderground: caverns.map((c) => ({ x: c.x, z: c.z })),
+      });
+      for (const s of picked) {
+        const stamp = planSiteStamp(s, heightAt, WATER, seed);
+        for (const c of stamp.changes) {
+          if (c.x < 0 || c.x >= CHUNK || c.z < 0 || c.z >= CHUNK) continue;
+          if (c.y <= WORLD_FLOOR) continue; // bedrock floor is sacred
+          if (c.type == null) removeCell(c.x, c.y, c.z);
+          else setCell(c.x, c.y, c.z, c.type);
+        }
+        // keep the heightmap in step for levelled pads so yTop() in
+        // populateModels lands spawns on the pad surface
+        if (stamp.padY != null)
+          for (const c of stamp.padCells)
+            if (c.x >= 0 && c.x < CHUNK && c.z >= 0 && c.z < CHUNK)
+              heights[c.z * CHUNK + c.x] = stamp.padY;
+        siteCells.push(...stamp.cells);
+        sites.push({ ...s, bottom: stamp.bottom, rooms: stamp.rooms });
+      }
+    }
+
     return {
       colMap,
       typeNames,
@@ -2674,6 +2734,8 @@ export class VoxelEngine {
       villages,
       enemies,
       caverns,
+      sites,
+      siteCells,
     };
   }
 
@@ -4046,6 +4108,7 @@ export class VoxelEngine {
       villages: { x: number; z: number; y: number }[];
       enemies: { x: number; z: number; y: number }[];
       caverns?: { x: number; z: number; y: number; dungeon: boolean }[];
+      sites?: WorldSite[];
     },
     seed: number,
   ) {
@@ -4180,6 +4243,7 @@ export class VoxelEngine {
       z: number,
       patrol?: { radius: number; speed: number },
       forceY?: number,
+      allowOnSite = false,
     ) => {
       if (charCount >= MAX_CHARS) return;
       // setup-screen gating: villagers vs hostile foes (zombie/hero) toggle
@@ -4200,7 +4264,9 @@ export class VoxelEngine {
       // on a cavern floor far below the surface, so the water test doesn't apply.
       if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
       // don't spawn villagers/foes inside a prepared building footprint
-      if (forceY == null && this.siteOccupied.has(`${ix},${iz}`)) return;
+      // (world-site content — camp bandits etc. — passes allowOnSite)
+      if (forceY == null && !allowOnSite && this.siteOccupied.has(`${ix},${iz}`))
+        return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return;
       const role: HumanoidRole =
@@ -4234,7 +4300,12 @@ export class VoxelEngine {
 
     let animalCount = 0;
     const MAX_ANIMALS = 70;
-    const spawnAnimal = (key: string, x: number, z: number) => {
+    const spawnAnimal = (
+      key: string,
+      x: number,
+      z: number,
+      allowOnSite = false,
+    ) => {
       if (animalCount >= MAX_ANIMALS || charCount >= MAX_CHARS) return;
       if (content && !content.animals) return; // setup-screen gate
       const def = defByKey(key);
@@ -4243,7 +4314,7 @@ export class VoxelEngine {
       const ix = clampI(x);
       const iz = clampI(z);
       if (heights[iz * CHUNK + ix] <= result.WATER) return;
-      if (this.siteOccupied.has(`${ix},${iz}`)) return;
+      if (!allowOnSite && this.siteOccupied.has(`${ix},${iz}`)) return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return; // not an animated model
       const y = yTop(ix, iz);
@@ -4376,6 +4447,97 @@ export class VoxelEngine {
       }
     }
 
+    // WORLD SITES — camps, animal dens, cave mouths, dungeon entrances. The
+    // terrain stamps (pads, tents, shelters, stairwells, rooms) were carved in
+    // genWorld; here each site gets its props + inhabitants. Site cells are in
+    // siteOccupied (scatter stays out), so site content passes allowOnSite.
+    for (const s of result.sites ?? []) {
+      if (s.kind === "camp") {
+        spawnProp("campfire", s.x + 1, s.z, 0, 0, undefined, true);
+        spawnProp("chest", s.x - 1, s.z + 3, rng() * Math.PI * 2, 0, undefined, true);
+        spawnProp("lantern", s.x + 3, s.z - 1, 0, 0, undefined, true);
+        if (s.hostile) {
+          // bandit camp: patrolling foes + a weapon rack
+          spawnProp("weapon_rack", s.x - 2, s.z - 3, Math.PI / 2, 0, undefined, true);
+          const nb = 2 + Math.floor(rng() * 2);
+          for (let i = 0; i < nb; i++) {
+            const ang = rng() * Math.PI * 2;
+            const r = 1.5 + rng() * 2.5;
+            spawnChar(
+              "zombie",
+              s.x + Math.cos(ang) * r,
+              s.z + Math.sin(ang) * r,
+              { radius: 2 + rng() * 2, speed: 0.4 + rng() * 0.4 },
+              undefined,
+              true,
+            );
+          }
+        } else {
+          // traveler camp: a couple of friendly wanderers + supplies
+          spawnProp("barrel_water", s.x - 2, s.z - 3, 0, 0, undefined, true);
+          spawnChar("villager" + Math.floor(rng() * 6), s.x + 2, s.z + 1, undefined, undefined, true);
+          spawnChar("villager" + Math.floor(rng() * 6), s.x - 1, s.z - 2, undefined, undefined, true);
+          if (rng() > 0.5) spawnAnimal("dog", s.x + 3, s.z + 2, true);
+        }
+      } else if (s.kind === "den") {
+        spawnProp("rock4", s.x + 2, s.z - 3, rng() * Math.PI * 2, 0.2, undefined, true);
+        const n = s.count ?? 2;
+        for (let i = 0; i < n; i++) {
+          const ang = rng() * Math.PI * 2;
+          const r = rng() * 2.5;
+          spawnAnimal(
+            s.animal ?? "wolf",
+            s.x + Math.cos(ang) * r,
+            s.z + Math.sin(ang) * r,
+            true,
+          );
+        }
+      } else if (s.kind === "caveMouth") {
+        // marker rocks + a torch by the pit opening
+        spawnProp("rock3", s.x + 4, s.z + 3, rng() * Math.PI * 2, 0.25, undefined, true);
+        spawnProp("rock10", s.x - 4, s.z - 3, rng() * Math.PI * 2, 0.25, undefined, true);
+        spawnProp("torch", s.x + 4, s.z - 4, 0, 0, undefined, true);
+        // a lurker at the bottom chamber, pinned to its floor
+        if (s.bottom && rng() > 0.4)
+          spawnChar(
+            "zombie",
+            s.bottom.x + 1,
+            s.bottom.z + 1,
+            { radius: 2, speed: 0.5 },
+            s.bottom.y,
+          );
+      } else if (s.kind === "dungeonEntrance") {
+        // surface gatehouse dressing around the shaft opening
+        spawnProp("door_frame", s.x, s.z - 4, 0, 0, undefined, true);
+        spawnProp("pillar", s.x - 4, s.z, 0, 0, undefined, true);
+        spawnProp("pillar", s.x + 4, s.z, 0, 0, undefined, true);
+        spawnProp("knight_statue", s.x, s.z + 4, Math.PI, 0, undefined, true);
+        spawnProp("torch", s.x - 3, s.z - 3, 0, 0, undefined, true);
+        // brick rooms below: loot + tougher foes pinned to the room floor
+        for (let ri = 0; ri < (s.rooms?.length ?? 0); ri++) {
+          const room = s.rooms![ri];
+          spawnProp("dungeon_chest", room.x + 1, room.z, rng() * Math.PI * 2, 0, room.y);
+          if (ri === 0) {
+            spawnProp("pillar", room.x - 2, room.z - 2, 0, 0, room.y);
+            spawnProp("pillar", room.x + 2, room.z - 2, 0, 0, room.y);
+            spawnProp("knight_statue", room.x, room.z + 2, Math.PI, 0, room.y);
+          }
+          const nf = 2 + Math.floor(rng() * 2);
+          for (let i = 0; i < nf; i++) {
+            const ang = rng() * Math.PI * 2;
+            const r = 1 + rng() * 2;
+            spawnChar(
+              rng() > 0.7 ? "hero" : "zombie",
+              room.x + Math.cos(ang) * r,
+              room.z + Math.sin(ang) * r,
+              { radius: 2 + rng() * 2, speed: 0.5 + rng() * 0.4 },
+              room.y,
+            );
+          }
+        }
+      }
+    }
+
     // BOSS — one oversized champion guards the first enemy zone. It scales an
     // existing character up (transform only, never mutating shared template
     // materials) so it reads as a distinct, dangerous foe in Play mode.
@@ -4432,7 +4594,20 @@ export class VoxelEngine {
       for (let x = 2; x < CHUNK - 2; x += step) {
         if (propCount >= MAX_PROPS) break;
         const idx = z * CHUNK + x;
-        if (heights[idx] <= result.WATER) continue;
+        if (heights[idx] <= result.WATER) {
+          // OCEAN FLOOR — sparse seafloor rocks in the deep basins
+          if (result.WATER - heights[idx] >= 5 && rng() < 0.02)
+            spawnProp(
+              "rock10",
+              x,
+              z,
+              rng() * Math.PI * 2,
+              0.3,
+              heights[idx] + 1,
+              true,
+            );
+          continue;
+        }
         const b = biome[idx];
         const j = rng();
         if (b === 3) {
@@ -5280,11 +5455,17 @@ export class VoxelEngine {
       heights: Int32Array;
       WATER: number;
       villages: { x: number; z: number; y: number }[];
+      siteCells?: SiteCell[];
     },
     seed: number,
   ) {
     this.villagePlans = [];
     this.siteOccupied.clear();
+    // world sites (camps/dens/cave mouths/dungeon entrances) claimed their
+    // cells during genWorld — register them first so village pads and the
+    // model scatter stay out (site content itself passes allowOnSite).
+    for (const c of result.siteCells ?? [])
+      this.siteOccupied.add(`${c.x},${c.z}`);
     // authored structure props claim their footprints too (editor-placed
     // buildings keep their surroundings clear of respawning scatter)
     if (this.scene_) {
