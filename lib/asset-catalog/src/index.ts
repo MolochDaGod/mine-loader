@@ -1,6 +1,7 @@
 export {
   type ModelKind,
   type ModelDef,
+  type StructureMeta,
   CHARACTERS,
   PROPS,
   ANIMALS,

@@ -57,6 +57,14 @@ import {
   type CustomContent,
   type MovementTuning,
 } from "./customContent";
+import {
+  footprintRect,
+  planSitePrep,
+  rectFromCenter,
+  type CellRect,
+  type HeightSampler,
+  type SitePlan,
+} from "./sitePrep";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -1017,6 +1025,14 @@ export class VoxelEngine {
   private selectedId: string | null = null;
   private activePathId: string | null = null;
   private lastSeed = 0;
+  // editor "prepare site" toggle: when on, placing a structure prop levels a
+  // terrain pad under it (fill/cut), clears vegetation, and door-faces it.
+  private prepareSite = true;
+  // procedural village building plans (computed in prepareVillageSites during
+  // generate(), consumed by populateModels) + all cells any planned/authored
+  // structure occupies so scatter props/NPCs can't spawn back inside them.
+  private villagePlans: (SitePlan & { cx: number; cz: number })[][] = [];
+  private siteOccupied = new Set<string>();
 
   // persisted world-gen state so blocks can be edited/looked up after gen
   private colMap: number[][] | null = null;
@@ -3973,6 +3989,7 @@ export class VoxelEngine {
       yaw: number,
       sJit = 0,
       forceY?: number,
+      allowOnSite = false,
     ) => {
       if (propCount >= MAX_PROPS) return;
       const def = defByKey(key);
@@ -3981,6 +3998,10 @@ export class VoxelEngine {
       const ix = clampI(x);
       const iz = clampI(z);
       if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
+      // never scatter surface props inside a prepared building site (the
+      // planned buildings themselves pass allowOnSite)
+      if (forceY == null && !allowOnSite && this.siteOccupied.has(`${ix},${iz}`))
+        return;
       const y = forceY != null ? forceY : yTop(ix, iz);
       const scale = sJit ? 1 + (rng() * 2 - 1) * sJit : 1;
       // route bulk static scatter into an instanced batch instead of cloning
@@ -4040,6 +4061,8 @@ export class VoxelEngine {
       // surface characters skip water; underground characters (forceY set) live
       // on a cavern floor far below the surface, so the water test doesn't apply.
       if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
+      // don't spawn villagers/foes inside a prepared building footprint
+      if (forceY == null && this.siteOccupied.has(`${ix},${iz}`)) return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return;
       const role: HumanoidRole =
@@ -4080,6 +4103,7 @@ export class VoxelEngine {
       const ix = clampI(x);
       const iz = clampI(z);
       if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      if (this.siteOccupied.has(`${ix},${iz}`)) return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return; // not an animated model
       const y = yTop(ix, iz);
@@ -4109,18 +4133,29 @@ export class VoxelEngine {
     const mountainRocks = ["rock3", "rock10", "rock11", "rock12"];
 
     // VILLAGES — buildings, lanterns, a chest, and idle villagers
-    for (const v of result.villages) {
-      const nb = 3 + Math.floor(rng() * 3);
-      for (let i = 0; i < nb; i++) {
-        const ang = rng() * Math.PI * 2;
-        const r = 3 + rng() * 6;
-        spawnProp(
-          "building",
-          v.x + Math.cos(ang) * r,
-          v.z + Math.sin(ang) * r,
-          Math.round(rng() * 4) * (Math.PI / 2),
-          0.12,
-        );
+    for (let vi = 0; vi < result.villages.length; vi++) {
+      const v = result.villages[vi];
+      // Smart placement: buildings stand on the levelled pads carved by
+      // prepareVillageSites (door-aware yaw, no scale jitter — jitter would
+      // break the footprint). Falls back to the legacy random ring only when
+      // no pad could be planned (e.g. village wedged against water).
+      const plans = this.villagePlans[vi];
+      if (plans && plans.length > 0) {
+        for (const pl of plans)
+          spawnProp("building", pl.cx, pl.cz, pl.yaw, 0, undefined, true);
+      } else {
+        const nb = 3 + Math.floor(rng() * 3);
+        for (let i = 0; i < nb; i++) {
+          const ang = rng() * Math.PI * 2;
+          const r = 3 + rng() * 6;
+          spawnProp(
+            "building",
+            v.x + Math.cos(ang) * r,
+            v.z + Math.sin(ang) * r,
+            Math.round(rng() * 4) * (Math.PI / 2),
+            0.12,
+          );
+        }
       }
       spawnProp("lantern", v.x + 2, v.z, 0);
       spawnProp("lantern", v.x - 2, v.z + 1, 0);
@@ -4380,6 +4415,10 @@ export class VoxelEngine {
         im.matrixAutoUpdate = false;
         im.matrixWorldAutoUpdate = false;
         im.frustumCulled = false;
+        // remember each instance's cell so editor site-prep can zero-scale the
+        // instances that fall inside a newly-prepared building footprint
+        im.userData.instKey = key;
+        im.userData.positions = list;
         this.instancedPropGroup.add(im);
       }
     }
@@ -4419,6 +4458,9 @@ export class VoxelEngine {
       this.typeIdMap = Object.create(null);
       for (let i = 0; i < typeNames.length; i++) this.typeIdMap[typeNames[i]] = i;
       this.tileMeshes.clear();
+      // Carve levelled village building pads into the fresh terrain BEFORE the
+      // authored edits + meshing (so user block edits always win over pads).
+      this.prepareVillageSites(result, seed);
       // Apply authored block edits into the column map BEFORE meshing.
       this.applyBlockEdits();
 
@@ -4821,6 +4863,14 @@ export class VoxelEngine {
   setPlaceProp(model: string) {
     this.placeProp = model;
   }
+  /** Editor toggle: when on, placing a structure prop levels a pad under it,
+   *  clears vegetation in its footprint, and faces its door downhill. */
+  setPrepareSite(on: boolean) {
+    this.prepareSite = on;
+  }
+  getPrepareSite(): boolean {
+    return this.prepareSite;
+  }
   setPlaceNpc(model: string) {
     this.placeNpcModel = model;
   }
@@ -5048,6 +5098,113 @@ export class VoxelEngine {
       this.typeIdMap[name] = id;
     }
     return id;
+  }
+
+  /* ---------- smart placement / site preparation ---------- */
+
+  /** Top SOLID block Y of a column from the live column map (includes user
+   *  edits and already-carved pads), or null outside the world. Negative-Y
+   *  underground cells are ignored — site prep is a surface-only system. */
+  private topSolidAt(x: number, z: number): number | null {
+    if (
+      !this.colMap ||
+      x < 0 ||
+      z < 0 ||
+      x >= this.genCHUNK ||
+      z >= this.genCHUNK
+    )
+      return null;
+    const col = this.colMap[x + z * this.genCHUNK];
+    if (!col) return null;
+    let top: number | null = null;
+    for (let ci = 0; ci < col.length; ci += 2) {
+      const y = col[ci];
+      if (y >= 0 && (top == null || y > top)) top = y;
+    }
+    return top;
+  }
+
+  /** Plan + carve levelled building pads for the procedural villages. Runs in
+   *  generate() between genWorld and applyBlockEdits/meshing, so it mutates
+   *  colMap + heights directly (NOT scene.blockEdits — those are reserved for
+   *  user edits, and pads must re-derive from the seed on every regen).
+   *  Also seeds `siteOccupied` with every planned/authored structure footprint
+   *  so the model scatter in populateModels can't spawn inside a building. */
+  private prepareVillageSites(
+    result: {
+      CHUNK: number;
+      heights: Int32Array;
+      WATER: number;
+      villages: { x: number; z: number; y: number }[];
+    },
+    seed: number,
+  ) {
+    this.villagePlans = [];
+    this.siteOccupied.clear();
+    // authored structure props claim their footprints too (editor-placed
+    // buildings keep their surroundings clear of respawning scatter)
+    if (this.scene_) {
+      for (const pr of this.scene_.props) {
+        const meta = PROPS.find((d) => d.key === pr.model)?.structure;
+        if (!meta) continue;
+        const yawQ = ((Math.round(pr.yaw / (Math.PI / 2)) % 4) + 4) % 4;
+        // props sit at their rect's TRUE centre — invert centre-based (never
+        // floor onto a cell first; that shifts even footprints by one cell)
+        const rect = rectFromCenter(pr.pos.x, pr.pos.z, meta.footprint, yawQ);
+        for (let z = rect.z0; z <= rect.z1; z++)
+          for (let x = rect.x0; x <= rect.x1; x++)
+            this.siteOccupied.add(`${x},${z}`);
+      }
+    }
+    // pre-made maps (arena/dungeon/boss) are fully hand-authored — no villages
+    if (this.scene_?.map) return;
+    const meta = PROPS.find((d) => d.key === "building")?.structure;
+    if (!meta || !this.colMap) return;
+    const { CHUNK, heights, WATER } = result;
+    const heightAt: HeightSampler = (x, z) =>
+      x < 0 || z < 0 || x >= CHUNK || z >= CHUNK ? null : heights[z * CHUNK + x];
+    const rng = PRNG(seed + 90210);
+    for (const v of result.villages) {
+      const plans: (SitePlan & { cx: number; cz: number })[] = [];
+      const nb = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < nb; i++) {
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const ang = rng() * Math.PI * 2;
+          const r = 7 + rng() * 7;
+          const cx = Math.round(v.x + Math.cos(ang) * r);
+          const cz = Math.round(v.z + Math.sin(ang) * r);
+          if (cx < 1 || cz < 1 || cx >= CHUNK - 1 || cz >= CHUNK - 1) continue;
+          const h0 = heightAt(cx, cz);
+          if (h0 == null || h0 <= WATER) continue;
+          // pads must not touch an already-claimed site (1-cell gap)
+          const probe = footprintRect(cx, cz, meta.footprint, 0);
+          let clash = false;
+          for (let z = probe.z0 - 1; z <= probe.z1 + 1 && !clash; z++)
+            for (let x = probe.x0 - 1; x <= probe.x1 + 1; x++)
+              if (this.siteOccupied.has(`${x},${z}`)) {
+                clash = true;
+                break;
+              }
+          if (clash) continue;
+          const plan = planSitePrep(heightAt, WATER, cx, cz, meta);
+          for (const c of plan.changes) {
+            if (c.x < 0 || c.x >= CHUNK || c.z < 0 || c.z >= CHUNK || c.y < 0)
+              continue;
+            this.mutateCell(c.x, c.y, c.z, c.type);
+          }
+          // keep the heightmap in step: every capped column now tops at padY,
+          // so yTop() in populateModels lands spawns on the pad surface
+          for (const c of plan.changes)
+            if (c.type != null && c.y === plan.padY)
+              heights[c.z * CHUNK + c.x] = plan.padY;
+          for (const cell of plan.cells)
+            this.siteOccupied.add(`${cell.x},${cell.z}`);
+          plans.push({ ...plan, cx, cz });
+          break;
+        }
+      }
+      this.villagePlans.push(plans);
+    }
   }
 
   private applyBlockEdits() {
@@ -5320,12 +5477,33 @@ export class VoxelEngine {
   /* ---------- object placement ---------- */
   private addProp(model: string, p: THREE.Vector3) {
     if (!this.scene_) return;
+    const def =
+      PROPS.find((d) => d.key === model) ?? TOOLS.find((d) => d.key === model);
+    // Building-kit pieces snap to a 3-block module grid (integer Y) so floors,
+    // walls and roofs tile seamlessly; yaw stays 0 and is rotated in 90° steps
+    // via the selection gizmo.
+    const kit = def?.dir === "kit";
+    const pos = kit
+      ? {
+          x: Math.floor(p.x / 3) * 3 + 1.5,
+          y: Math.round(p.y),
+          z: Math.floor(p.z / 3) * 3 + 1.5,
+        }
+      : { x: p.x, y: p.y, z: p.z };
+    // Structure props get automatic site preparation (levelled pad, cleared
+    // vegetation, door-aware yaw) unless the toggle is off or we're on a
+    // hand-authored pre-made map.
+    const meta = def?.structure;
+    if (meta && this.prepareSite && !this.scene_.map && this.colMap) {
+      this.placeStructureWithSitePrep(model, meta, p);
+      return;
+    }
     this.pushUndo();
     const obj: PropObject = {
       id: newId("prop"),
       kind: "prop",
       model,
-      pos: { x: p.x, y: p.y, z: p.z },
+      pos,
       yaw: 0,
       scale: 1,
     };
@@ -5333,6 +5511,122 @@ export class VoxelEngine {
     void this.spawnAuthoredProp(obj);
     this.commitScene();
     this.selectObject(obj.id);
+  }
+
+  /** Editor smart placement: plan a levelled pad for a structure prop, apply
+   *  the terraform as authored block edits (undoable + co-op relayed), clear
+   *  scatter props inside the footprint, and drop the building door-facing
+   *  downhill. ONE undo entry covers the terraform + the prop add together. */
+  private placeStructureWithSitePrep(
+    model: string,
+    meta: NonNullable<ModelDef["structure"]>,
+    p: THREE.Vector3,
+  ) {
+    if (!this.scene_ || !this.colMap) return;
+    const cx = Math.floor(p.x);
+    const cz = Math.floor(p.z);
+    // sample the LIVE column map (includes user edits + earlier pads), not the
+    // static heightmap
+    const heightAt: HeightSampler = (x, z) => this.topSolidAt(x, z);
+    const plan = planSitePrep(heightAt, this.waterLevel, cx, cz, meta);
+    this.pushUndo();
+    const tiles = new Set<string>();
+    for (const c of plan.changes) {
+      if (
+        c.x < 0 ||
+        c.x >= this.genCHUNK ||
+        c.z < 0 ||
+        c.z >= this.genCHUNK ||
+        c.y < 0
+      )
+        continue;
+      this.setBlockEdit(c.x, c.y, c.z, c.type);
+      this.mutateCell(c.x, c.y, c.z, c.type);
+      for (const [ox, oz] of this.tileOriginsForCell(c.x, c.z))
+        tiles.add(`${ox},${oz}`);
+    }
+    // keep the static heightmap in step so later placements/site prep see the pad
+    if (this.heights) {
+      for (const c of plan.changes)
+        if (
+          c.type != null &&
+          c.y === plan.padY &&
+          c.x >= 0 &&
+          c.x < this.genCHUNK &&
+          c.z >= 0 &&
+          c.z < this.genCHUNK
+        )
+          this.heights[c.z * this.genCHUNK + c.x] = plan.padY;
+    }
+    for (const t of tiles) {
+      const [ox, oz] = t.split(",").map(Number);
+      this.remeshTile(ox, oz);
+    }
+    this.clearWorldPropsInRect(plan.rect);
+    // the door approach strip must be walkable too — clear any scatter
+    // (trees/rocks) already standing in front of the chosen door
+    if (plan.approach) this.clearWorldPropsInRect(plan.approach);
+    for (const cell of plan.cells) this.siteOccupied.add(`${cell.x},${cell.z}`);
+    const obj: PropObject = {
+      id: newId("prop"),
+      kind: "prop",
+      model,
+      pos: {
+        x: (plan.rect.x0 + plan.rect.x1 + 1) / 2,
+        y: plan.padY + 1,
+        z: (plan.rect.z0 + plan.rect.z1 + 1) / 2,
+      },
+      yaw: plan.yaw,
+      scale: 1,
+    };
+    this.scene_.props.push(obj);
+    void this.spawnAuthoredProp(obj);
+    this.commitScene();
+    this.selectObject(obj.id);
+  }
+
+  /** Remove procedural scatter (trees, rocks, bushes) whose anchor cell falls
+   *  inside a freshly-prepared building footprint. Cloned props are DETACHED
+   *  (never disposed — they share the template cache); instanced scatter is
+   *  zero-scaled in place using the per-batch position list. */
+  private clearWorldPropsInRect(rect: CellRect) {
+    if (this.propGroup) {
+      const doomed = this.propGroup.children.filter((o) => {
+        const x = o.position.x;
+        const z = o.position.z;
+        return x >= rect.x0 && x < rect.x1 + 1 && z >= rect.z0 && z < rect.z1 + 1;
+      });
+      for (const o of doomed) {
+        this.propGroup.remove(o);
+        this.boats = this.boats.filter((b) => b !== o);
+        this.chests = this.chests.filter((c) => c.holder !== o);
+        this.forges = this.forges.filter((f) => f !== o);
+      }
+    }
+    if (this.instancedPropGroup) {
+      const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (const child of this.instancedPropGroup.children) {
+        const im = child as THREE.InstancedMesh;
+        const list = im.userData.positions as
+          | { x: number; z: number }[]
+          | undefined;
+        if (!im.isInstancedMesh || !list) continue;
+        let touched = false;
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          if (
+            it.x >= rect.x0 &&
+            it.x < rect.x1 + 1 &&
+            it.z >= rect.z0 &&
+            it.z < rect.z1 + 1
+          ) {
+            im.setMatrixAt(i, zero);
+            touched = true;
+          }
+        }
+        if (touched) im.instanceMatrix.needsUpdate = true;
+      }
+    }
   }
 
   private addNpc(model: string, p: THREE.Vector3) {

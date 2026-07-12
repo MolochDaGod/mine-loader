@@ -10,6 +10,22 @@
 
 export type ModelKind = "character" | "prop" | "animal" | "tool";
 
+/** Placement metadata for large "structure" props (houses, shops, villas…).
+ *  Lets the site-preparation system level a terrain pad under the footprint
+ *  and rotate the building so its door faces open, walkable ground. */
+export interface StructureMeta {
+  /** ground footprint in whole voxel blocks at scale 1 / yaw 0
+   *  (w along local X, d along local Z). Derived from each GLB's bounding box
+   *  scaled by targetHeight / bboxHeight (measured offline via gltf-transform);
+   *  the FBX `building` footprint is estimated from its proportions. */
+  footprint: { w: number; d: number };
+  /** which local footprint edge the door sits on (facing outward from that
+   *  edge) plus its lateral offset in voxels from the edge's centre.
+   *  NOTE: sides are reasoned from the models' front elevations, not yet
+   *  visually verified in-engine — flip the side if a door ends up buried. */
+  door: { side: "+x" | "-x" | "+z" | "-z"; offset: number };
+}
+
 export interface ModelDef {
   key: string;
   kind: ModelKind;
@@ -28,6 +44,9 @@ export interface ModelDef {
   /** Epic Fight `efjson` only: extra animation-only JSON files in the same dir,
    *  each loaded as a named clip alongside the model's own embedded clip. */
   animationFiles?: { name: string; file: string }[];
+  /** large placeable buildings only: footprint + door metadata used by the
+   *  site-preparation / smart-placement system. */
+  structure?: StructureMeta;
 }
 
 /* ---------- CATALOG ---------- */
@@ -52,7 +71,7 @@ export const PROPS: ModelDef[] = [
   // beach / tropical / village
   { key: "palm", kind: "prop", format: "fbx", dir: "props", file: "PalmTree.fbx", targetHeight: 9 },
   { key: "rock4", kind: "prop", format: "fbx", dir: "props", file: "Rock_4.fbx", targetHeight: 3 },
-  { key: "building", kind: "prop", format: "fbx", dir: "props", file: "Building_1.fbx", targetHeight: 7 },
+  { key: "building", kind: "prop", format: "fbx", dir: "props", file: "Building_1.fbx", targetHeight: 7, structure: { footprint: { w: 7, d: 7 }, door: { side: "-z", offset: 0 } } },
   { key: "bridge", kind: "prop", format: "fbx", dir: "props", file: "Bridge_2.fbx", targetHeight: 3 },
   { key: "chest", kind: "prop", format: "fbx", dir: "props", file: "Chest.fbx", targetHeight: 1.4 },
   { key: "lantern", kind: "prop", format: "fbx", dir: "props", file: "Lantern_1.fbx", targetHeight: 2.2 },
@@ -94,15 +113,30 @@ export const PROPS: ModelDef[] = [
   { key: "campfire", kind: "prop", format: "glb", dir: "stations", file: "campfire.glb", targetHeight: 0.8 },
   { key: "torch", kind: "prop", format: "glb", dir: "stations", file: "torch.glb", targetHeight: 1.2 },
   // onboarded hero structures — editor-placeable landmark builds
-  { key: "forest_villa", kind: "prop", format: "glb", dir: "structures", file: "forest_villa.glb", targetHeight: 12 },
-  { key: "wood_shop", kind: "prop", format: "glb", dir: "structures", file: "wood_shop.glb", targetHeight: 10 },
-  { key: "pyramid", kind: "prop", format: "glb", dir: "structures", file: "pyramid.glb", targetHeight: 14 },
-  { key: "survival_house", kind: "prop", format: "glb", dir: "structures", file: "survival_house.glb", targetHeight: 9 },
-  { key: "taiga_house", kind: "prop", format: "glb", dir: "structures", file: "taiga_house.glb", targetHeight: 10 },
-  { key: "houses", kind: "prop", format: "glb", dir: "structures", file: "houses.glb", targetHeight: 8 },
-  { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 6 },
-  { key: "water_taiga_village", kind: "prop", format: "glb", dir: "structures", file: "water_taiga_village.glb", targetHeight: 12 },
+  // footprints below were measured offline from each GLB's bounds (scaled by
+  // targetHeight / bboxHeight) and rounded up to whole voxels; door sides are
+  // reasoned from the models' front elevations (see StructureMeta note).
+  { key: "forest_villa", kind: "prop", format: "glb", dir: "structures", file: "forest_villa.glb", targetHeight: 12, structure: { footprint: { w: 21, d: 12 }, door: { side: "-z", offset: 0 } } },
+  { key: "wood_shop", kind: "prop", format: "glb", dir: "structures", file: "wood_shop.glb", targetHeight: 10, structure: { footprint: { w: 20, d: 23 }, door: { side: "-z", offset: 0 } } },
+  { key: "pyramid", kind: "prop", format: "glb", dir: "structures", file: "pyramid.glb", targetHeight: 14, structure: { footprint: { w: 58, d: 39 }, door: { side: "-z", offset: 0 } } },
+  { key: "survival_house", kind: "prop", format: "glb", dir: "structures", file: "survival_house.glb", targetHeight: 9, structure: { footprint: { w: 5, d: 6 }, door: { side: "-z", offset: 0 } } },
+  { key: "taiga_house", kind: "prop", format: "glb", dir: "structures", file: "taiga_house.glb", targetHeight: 10, structure: { footprint: { w: 21, d: 21 }, door: { side: "-z", offset: 0 } } },
+  { key: "houses", kind: "prop", format: "glb", dir: "structures", file: "houses.glb", targetHeight: 8, structure: { footprint: { w: 10, d: 17 }, door: { side: "-z", offset: 0 } } },
+  { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 6, structure: { footprint: { w: 6, d: 6 }, door: { side: "-z", offset: 0 } } },
+  { key: "water_taiga_village", kind: "prop", format: "glb", dir: "structures", file: "water_taiga_village.glb", targetHeight: 12, structure: { footprint: { w: 52, d: 41 }, door: { side: "-z", offset: 0 } } },
+  // block_assets is a whole display sheet (~94×118 blocks) — deliberately no
+  // structure meta so the site-prep system never tries to flatten that much land.
   { key: "block_assets", kind: "prop", format: "glb", dir: "structures", file: "block_assets.glb", targetHeight: 4 },
+  // modular building kit — grid-snapping construction pieces baked at world
+  // scale by voxelcraft/scripts/build_kit_pieces.mjs. targetHeight equals each
+  // piece's real bbox height so normalisation resolves to scale 1, letting the
+  // pieces tile perfectly on the editor's 3-block snap grid.
+  { key: "kit_floor", kind: "prop", format: "glb", dir: "kit", file: "kit_floor.glb", targetHeight: 0.3 },
+  { key: "kit_wall", kind: "prop", format: "glb", dir: "kit", file: "kit_wall.glb", targetHeight: 3 },
+  { key: "kit_wall_corner", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_corner.glb", targetHeight: 3 },
+  { key: "kit_wall_door", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_door.glb", targetHeight: 3 },
+  { key: "kit_wall_window", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_window.glb", targetHeight: 3 },
+  { key: "kit_roof", kind: "prop", format: "glb", dir: "kit", file: "kit_roof.glb", targetHeight: 1.78 },
   // decorative weapon-rack display (merged spear pack, not a held weapon)
   { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2 },
   { key: "dungeon_potion", kind: "prop", format: "glb", dir: "props", file: "dungeon_potion.glb", targetHeight: 0.6 },

@@ -44,6 +44,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { GameIcon } from "@/components/GameIcon";
 
+// grid-snapping modular building pieces get their own palette section
+const KIT_PIECES = PROPS.filter((p) => p.dir === "kit");
+const NON_KIT_PROPS = PROPS.filter((p) => p.dir !== "kit");
+
 const TOOLS: { id: EditorTool; label: string; icon: string; iconKey: string }[] = [
   { id: "select", label: "Select", icon: "🖱️", iconKey: "" },
   { id: "placeBlock", label: "Place Block", icon: "🧱", iconKey: "building-kit" },
@@ -88,6 +92,7 @@ export function EditorUI({
   const [catalogCat, setCatalogCat] = useState(CATALOG_CATEGORIES[0] ?? "");
   const [catalogSearch, setCatalogSearch] = useState("");
   const [propModel, setPropModel] = useState(PROPS[0]?.key ?? "");
+  const [prepareSite, setPrepareSiteUi] = useState(() => engine.getPrepareSite());
   const [npcModel, setNpcModel] = useState(CHARACTERS[0]?.key ?? "");
   const [worldName, setWorldName] = useState("My World");
   const [shareUrl, setShareUrl] = useState<string | null>(null);
@@ -303,20 +308,52 @@ export function EditorUI({
         </>
       )}
       {tool === "placeProp" && (
-        <Palette title="Prop">
-          {[...PROPS, ...TOOL_MODELS].map((p) => (
-            <PaletteItem
-              key={p.key}
-              active={propModel === p.key}
-              onClick={() => {
-                setPropModel(p.key);
-                engine.setPlaceProp(p.key);
-              }}
+        <>
+          <div className="rounded-lg border border-card-border bg-card/85 p-2 backdrop-blur">
+            <label
+              className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold"
+              title="When placing a building, automatically level a terrain pad under it, clear trees/rocks in its footprint, and face its door downhill"
             >
-              {prettyKey(p.key)}
-            </PaletteItem>
-          ))}
-        </Palette>
+              <input
+                type="checkbox"
+                checked={prepareSite}
+                onChange={(e) => {
+                  setPrepareSiteUi(e.target.checked);
+                  engine.setPrepareSite(e.target.checked);
+                }}
+              />
+              Prepare site (level ground for buildings)
+            </label>
+          </div>
+          <Palette title="Building Kit">
+            {KIT_PIECES.map((p) => (
+              <PaletteItem
+                key={p.key}
+                active={propModel === p.key}
+                onClick={() => {
+                  setPropModel(p.key);
+                  engine.setPlaceProp(p.key);
+                }}
+              >
+                {prettyKey(p.key)}
+              </PaletteItem>
+            ))}
+          </Palette>
+          <Palette title="Prop">
+            {[...NON_KIT_PROPS, ...TOOL_MODELS].map((p) => (
+              <PaletteItem
+                key={p.key}
+                active={propModel === p.key}
+                onClick={() => {
+                  setPropModel(p.key);
+                  engine.setPlaceProp(p.key);
+                }}
+              >
+                {prettyKey(p.key)}
+              </PaletteItem>
+            ))}
+          </Palette>
+        </>
       )}
       {tool === "placeNpc" && (
         <Palette title="NPC Model">
