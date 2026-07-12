@@ -20,6 +20,8 @@ import {
   CATALOG_ATLAS_COLS,
   CATALOG_TILE,
 } from "./blockCatalogData";
+import { blockMeta } from "./blockCatalogMeta";
+import { aggressionScale, filterLootStacks } from "./worldContent";
 import {
   DEFAULT_BINDINGS,
   GAME_ACTIONS,
@@ -683,6 +685,215 @@ function fbm(
     f *= lac;
   }
   return v / mx;
+}
+
+/* =====================================================
+   WORLD OVERVIEW (pure, engine-free)
+   The seed-deterministic 2D summary of a procedural world: heightmap, biome
+   map, water/snow lines, and village/enemy/cavern zone placements. genWorld
+   consumes this SAME function, so the pre-game setup map is guaranteed to
+   match the terrain the 3D engine builds from the same seed — never let the
+   two drift apart. Pure: no THREE/DOM, safe to call without booting the
+   engine (the setup screen renders it straight to a 2D canvas).
+===================================================== */
+export interface WorldZone {
+  x: number;
+  z: number;
+  y: number;
+}
+
+export interface WorldCavern {
+  x: number;
+  z: number;
+  y: number;
+  dungeon: boolean;
+  /** carved room radius (consumed from the same PRNG stream as genWorld) */
+  rad: number;
+}
+
+export interface WorldOverview {
+  CHUNK: number;
+  WATER: number;
+  heights: Int32Array;
+  /** 0 plains, 1 forest, 2 mountain, 3 beach */
+  biome: Uint8Array;
+  /** 0..1 mountain-belt uplift per column */
+  mountMask: Float32Array;
+  snowLine: number;
+  treeLine: number;
+  pineLine: number;
+  sandLine: number;
+  villages: WorldZone[];
+  enemies: WorldZone[];
+  caverns: WorldCavern[];
+}
+
+export function computeWorldOverview(
+  seed: number,
+  cfg: EngineConfig = DEFAULTS,
+): WorldOverview {
+  const CHUNK = CHUNK_SIZES[cfg.chunkIdx] ?? CHUNK_SIZES[DEFAULTS.chunkIdx];
+  const WATER = cfg.waterLvl;
+  const MAXH = cfg.maxHeight;
+  const makeNoise = (s: number): NoiseFn =>
+    cfg.noiseType === "simplex" ? makeSimplex(s) : makePerlin(s);
+
+  const pBase = makeNoise(seed);
+  const pDetail = makeNoise(seed + 7331);
+  const pRidge = makeNoise(seed + 31337);
+  const pMount = makeNoise(seed + 4242);
+  const pBiome = makeNoise(seed + 909);
+
+  const heights = new Int32Array(CHUNK * CHUNK);
+  const mountMask = new Float32Array(CHUNK * CHUNK);
+  for (let z = 0; z < CHUNK; z++)
+    for (let x = 0; x < CHUNK; x++) {
+      const nx = x / CHUNK,
+        nz = z / CHUNK;
+      const base = fbm(
+        pBase,
+        nx * cfg.scale + 10,
+        nz * cfg.scale + 7,
+        cfg.oct,
+        cfg.lac,
+        cfg.gain,
+      );
+      const detail =
+        fbm(
+          pDetail,
+          nx * cfg.dscale + 30,
+          nz * cfg.dscale + 20,
+          Math.min(4, cfg.oct),
+          2.0,
+          0.5,
+        ) * cfg.dmix;
+      let ridge =
+        1 -
+        Math.abs(
+          fbm(
+            pRidge,
+            nx * cfg.rscale + 60,
+            nz * cfg.rscale + 50,
+            3,
+            2.0,
+            0.5,
+          ) *
+            2 -
+            1,
+        );
+      ridge = Math.pow(ridge, 2) * cfg.rmix;
+      const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
+      const mountain = Math.max(0, (mraw - 0.52) / 0.48);
+      mountMask[z * CHUNK + x] = mountain;
+      let h = base * cfg.basemix + detail + ridge;
+      h += mountain * mountain * 0.9;
+      h = Math.pow(Math.max(0, h), cfg.exp);
+      heights[z * CHUNK + x] = Math.max(
+        1,
+        Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)),
+      );
+    }
+
+  const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
+  const treeLine = Math.round(MAXH * (cfg.treeline / 100));
+  const pineLine = Math.round(MAXH * (cfg.pineline / 100));
+  const sandLine = Math.round(WATER * (cfg.sandPct / 100));
+
+  const beachLine = sandLine + 2;
+  const biome = new Uint8Array(CHUNK * CHUNK);
+  for (let z = 0; z < CHUNK; z++)
+    for (let x = 0; x < CHUNK; x++) {
+      const idx = z * CHUNK + x;
+      const h = heights[idx];
+      let b: number;
+      if (h <= beachLine && h > WATER - 1) b = 3;
+      else if (mountMask[idx] > 0.32 || h >= snowLine - 6) b = 2;
+      else {
+        const bn = fbm(
+          pBiome,
+          (x / CHUNK) * 2.2 + 3,
+          (z / CHUNK) * 2.2 + 11,
+          3,
+          2.0,
+          0.5,
+        );
+        b = bn > 0.52 ? 1 : 0;
+      }
+      biome[idx] = b;
+    }
+
+  /* ---- zones: village + enemy region centres (PRNG stream seed+70707) ---- */
+  const zrng = PRNG(seed + 70707);
+  const villages: WorldZone[] = [];
+  const enemies: WorldZone[] = [];
+  const want = (n: number) => Math.max(1, Math.round((CHUNK / 64) * n));
+  const nVillages = want(1.2);
+  const nEnemies = want(1.6);
+  const far = (
+    list: { x: number; z: number }[],
+    x: number,
+    z: number,
+    d: number,
+  ) => list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
+  const minSep = Math.max(12, CHUNK * 0.18);
+  let zattempts = 0;
+  while (villages.length < nVillages && zattempts < 400) {
+    zattempts++;
+    const x = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const z = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const idx = z * CHUNK + x;
+    const h = heights[idx];
+    if (h <= WATER + 1 || biome[idx] === 2 || biome[idx] === 3) continue;
+    if (!far(villages, x, z, minSep)) continue;
+    villages.push({ x, z, y: h });
+  }
+  zattempts = 0;
+  while (enemies.length < nEnemies && zattempts < 400) {
+    zattempts++;
+    const x = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const z = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const idx = z * CHUNK + x;
+    const h = heights[idx];
+    if (h <= WATER) continue;
+    if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7))
+      continue;
+    enemies.push({ x, z, y: h });
+  }
+
+  /* ---- underground cavern/dungeon room placements (stream seed+13337).
+     Selection only — genWorld does the actual carving with these values, so
+     the PRNG consumption order here must mirror genWorld's exactly. ---- */
+  const caverns: WorldCavern[] = [];
+  const crng = PRNG(seed + 13337);
+  const nCaverns = want(2);
+  const centre = Math.floor(CHUNK / 2);
+  let cattempts = 0;
+  while (caverns.length < nCaverns && cattempts < 400) {
+    cattempts++;
+    const first = caverns.length === 0;
+    const x = first ? centre : 6 + Math.floor(crng() * (CHUNK - 12));
+    const z = first ? centre : 6 + Math.floor(crng() * (CHUNK - 12));
+    if (!first && !far(caverns, x, z, Math.max(16, CHUNK * 0.2))) continue;
+    const floorY = UNDER_BOT + 4 + Math.floor(crng() * 10);
+    const dungeon = crng() > 0.5;
+    const rad = 4 + Math.floor(crng() * 3);
+    caverns.push({ x, z, y: floorY, dungeon, rad });
+  }
+
+  return {
+    CHUNK,
+    WATER,
+    heights,
+    biome,
+    mountMask,
+    snowLine,
+    treeLine,
+    pineLine,
+    sandLine,
+    villages,
+    enemies,
+    caverns,
+  };
 }
 
 /* =====================================================
@@ -2183,98 +2394,21 @@ export class VoxelEngine {
     const WATER = cfg.waterLvl;
     const MAXH = cfg.maxHeight;
 
-    const pBase = this.makeNoise(seed);
-    const pDetail = this.makeNoise(seed + 7331);
-    const pRidge = this.makeNoise(seed + 31337);
-    // extra noise fields for biomes + caves
-    const pMount = this.makeNoise(seed + 4242);
-    const pBiome = this.makeNoise(seed + 909);
+    // Heightmap, biome map, water/snow lines and zone placements come from
+    // the SAME pure overview function the pre-game setup map renders — one
+    // code path, so the 2D preview and the 3D terrain can never drift apart.
+    const overview = computeWorldOverview(seed, cfg);
+    const heights = overview.heights;
+    const biome = overview.biome;
+    const snowLine = overview.snowLine;
+    const treeLine = overview.treeLine;
+    const pineLine = overview.pineLine;
+    const sandLine = overview.sandLine;
+
+    // cave-carving noise fields (3D-only — not part of the 2D overview)
     const pCaveA = this.makeNoise(seed + 1717);
     const pCaveB = this.makeNoise(seed + 2828);
     const pCaveC = this.makeNoise(seed + 3939);
-
-    const heights = new Int32Array(CHUNK * CHUNK);
-    // 0..1 strength of mountain uplift per column (used for biomes + props)
-    const mountMask = new Float32Array(CHUNK * CHUNK);
-    for (let z = 0; z < CHUNK; z++)
-      for (let x = 0; x < CHUNK; x++) {
-        const nx = x / CHUNK,
-          nz = z / CHUNK;
-        const base = fbm(
-          pBase,
-          nx * cfg.scale + 10,
-          nz * cfg.scale + 7,
-          cfg.oct,
-          cfg.lac,
-          cfg.gain,
-        );
-        const detail =
-          fbm(
-            pDetail,
-            nx * cfg.dscale + 30,
-            nz * cfg.dscale + 20,
-            Math.min(4, cfg.oct),
-            2.0,
-            0.5,
-          ) * cfg.dmix;
-        let ridge =
-          1 -
-          Math.abs(
-            fbm(
-              pRidge,
-              nx * cfg.rscale + 60,
-              nz * cfg.rscale + 50,
-              3,
-              2.0,
-              0.5,
-            ) *
-              2 -
-              1,
-          );
-        ridge = Math.pow(ridge, 2) * cfg.rmix;
-        // low-frequency mountain belt: 0 in lowlands, ramps up to 1 in ranges
-        const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
-        const mountain = Math.max(0, (mraw - 0.52) / 0.48);
-        mountMask[z * CHUNK + x] = mountain;
-        let h = base * cfg.basemix + detail + ridge;
-        h += mountain * mountain * 0.9; // sharp uplift in mountain belts
-        h = Math.pow(Math.max(0, h), cfg.exp);
-        heights[z * CHUNK + x] = Math.max(
-          1,
-          Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)),
-        );
-      }
-
-    const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
-    const treeLine = Math.round(MAXH * (cfg.treeline / 100));
-    const pineLine = Math.round(MAXH * (cfg.pineline / 100));
-    const sandLine = Math.round(WATER * (cfg.sandPct / 100));
-
-    /* ---- BIOME MAP (0 plains, 1 forest, 2 mountain, 3 beach) ---- */
-    const beachLine = sandLine + 2; // widened sand band near water
-    const biome = new Uint8Array(CHUNK * CHUNK);
-    for (let z = 0; z < CHUNK; z++)
-      for (let x = 0; x < CHUNK; x++) {
-        const idx = z * CHUNK + x;
-        const h = heights[idx];
-        let b: number;
-        if (h <= beachLine && h > WATER - 1)
-          b = 3; // beach
-        else if (mountMask[idx] > 0.32 || h >= snowLine - 6)
-          b = 2; // mountain
-        else {
-          const bn = fbm(
-            pBiome,
-            (x / CHUNK) * 2.2 + 3,
-            (z / CHUNK) * 2.2 + 11,
-            3,
-            2.0,
-            0.5,
-          );
-          b = bn > 0.52 ? 1 : 0; // forest vs plains
-        }
-        biome[idx] = b;
-      }
 
     /* ---- 3D CAVE FIELD (pseudo-3D from 3 noise slices) ----
        Returns true where the block should be carved to air, forming
@@ -2452,43 +2586,9 @@ export class VoxelEngine {
       }
     }
 
-    /* ---- ZONES: pick village + enemy region centres on suitable land ---- */
-    const zrng = PRNG(seed + 70707);
-    const villages: { x: number; z: number; y: number }[] = [];
-    const enemies: { x: number; z: number; y: number }[] = [];
-    const want = (n: number) => Math.max(1, Math.round((CHUNK / 64) * n));
-    const nVillages = want(1.2);
-    const nEnemies = want(1.6);
-    const far = (
-      list: { x: number; z: number }[],
-      x: number,
-      z: number,
-      d: number,
-    ) => list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
-    const minSep = Math.max(12, CHUNK * 0.18);
-    let zattempts = 0;
-    while (villages.length < nVillages && zattempts < 400) {
-      zattempts++;
-      const x = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const z = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const idx = z * CHUNK + x;
-      const h = heights[idx];
-      if (h <= WATER + 1 || biome[idx] === 2 || biome[idx] === 3) continue; // need dry, flat-ish land
-      if (!far(villages, x, z, minSep)) continue;
-      villages.push({ x, z, y: h });
-    }
-    zattempts = 0;
-    while (enemies.length < nEnemies && zattempts < 400) {
-      zattempts++;
-      const x = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const z = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const idx = z * CHUNK + x;
-      const h = heights[idx];
-      if (h <= WATER) continue;
-      if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7))
-        continue;
-      enemies.push({ x, z, y: h });
-    }
+    /* ---- ZONES: village + enemy region centres come from the overview ---- */
+    const villages = overview.villages;
+    const enemies = overview.enemies;
 
     /* ---- UNDERGROUND REALM: carve access shafts + big rooms, some lined as
        brick dungeons, plus a guaranteed entrance near the map centre so the
@@ -2521,8 +2621,6 @@ export class VoxelEngine {
     };
 
     const caverns: { x: number; z: number; y: number; dungeon: boolean }[] = [];
-    const crng = PRNG(seed + 13337);
-    const nCaverns = want(2);
     const carveRoom = (
       cx: number,
       cz: number,
@@ -2553,25 +2651,12 @@ export class VoxelEngine {
         for (let dz = -1; dz <= 1; dz++)
           for (let dx = -1; dx <= 1; dx++) removeCell(sx + dx, yy, sz + dz);
     };
-    // guaranteed entrance + a few random rooms
-    const centre = Math.floor(CHUNK / 2);
-    const want_first = { x: centre, z: centre };
-    let cattempts = 0;
-    while (caverns.length < nCaverns && cattempts < 400) {
-      cattempts++;
-      const first = caverns.length === 0;
-      const x = first
-        ? want_first.x
-        : 6 + Math.floor(crng() * (CHUNK - 12));
-      const z = first
-        ? want_first.z
-        : 6 + Math.floor(crng() * (CHUNK - 12));
-      if (!first && !far(caverns, x, z, Math.max(16, CHUNK * 0.2))) continue;
-      const floorY = UNDER_BOT + 4 + Math.floor(crng() * 10); // -46..-36
-      const dungeon = crng() > 0.5;
-      carveRoom(x, z, floorY, 4 + Math.floor(crng() * 3), 6, dungeon);
-      carveShaft(x, z, floorY);
-      caverns.push({ x, z, y: floorY, dungeon });
+    // guaranteed entrance + a few random rooms — placements (and the carved
+    // room radius) come from the overview so the setup map can mark them.
+    for (const cv of overview.caverns) {
+      carveRoom(cv.x, cv.z, cv.y, cv.rad, 6, cv.dungeon);
+      carveShaft(cv.x, cv.z, cv.y);
+      caverns.push({ x: cv.x, z: cv.z, y: cv.y, dungeon: cv.dungeon });
     }
 
     return {
@@ -4084,6 +4169,10 @@ export class VoxelEngine {
       propCount++;
     };
 
+    // Pre-game setup content gates: a world's WorldContentConfig (SceneDoc
+    // .content) can turn whole spawn families off. null = everything enabled.
+    const content = this.scene_?.content ?? null;
+
     const spawnChar = (
       key: string,
       x: number,
@@ -4092,6 +4181,13 @@ export class VoxelEngine {
       forceY?: number,
     ) => {
       if (charCount >= MAX_CHARS) return;
+      // setup-screen gating: villagers vs hostile foes (zombie/hero) toggle
+      // independently; covers surface zones AND underground caverns.
+      if (content) {
+        const hostile = key === "zombie" || key === "hero";
+        if (hostile && !content.enemies) return;
+        if (!hostile && !content.villagers) return;
+      }
       // All in-world humanoids now use the rigged, animated box_hero mesh; the
       // requested key only selects the role tint + attack style.
       const def = defByKey("box_hero");
@@ -4139,6 +4235,7 @@ export class VoxelEngine {
     const MAX_ANIMALS = 70;
     const spawnAnimal = (key: string, x: number, z: number) => {
       if (animalCount >= MAX_ANIMALS || charCount >= MAX_CHARS) return;
+      if (content && !content.animals) return; // setup-screen gate
       const def = defByKey(key);
       const t = tmpl.get(key);
       if (!def || !t) return;
@@ -4281,7 +4378,7 @@ export class VoxelEngine {
     // BOSS — one oversized champion guards the first enemy zone. It scales an
     // existing character up (transform only, never mutating shared template
     // materials) so it reads as a distinct, dangerous foe in Play mode.
-    if (result.enemies.length > 0) {
+    if (result.enemies.length > 0 && (!content || content.bosses)) {
       const e = result.enemies[0];
       const def = defByKey("box_hero");
       const t = tmpl.get("box_hero");
@@ -7731,7 +7828,7 @@ export class VoxelEngine {
     c.opened = true;
     // visual cue: tilt the chest open and settle it slightly
     c.holder.rotation.x = -0.18;
-    const loot = rollChestLoot(c.dungeon);
+    const loot = this.filterLoot(rollChestLoot(c.dungeon));
     // pause + release pointer lock like the forge so the container window is
     // clickable; React resumes via setPlayPaused(false) when it closes.
     this.setPlayPaused(true);
@@ -8970,6 +9067,16 @@ export class VoxelEngine {
     return false;
   }
 
+  /** Drop the setup-screen-disabled items/blocks from a loot roll. Reads the
+   *  live scene's content config, so relayed content changes apply instantly. */
+  private filterLoot(stacks: LootStack[]): LootStack[] {
+    return filterLootStacks(
+      this.scene_?.content,
+      stacks,
+      (id) => blockMeta(id)?.category,
+    );
+  }
+
   /** A loud action (e.g. the player swinging) alerts nearby foes — they snap to
    *  the noise position and start investigating even without line of sight. */
   private wakeFoes(x: number, z: number, radius: number) {
@@ -8999,6 +9106,9 @@ export class VoxelEngine {
     // local player + every embodied, living peer), picking the nearest each tick.
     const targets = this.collectFoeTargets();
     this.navComputeThisFrame = 0; // reset the per-frame A* path-recompute budget
+    // setup-screen aggression: scales the engagement range each tick (passive=0
+    // → foes never initiate; they still retaliate via wakeFoes/damage chase).
+    const aggroMul = aggressionScale(this.scene_?.content);
     let bossTelegraphing = false;
     for (const f of this.foes) {
       if (f.flashT > 0) f.flashT = Math.max(0, f.flashT - dt);
@@ -9072,7 +9182,7 @@ export class VoxelEngine {
       // test samples the far-above surface and would always block their sight.
       const los =
         inVertRange &&
-        dist < f.aggro * 1.6 &&
+        dist < f.aggro * 1.6 * aggroMul &&
         (f.groundY != null ||
           this.hasLineOfSight(
             f.holder.position.x,
@@ -9113,7 +9223,7 @@ export class VoxelEngine {
         if (f.animator) f.animator.setBase("Idle");
         else f.holder.rotation.x *= 0.85;
         // aggro only on a real sighting (in range + line of sight)
-        if (los && dist < f.aggro) {
+        if (los && dist < f.aggro * aggroMul) {
           f.state = "chase";
           f.animator?.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
         }
@@ -9439,7 +9549,7 @@ export class VoxelEngine {
       this.remeshTile(tox, toz);
     // co-op: mirror the (non-persisted) terrain change for everyone
     if (this.coopActive) this.onCoopTransient?.({ x, y, z, type: null });
-    const drops = rollBlockDrops(type);
+    const drops = this.filterLoot(rollBlockDrops(type));
     if (drops.length) this.onLoot?.(drops);
     return true;
   }

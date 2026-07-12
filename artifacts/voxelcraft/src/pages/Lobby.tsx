@@ -59,9 +59,26 @@ export default function Lobby() {
     );
   }
 
-  const enterWorld = (w: LobbyWorld) => {
-    setCurrentWorld({ id: w.id, name: w.name, isPublic: w.isPublic });
-    navigate("/play");
+  // Owners pass through the pre-game setup screen (world map + content
+  // toggles); joiners adopt the owner's selections from the server scene, so
+  // they drop straight into Play. `quick` skips setup for owners too.
+  const enterWorld = (w: LobbyWorld, quick = false) => {
+    // Carry the server's seed/size so the setup screen previews the ACTUAL
+    // shared-world terrain (not the local solo save's seed).
+    setCurrentWorld({
+      id: w.id,
+      name: w.name,
+      isPublic: w.isPublic,
+      seed: w.seed,
+      chunkIdx: w.chunkIdx,
+    });
+    navigate(quick || !w.isOwner ? "/play" : "/setup");
+  };
+
+  // Solo (local save) world: setup first, or quick-play straight in.
+  const enterSolo = (quick: boolean) => {
+    setCurrentWorld(null);
+    navigate(quick ? "/play" : "/setup");
   };
 
   // Load a WorldFile into the solo save and drop straight into it. Clearing
@@ -163,6 +180,29 @@ export default function Lobby() {
         </div>
       )}
 
+      <Section title="Solo World">
+        <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+          <div className="min-w-0 flex-1">
+            <span className="block truncate font-mono text-sm font-bold text-foreground">
+              🏕️ Your local world
+            </span>
+            <span className="font-mono text-[10px] text-muted-foreground">
+              Single-player — saved on this device
+            </span>
+          </div>
+          <button
+            onClick={() => enterSolo(true)}
+            data-testid="button-solo-quick"
+            className="rounded-md border border-card-border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
+          >
+            Quick Play
+          </button>
+          <Button size="sm" onClick={() => enterSolo(false)} data-testid="button-solo-setup">
+            Setup & Play
+          </Button>
+        </div>
+      </Section>
+
       <Section title="Pre-made Maps">
         {MAP_TEMPLATES.map((tpl) => (
           <MapRow key={tpl.id} template={tpl} onEnter={() => enterMap(tpl)} />
@@ -192,6 +232,7 @@ export default function Lobby() {
               copied={copied === w.id}
               busy={rotateInvite.isPending}
               onEnter={() => enterWorld(w)}
+              onQuickEnter={() => enterWorld(w, true)}
               onInvite={() => handleInvite(w)}
             />
           ))}
@@ -211,6 +252,7 @@ export default function Lobby() {
             copied={copied === w.id}
             busy={rotateInvite.isPending}
             onEnter={() => enterWorld(w)}
+            onQuickEnter={() => enterWorld(w, true)}
             onInvite={() => handleInvite(w)}
           />
         ))}
@@ -486,12 +528,14 @@ function WorldRow({
   copied,
   busy,
   onEnter,
+  onQuickEnter,
   onInvite,
 }: {
   world: LobbyWorld;
   copied: boolean;
   busy: boolean;
   onEnter: () => void;
+  onQuickEnter: () => void;
   onInvite: () => void;
 }) {
   return (
@@ -520,8 +564,17 @@ function WorldRow({
           {copied ? "Copied!" : "Invite"}
         </button>
       )}
+      {world.isOwner && (
+        <button
+          onClick={onQuickEnter}
+          data-testid={`button-quick-${world.id}`}
+          className="rounded-md border border-card-border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
+        >
+          Quick
+        </button>
+      )}
       <Button size="sm" onClick={onEnter}>
-        Enter
+        {world.isOwner ? "Setup" : "Enter"}
       </Button>
     </div>
   );

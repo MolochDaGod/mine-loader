@@ -4,6 +4,7 @@ import {
   type DungeonSpec,
 } from "@workspace/dungeon-spec";
 import { normalizeCustom, type CustomContent } from "./customContent";
+import { normalizeContent, type WorldContentConfig } from "./worldContent";
 
 // The dungeon spec, its grid alphabet, and the engine-safe normalizer live in
 // the shared `@workspace/dungeon-spec` lib so the engine, the 2D minimap, the
@@ -173,6 +174,10 @@ export interface SceneDoc {
   /** Creator content (custom foes, missions, movement presets); rides the
    *  scene so it persists, exports, shares, and relays with everything else. */
   custom?: CustomContent | null;
+  /** Pre-game setup selections (enabled blocks/gear/NPCs + AI options); rides
+   *  the scene so it persists per world and reaches every joiner. null =
+   *  everything enabled (the default). */
+  content?: WorldContentConfig | null;
 }
 
 export type SceneObject =
@@ -194,6 +199,7 @@ export function emptyScene(): SceneDoc {
     spawn: null,
     map: null,
     custom: null,
+    content: null,
   };
 }
 
@@ -320,6 +326,7 @@ export function normalizeScene(raw: unknown): SceneDoc {
     spawn: r.spawn ?? null,
     map: normalizeMap((r as { map?: unknown }).map),
     custom: normalizeCustom((r as { custom?: unknown }).custom),
+    content: normalizeContent((r as { content?: unknown }).content),
   };
 }
 

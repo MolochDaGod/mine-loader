@@ -21,6 +21,10 @@ export interface VisibleWorld {
   name: string;
   isPublic: boolean;
   isOwner: boolean;
+  /** World-generation seed — drives the pre-game overhead map preview. */
+  seed: number;
+  /** World size index into the engine's CHUNK_SIZES table. */
+  chunkIdx: number;
   /** "owner" | "member" | null (null for a public world the player hasn't joined). */
   role: string | null;
   /** Only ever surfaced to the world's owner. */
@@ -44,6 +48,8 @@ function toVisibleWorld(
     name: world.name,
     isPublic: world.isPublic,
     isOwner,
+    seed: world.seed,
+    chunkIdx: world.chunkIdx,
     role: isOwner ? "owner" : role,
     inviteCode: isOwner ? world.inviteCode : null,
   };

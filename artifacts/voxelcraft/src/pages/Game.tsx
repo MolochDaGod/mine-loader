@@ -24,6 +24,7 @@ import type { WorldSnapshot } from "@/lib/coop";
 import type { ProgressData, SceneBlob } from "@workspace/world-protocol";
 import type { InventoryItem, PlayerState } from "@/lib/gameTypes";
 import { normalizeScene } from "@/lib/editorTypes";
+import { normalizeContent, type WorldContentConfig } from "@/lib/worldContent";
 import {
   HOTBAR_SIZE,
   isRangedItem,
@@ -80,7 +81,29 @@ function sceneSigOf(s: SceneDoc): string {
     paths: s.paths,
     spawn: s.spawn ?? null,
     custom: s.custom ?? null,
+    content: s.content ?? null,
   });
+}
+
+/** Consume the pre-game setup screen's pending content selection for a shared
+ *  world (stashed in sessionStorage because the shared scene lives server-side
+ *  and is only available once the WS adoption delivers it). One-shot: the key
+ *  is removed on read so a later rejoin doesn't re-apply a stale selection.
+ *  Returns null when there is no pending selection at all (joiner path);
+ *  a wrapper with `content: null` means "owner explicitly reset to default". */
+function takePendingContent(
+  worldId: string,
+): { content: WorldContentConfig | null } | null {
+  const key = `vr_pending_content:${worldId}`;
+  const raw = sessionStorage.getItem(key);
+  if (raw == null) return null;
+  sessionStorage.removeItem(key);
+  try {
+    const parsed = JSON.parse(raw) as { content?: unknown };
+    return { content: normalizeContent(parsed?.content) };
+  } catch {
+    return null;
+  }
 }
 
 export default function Game() {
@@ -328,7 +351,20 @@ export default function Game() {
     getWorldId: () => currentWorld?.id ?? null,
     playerName: account?.guest ? "Guest" : (account?.username ?? "Player"),
     onAdoptWorld: (snap, isUpdate) => {
-      const s = normalizeScene(snap.scene);
+      let s = normalizeScene(snap.scene);
+      // If the owner just came through the pre-game setup screen, merge their
+      // content selection into the adopted scene and relay it once so every
+      // joiner (and the server-persisted scene) picks up the new gating.
+      // Joiners have no pending key, so they adopt the server scene untouched.
+      const pending = currentWorld?.id
+        ? takePendingContent(currentWorld.id)
+        : null;
+      let contentChanged = false;
+      if (pending) {
+        const merged = { ...s, content: pending.content ?? undefined };
+        contentChanged = sceneSigOf(merged) !== sceneSigOf(s);
+        s = merged;
+      }
       liveScene.current = s;
       // prime the relay signature so committing the adopted scene doesn't echo
       // the identical payload back to the shared-world server.
@@ -337,6 +373,7 @@ export default function Game() {
         { seed: snap.seed, chunkIdx: snap.chunkIdx, tod: snap.tod },
         s,
       );
+      if (contentChanged) worldNet.relayScene(s);
       const eng = canvasRef.current?.engine;
       if (!eng) return;
       setLoading(true);
@@ -630,6 +667,17 @@ export default function Game() {
   };
 
   const activeQuests = quests.filter((q) => !q.completed).length;
+
+  // Pre-game setup gate: hide the Villagers (AI chat) tab when this world's
+  // content config disables villager chat. Content rides the persisted scene
+  // (updated by flushWorld on shared-world adoption), so this tracks re-joins.
+  const chatDisabled = scene.content?.villagerChat === false;
+  const visibleTabs = chatDisabled
+    ? TABS.filter((t) => t.id !== "chat")
+    : TABS;
+  useEffect(() => {
+    if (chatDisabled && tab === "chat") setTab("world");
+  }, [chatDisabled, tab]);
 
   return (
     <div className="relative h-screen w-full overflow-hidden bg-black">
@@ -993,7 +1041,7 @@ export default function Game() {
           ) : (
             <>
               <div className="flex gap-2">
-                {TABS.map((t) => (
+                {visibleTabs.map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setTab(t.id)}

@@ -8,7 +8,7 @@
     "build": "vite build --config vite.config.ts",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "NODE_ENV=test vitest run"
+    "test": "NODE_ENV=test vitest run --pool=forks --maxWorkers=2"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.4.1",

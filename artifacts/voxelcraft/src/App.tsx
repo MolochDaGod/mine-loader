@@ -7,6 +7,7 @@ import { GameProvider } from "@/hooks/useGame";
 import Login from "@/pages/Login";
 import Lobby from "@/pages/Lobby";
 import Join from "@/pages/Join";
+import Setup from "@/pages/Setup";
 import Game from "@/pages/Game";
 import Defs from "@/pages/Defs";
 import NotFound from "@/pages/not-found";
@@ -19,6 +20,7 @@ function Router() {
       <Route path="/" component={Login} />
       <Route path="/lobby" component={Lobby} />
       <Route path="/join/:code" component={Join} />
+      <Route path="/setup" component={Setup} />
       <Route path="/play" component={Game} />
       <Route path="/defs" component={Defs} />
       <Route component={NotFound} />

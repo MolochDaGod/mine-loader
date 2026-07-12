@@ -13,6 +13,10 @@ export interface CurrentWorld {
   id: string;
   name: string;
   isPublic: boolean;
+  /** Server world seed/size — lets the pre-game setup map preview the ACTUAL
+   *  shared terrain. Optional: older stored blobs won't have them. */
+  seed?: number;
+  chunkIdx?: number;
 }
 
 export function loadCurrentWorld(): CurrentWorld | null {

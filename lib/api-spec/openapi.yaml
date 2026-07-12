@@ -779,7 +779,7 @@ components:
           additionalProperties: true
     LobbyWorld:
       type: object
-      required: [id, name, isPublic, isOwner, playerCount]
+      required: [id, name, isPublic, isOwner, playerCount, seed, chunkIdx]
       properties:
         id:
           type: string
@@ -789,6 +789,12 @@ components:
           type: boolean
         isOwner:
           type: boolean
+        seed:
+          type: integer
+          description: World-generation seed (drives the pre-game overhead map)
+        chunkIdx:
+          type: integer
+          description: World size index into the engine's CHUNK_SIZES table
         role:
           type: string
           nullable: true
