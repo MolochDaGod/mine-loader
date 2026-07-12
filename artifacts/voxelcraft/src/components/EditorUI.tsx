@@ -36,6 +36,11 @@ import {
   type MovementPreset,
   type MissionObjective,
 } from "@/lib/customContent";
+import {
+  KNOWN_ITEMS,
+  KNOWN_ITEMS_DATALIST_ID,
+  knownItem,
+} from "@/lib/itemPicker";
 import { Button } from "@/components/ui/button";
 import { GameIcon } from "@/components/GameIcon";
 
@@ -170,6 +175,13 @@ export function EditorUI({
 
   return (
     <div className="flex h-full flex-col gap-3">
+      {/* Shared searchable item list for the Creator's reward/loot pickers
+          (loot item ids + the collect-objective Item Id field). */}
+      <datalist id={KNOWN_ITEMS_DATALIST_ID}>
+        {KNOWN_ITEMS.map((it) => (
+          <option key={it.id} value={it.id} label={`${it.emoji} ${it.name} — ${it.group}`} />
+        ))}
+      </datalist>
       {/* Tool palette */}
       <div className="rounded-lg border border-card-border bg-card/85 p-2 backdrop-blur">
         <div className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -1031,9 +1043,16 @@ function LootEditor({
           <input
             value={l.id}
             placeholder="item id"
+            list={KNOWN_ITEMS_DATALIST_ID}
             onChange={(e) => {
+              const id = e.target.value;
               const next = [...loot];
-              next[i] = { ...l, id: e.target.value };
+              // Picking a known item auto-fills its display name + emoji
+              // (and 3D-icon model for tools); free text keeps manual fields.
+              const k = knownItem(id);
+              next[i] = k
+                ? { ...l, id, name: k.name, emoji: k.emoji, ...(k.model ? { model: k.model } : {}) }
+                : { ...l, id };
               onChange(next);
             }}
             className={inputCls}
@@ -1341,17 +1360,24 @@ function MissionsTab({
               <Field label="Item Id">
                 <input
                   value={editing.objective.itemId}
-                  onChange={(e) =>
-                    setObjective(editing.id, {
-                      ...(editing.objective as {
-                        type: "collect";
-                        itemId: string;
-                        itemName: string;
-                        count: number;
-                      }),
-                      itemId: e.target.value,
-                    })
-                  }
+                  list={KNOWN_ITEMS_DATALIST_ID}
+                  onChange={(e) => {
+                    const itemId = e.target.value;
+                    const obj = editing.objective as {
+                      type: "collect";
+                      itemId: string;
+                      itemName: string;
+                      count: number;
+                    };
+                    // Picking a known item also fills the display name.
+                    const k = knownItem(itemId);
+                    setObjective(
+                      editing.id,
+                      k
+                        ? { ...obj, itemId, itemName: k.name }
+                        : { ...obj, itemId },
+                    );
+                  }}
                   className={inputCls}
                 />
               </Field>
