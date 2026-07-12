@@ -232,11 +232,52 @@ export interface LootStack {
   kind?: ItemKind;
   /** cosmetic wearables: which visual slot they occupy when worn */
   cosmeticSlot?: CosmeticSlot;
+  /** cosmetic wearables: drop-rarity tier (drives the weighted chest roll) */
+  rarity?: CosmeticRarity;
 }
+
+/** Cosmetic drop-rarity tiers. Weights drive the chest roll: commons show up
+ *  in most cosmetic drops, epics are genuine trophies. */
+export type CosmeticRarity = "common" | "rare" | "epic";
+export const COSMETIC_RARITY_WEIGHT: Record<CosmeticRarity, number> = {
+  common: 6,
+  rare: 3,
+  epic: 1,
+};
 
 /** Cosmetic wearables found in dungeon chests — purely visual (the `model` is
  *  the PROPS key rendered on the avatar's rig when worn). */
 export const COSMETIC_ITEMS: LootStack[] = [
+  {
+    id: "straw_hat",
+    name: "Straw Hat",
+    emoji: "👒",
+    count: 1,
+    model: "straw_hat",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+    rarity: "common",
+  },
+  {
+    id: "chef_hat",
+    name: "Chef's Hat",
+    emoji: "🍳",
+    count: 1,
+    model: "chef_hat",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+    rarity: "common",
+  },
+  {
+    id: "traffic_cone",
+    name: "Traffic Cone",
+    emoji: "🚧",
+    count: 1,
+    model: "traffic_cone",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+    rarity: "common",
+  },
   {
     id: "pirate_hat",
     name: "Pirate Hat",
@@ -245,6 +286,27 @@ export const COSMETIC_ITEMS: LootStack[] = [
     model: "pirate_hat",
     kind: "cosmetic",
     cosmeticSlot: "hat",
+    rarity: "rare",
+  },
+  {
+    id: "miner_helmet",
+    name: "Miner's Helmet",
+    emoji: "⛏️",
+    count: 1,
+    model: "miner_helmet",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+    rarity: "rare",
+  },
+  {
+    id: "santa_hat",
+    name: "Santa Hat",
+    emoji: "🎅",
+    count: 1,
+    model: "santa_hat",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+    rarity: "rare",
   },
   {
     id: "cape",
@@ -254,8 +316,33 @@ export const COSMETIC_ITEMS: LootStack[] = [
     model: "cape",
     kind: "cosmetic",
     cosmeticSlot: "back",
+    rarity: "rare",
+  },
+  {
+    id: "crown",
+    name: "Royal Crown",
+    emoji: "👑",
+    count: 1,
+    model: "crown",
+    kind: "cosmetic",
+    cosmeticSlot: "hat",
+    rarity: "epic",
   },
 ];
+
+/** Rarity-weighted cosmetic pick (commons ~6x more likely than epics). */
+export function rollCosmetic(rand: () => number = Math.random): LootStack {
+  let total = 0;
+  for (const c of COSMETIC_ITEMS) {
+    total += COSMETIC_RARITY_WEIGHT[c.rarity ?? "common"];
+  }
+  let r = rand() * total;
+  for (const c of COSMETIC_ITEMS) {
+    r -= COSMETIC_RARITY_WEIGHT[c.rarity ?? "common"];
+    if (r < 0) return { ...c };
+  }
+  return { ...COSMETIC_ITEMS[0] };
+}
 
 /** Loot building blocks: each entry is a possible drop with its metadata and a
  *  randomized count range. The roller picks a few of these per chest. */
@@ -457,10 +544,10 @@ export function rollChestLoot(dungeon: boolean): LootStack[] {
       count: 1,
     });
   }
-  // Rare cosmetic wearable (dungeon-only) — purely visual flex.
+  // Rare cosmetic wearable (dungeon-only) — purely visual flex. Which one
+  // drops is rarity-weighted, so epics like the crown are genuine trophies.
   if (dungeon && Math.random() < 0.25) {
-    const c = COSMETIC_ITEMS[Math.floor(Math.random() * COSMETIC_ITEMS.length)];
-    loot.push({ ...c });
+    loot.push(rollCosmetic());
   }
   return loot;
 }

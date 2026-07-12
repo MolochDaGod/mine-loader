@@ -12,6 +12,9 @@ import {
   blockMineHits,
   BLOCK_DROPS,
   MATERIALS,
+  COSMETIC_ITEMS,
+  COSMETIC_RARITY_WEIGHT,
+  rollCosmetic,
 } from "./items";
 import { BLOCK_META_LIST, blockMeta } from "./blockCatalogMeta";
 import type { ArmorSlot, InventoryItem } from "./gameTypes";
@@ -249,5 +252,44 @@ describe("blockMineHits", () => {
         Math.min(4, Math.max(1, Math.round(meta.stats.hardness / 2))),
       );
     }
+  });
+});
+
+describe("rollCosmetic", () => {
+  it("every cosmetic carries a rarity with a positive weight", () => {
+    for (const c of COSMETIC_ITEMS) {
+      expect(c.rarity, c.id).toBeTruthy();
+      expect(COSMETIC_RARITY_WEIGHT[c.rarity!]).toBeGreaterThan(0);
+    }
+  });
+
+  it("spans multiple rarity tiers (some notably rarer than others)", () => {
+    const tiers = new Set(COSMETIC_ITEMS.map((c) => c.rarity));
+    expect(tiers.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("returns a copy, never a shared reference", () => {
+    const a = rollCosmetic(() => 0);
+    const b = rollCosmetic(() => 0);
+    expect(a).toEqual(b);
+    expect(a).not.toBe(b);
+  });
+
+  it("maps the random range onto items proportionally to weight", () => {
+    // rand -> 0 always lands on the first item; rand -> just under 1 lands
+    // on the last (the epic crown, with the smallest slice).
+    expect(rollCosmetic(() => 0).id).toBe(COSMETIC_ITEMS[0].id);
+    expect(rollCosmetic(() => 0.999999).id).toBe(
+      COSMETIC_ITEMS[COSMETIC_ITEMS.length - 1].id,
+    );
+    // over many draws, commons outnumber epics roughly by weight ratio
+    let common = 0;
+    let epic = 0;
+    for (let i = 0; i < 4000; i++) {
+      const r = rollCosmetic();
+      if (r.rarity === "common") common++;
+      if (r.rarity === "epic") epic++;
+    }
+    expect(common).toBeGreaterThan(epic * 3);
   });
 });

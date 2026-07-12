@@ -11,8 +11,12 @@ import {
   DEFAULT_TIER,
   ARMOR_PIECES,
   COSMETIC_ATTACH,
+  COSMETIC_MODEL_ATTACH,
+  resolveCosmeticAttach,
   type BoneLike,
 } from "./characterEquipment";
+import { COSMETIC_ITEMS } from "./items";
+import { PROPS } from "@workspace/asset-catalog";
 import type { InventoryItem } from "./gameTypes";
 
 const item = (over: Partial<InventoryItem>): InventoryItem => ({
@@ -165,6 +169,36 @@ describe("attachment specs", () => {
   it("covers every cosmetic slot with positive scale", () => {
     for (const spec of Object.values(COSMETIC_ATTACH)) {
       expect(spec.scale).toBeGreaterThan(0);
+    }
+  });
+
+  it("merges per-model overrides onto the slot default", () => {
+    const base = COSMETIC_ATTACH.hat;
+    const crown = resolveCosmeticAttach("hat", "crown");
+    expect(crown.point).toBe(base.point);
+    expect(crown.offset).toEqual(COSMETIC_MODEL_ATTACH.crown.offset);
+    // unknown models fall back to the untouched slot default
+    expect(resolveCosmeticAttach("hat", "nope")).toBe(base);
+    expect(resolveCosmeticAttach("back", "cape")).toBe(COSMETIC_ATTACH.back);
+  });
+
+  it("keeps every per-model override resolvable with positive scale", () => {
+    for (const key of Object.keys(COSMETIC_MODEL_ATTACH)) {
+      const spec = resolveCosmeticAttach("hat", key);
+      expect(spec.scale).toBeGreaterThan(0);
+      expect(spec.point).toBe("head");
+    }
+  });
+});
+
+describe("cosmetic item wiring", () => {
+  it("every cosmetic item's model exists in the PROPS catalog", () => {
+    const keys = new Set(PROPS.map((d) => d.key));
+    for (const c of COSMETIC_ITEMS) {
+      expect(c.model, `${c.id} model`).toBeTruthy();
+      expect(keys.has(c.model!), `${c.model} in PROPS`).toBe(true);
+      expect(c.kind).toBe("cosmetic");
+      expect(["hat", "back"]).toContain(c.cosmeticSlot);
     }
   });
 });

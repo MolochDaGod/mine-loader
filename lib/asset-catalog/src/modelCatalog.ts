@@ -140,9 +140,19 @@ export const PROPS: ModelDef[] = [
   // decorative weapon-rack display (merged spear pack, not a held weapon)
   { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2 },
   { key: "dungeon_potion", kind: "prop", format: "glb", dir: "props", file: "dungeon_potion.glb", targetHeight: 0.6 },
-  // cosmetic decor — no wearable system yet, so these are editor-placeable decor
+  // cosmetic wearables — rendered on the avatar rig when equipped (also
+  // editor-placeable as decor). Singles extracted from the hat packs by
+  // voxelcraft/scripts/extract_hats.mjs.
   { key: "pirate_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "pirate_hat.glb", targetHeight: 0.6 },
   { key: "cape", kind: "prop", format: "glb", dir: "cosmetics", file: "cape.glb", targetHeight: 1.6 },
+  { key: "crown", kind: "prop", format: "glb", dir: "cosmetics", file: "crown.glb", targetHeight: 0.4 },
+  // targetHeights picked so the width/depth land near the 0.5-unit head after
+  // height-normalisation (flat-brimmed hats need small heights or the brim blows up)
+  { key: "santa_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "santa_hat.glb", targetHeight: 0.35 },
+  { key: "straw_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "straw_hat.glb", targetHeight: 0.2 },
+  { key: "chef_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "chef_hat.glb", targetHeight: 0.55 },
+  { key: "miner_helmet", kind: "prop", format: "glb", dir: "cosmetics", file: "miner_helmet.glb", targetHeight: 0.3 },
+  { key: "traffic_cone", kind: "prop", format: "glb", dir: "cosmetics", file: "traffic_cone.glb", targetHeight: 0.6 },
   { key: "hats_pack_4", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_4.glb", targetHeight: 2 },
   { key: "hats_pack_5", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_5.glb", targetHeight: 2 },
 ];

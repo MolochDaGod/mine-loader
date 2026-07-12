@@ -68,13 +68,13 @@ import {
 import {
   ARMOR_PIECES,
   ARMOR_SLOTS,
-  COSMETIC_ATTACH,
   COSMETIC_SLOTS,
   HAND_GRIP,
   emptyEquipmentSummary,
   equipmentKey,
   findBone,
   normalizeEquipmentSummary,
+  resolveCosmeticAttach,
   styleWeaponKey,
   tierTint,
   type AttachPoint,
@@ -6310,7 +6310,7 @@ export class VoxelEngine {
     for (const slot of COSMETIC_SLOTS) {
       const mk = sum.cosmetics[slot];
       if (!mk) continue;
-      const spec = COSMETIC_ATTACH[slot];
+      const spec = resolveCosmeticAttach(slot, mk);
       this.attachModelToBone(
         root,
         rig.token,

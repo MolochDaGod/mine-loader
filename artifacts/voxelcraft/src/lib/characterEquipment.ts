@@ -225,6 +225,38 @@ export const COSMETIC_ATTACH: Record<CosmeticSlot, CosmeticAttachSpec> = {
   back: { point: "chest", offset: [0, 0.3, -0.24], scale: 0.9, rotDeg: [0, 180, 0] },
 };
 
+/** Per-model tweaks layered over the slot default — fitted headgear sits
+ *  lower than perched hats, the crown rests on the brow, etc. Same
+ *  REASONED-NOT-VISUALLY-VERIFIED caveat as HAND_GRIP: tune here only. */
+export const COSMETIC_MODEL_ATTACH: Record<
+  string,
+  Partial<CosmeticAttachSpec>
+> = {
+  // open ring resting on the brow, not floating above the head
+  crown: { offset: [0, 0.3, 0] },
+  // fitted helmet wraps the skull — sits a touch lower
+  miner_helmet: { offset: [0, 0.32, 0] },
+  // flat wide brim rests right at the crown of the head
+  straw_hat: { offset: [0, 0.42, 0] },
+  // tall toque perched high
+  chef_hat: { offset: [0, 0.42, 0] },
+  // floppy point — perched like the pirate hat
+  santa_hat: { offset: [0, 0.4, 0] },
+  // gag item jammed straight down over the head
+  traffic_cone: { offset: [0, 0.34, 0] },
+};
+
+/** Final attach spec for a cosmetic model in a slot: slot default merged with
+ *  any per-model override. */
+export function resolveCosmeticAttach(
+  slot: CosmeticSlot,
+  modelKey: string,
+): CosmeticAttachSpec {
+  const base = COSMETIC_ATTACH[slot];
+  const over = COSMETIC_MODEL_ATTACH[modelKey];
+  return over ? { ...base, ...over } : base;
+}
+
 /** Grip transform for a weapon model attached to an NPC/avatar right hand.
  *  Weapon models are normalized vertical with the grip at their origin; the
  *  Mixamo hand bone's +Y runs from wrist toward fingers. These constants are
