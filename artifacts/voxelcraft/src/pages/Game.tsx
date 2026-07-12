@@ -42,6 +42,7 @@ import {
 import { hotbarSlotForToken, inputLabel } from "@/lib/keybindings";
 import type {
   EditorTool,
+  SceneDoc,
   SceneObject,
   TriggerObject,
 } from "@/lib/editorTypes";
@@ -62,6 +63,23 @@ function todClock(tod: number) {
   if (tod < 7) return "🌅";
   if (tod < 17) return "☀️";
   return "🌇";
+}
+
+/** Signature of a scene's authored content (everything the scene relay carries
+ *  except block edits). Used both to decide when the host re-broadcasts and to
+ *  PRIME the last-relayed signature when adopting a remote scene, so a joiner's
+ *  commit of an adopted scene never echoes the identical payload back to the
+ *  network (which would force a redundant authored rebuild on every peer). */
+function sceneSigOf(s: SceneDoc): string {
+  return JSON.stringify({
+    props: s.props,
+    npcs: s.npcs,
+    colliders: s.colliders,
+    triggers: s.triggers,
+    paths: s.paths,
+    spawn: s.spawn ?? null,
+    custom: s.custom ?? null,
+  });
 }
 
 export default function Game() {
@@ -214,6 +232,9 @@ export default function Game() {
       // adopt the host's shared world: persist params+scene, then regenerate.
       // `isUpdate` means the host changed the world after we joined (re-sync).
       liveScene.current = snap.scene;
+      // prime the relay signature so committing the adopted scene doesn't echo
+      // the identical payload back to the network.
+      lastSceneSig.current = sceneSigOf(snap.scene);
       flushWorld(
         { seed: snap.seed, chunkIdx: snap.chunkIdx, tod: snap.tod },
         snap.scene,
@@ -238,6 +259,9 @@ export default function Game() {
       // spawn) — apply it live on top of our terrain without a full reload.
       const eng = canvasRef.current?.engine;
       if (!eng) return;
+      // prime the relay signature so committing this adopted scene doesn't
+      // echo the identical payload back to the network.
+      lastSceneSig.current = sceneSigOf(s);
       eng.applyRemoteScene(s);
     },
   });
@@ -303,6 +327,9 @@ export default function Game() {
     onAdoptWorld: (snap, isUpdate) => {
       const s = normalizeScene(snap.scene);
       liveScene.current = s;
+      // prime the relay signature so committing the adopted scene doesn't echo
+      // the identical payload back to the shared-world server.
+      lastSceneSig.current = sceneSigOf(s);
       flushWorld(
         { seed: snap.seed, chunkIdx: snap.chunkIdx, tod: snap.tod },
         s,
@@ -323,7 +350,11 @@ export default function Game() {
       );
     },
     onAdoptScene: (s) => {
-      canvasRef.current?.engine?.applyRemoteScene(normalizeScene(s));
+      const n = normalizeScene(s);
+      // prime the relay signature so committing this adopted scene doesn't
+      // echo the identical payload back to the shared-world server.
+      lastSceneSig.current = sceneSigOf(n);
+      canvasRef.current?.engine?.applyRemoteScene(n);
     },
     onRestoreProgress: applyWorldProgress,
     getProgress: buildWorldProgress,
@@ -623,15 +654,7 @@ export default function Game() {
           // Only re-broadcast when the authored content actually changed so a
           // stream of block edits doesn't keep rebuilding authored entities on
           // joiners.
-          const sig = JSON.stringify({
-            props: s.props,
-            npcs: s.npcs,
-            colliders: s.colliders,
-            triggers: s.triggers,
-            paths: s.paths,
-            spawn: s.spawn ?? null,
-            custom: s.custom ?? null,
-          });
+          const sig = sceneSigOf(s);
           if (sig !== lastSceneSig.current) {
             lastSceneSig.current = sig;
             coop.relayScene(s);

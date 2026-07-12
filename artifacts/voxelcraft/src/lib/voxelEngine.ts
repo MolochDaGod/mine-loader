@@ -5994,7 +5994,18 @@ export class VoxelEngine {
       if (this.onSelect) this.onSelect(null);
     }
     this.rebuildGizmos();
-    void this.respawnAuthored();
+    void this.respawnAuthored().then(() => {
+      // Mid-Play, the respawn above detached every authored node the live foe
+      // list referenced, so rebuild the authored tail of `foes` against the new
+      // nodes — joiners see the host's custom foes with authored stats without
+      // re-entering Play — and re-apply the scene's active movement preset so a
+      // host toggle reaches playing joiners live. Procedural patrol foes keep
+      // their state and list position (index order matters for foe snapshots).
+      if (this.mode !== "play") return;
+      this.movement = resolveMovement(this.scene_?.custom);
+      this.foes = this.foes.filter((f) => !f.authored);
+      this.spawnAuthoredFoes();
+    });
     this.commitScene();
   }
 
@@ -7499,8 +7510,16 @@ export class VoxelEngine {
         this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy", p.fixedY),
       );
     }
-    // authored enemy / boss NPCs become hostile foes too; a linked Creator foe
-    // def (scene.custom.foes) overrides the hardcoded stats + adds loot.
+    this.spawnAuthoredFoes();
+  }
+
+  /** Append authored enemy / boss NPCs to the live foe list; a linked Creator
+   *  foe def (scene.custom.foes) overrides the hardcoded stats + adds loot.
+   *  Split out of buildFoes so a remote scene update can rebuild JUST the
+   *  authored tail mid-Play (procedural patrol foes keep their state, and the
+   *  foe-list index order — patrols first, authored after — stays identical to
+   *  a fresh buildFoes, which co-op foe snapshots rely on). */
+  private spawnAuthoredFoes() {
     if (this.scene_) {
       const defs = this.scene_.custom?.foes ?? [];
       for (const n of this.scene_.npcs) {

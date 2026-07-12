@@ -176,6 +176,66 @@ describe("WorldRoom message relay", () => {
     expect(room.takeDirtyScene()).toBeNull();
   });
 
+  it("relays Creator custom content (foes/missions/movement) intact and serves it to late joiners", () => {
+    // The shape mirrors SceneDoc.custom on the client: authored foe stats,
+    // missions, and the active movement preset must survive the relay AND the
+    // welcome snapshot verbatim — the joiner engine applies them as-is.
+    const custom = {
+      foes: [
+        {
+          id: "f1",
+          name: "Magma Tyrant",
+          isBoss: true,
+          hp: 900,
+          speed: 4.5,
+          dmg: 22,
+          aggro: 40,
+          reach: 3,
+          windup: 0.6,
+          maxStage: 3,
+          aoeRadius: 5,
+          style: "hammer",
+          loot: [{ id: "obsidian", count: 3 }],
+        },
+      ],
+      missions: [
+        {
+          id: "m1",
+          title: "Slay the Tyrant",
+          kind: "kill",
+          targetId: "f1",
+          count: 1,
+          rewardXp: 250,
+        },
+      ],
+      movement: [{ id: "p1", name: "Low-G", gravity: 12, jump: 14, speed: 8 }],
+      activeMovementId: "p1",
+    };
+    room.handleMessage(a, {
+      t: "scene",
+      scene: {
+        props: [],
+        npcs: [{ id: "n1", behavior: "boss", customFoeId: "f1" }],
+        custom,
+        blockEdits: [],
+      },
+    });
+    // relayed to the other connected player with custom intact
+    const relayed = b.last("scene")!.scene as Record<string, unknown>;
+    expect(relayed.custom).toEqual(custom);
+    expect(relayed.npcs).toEqual([
+      { id: "n1", behavior: "boss", customFoeId: "f1" },
+    ]);
+    // a late joiner's welcome snapshot carries the same custom content
+    const c = new FakeConn("connC", "playerC", "Cara", 3000);
+    room.addPlayer(c, null);
+    const snap = c.last("welcome")!.world.scene as Record<string, unknown>;
+    expect(snap.custom).toEqual(custom);
+    // and the persisted (dirty) scene keeps it too
+    const dirty = room.takeDirtyScene()! as Record<string, unknown>;
+    expect(dirty.custom).toEqual(custom);
+  });
+
   it("updates world meta (tod) and marks it dirty", () => {
     room.handleMessage(a, { t: "wmeta", tod: 18 });
     expect(b.last("wmeta")).toEqual({ t: "wmeta", tod: 18 });

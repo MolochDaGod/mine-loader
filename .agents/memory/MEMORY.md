@@ -26,3 +26,4 @@
 - [API runtime spine](voxel-runtime-spine.md) — in-process event bus + in-memory job worker (AI jobs) + lifecycle; shutdown order scheduler→jobs→world-flush→http MUST keep world flush before exit.
 - [Team / allies](voxel-team-allies.md) — friendly combat NPCs; pure role brain (allyRoles) + foe-mirrored agent; ride MapSpec.allies; foes can damage allies; peers render idle.
 - [Public asset distribution API](voxel-asset-distribution-api.md) — read-only /api/assets (list/single/manifest/zip-pack/license); model catalogs moved to @workspace/asset-catalog lib; regenerate asset sizes; namespace rate-limit buckets.
+- [Custom content in multiplayer](voxel-custom-mp.md) — custom-driven play state must apply in BOTH enterPlay and applyRemoteScene; scene adoption must prime lastSceneSig or joiners echo the scene back.
