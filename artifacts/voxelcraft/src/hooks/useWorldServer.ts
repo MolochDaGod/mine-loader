@@ -16,6 +16,7 @@ import type {
   CoopHit,
 } from "@/lib/voxelEngine";
 import type { SceneDoc } from "@/lib/editorTypes";
+import { logNetEquip } from "@/lib/characterEquipment";
 
 /** Transform + foe-snapshot broadcast rate (matches the P2P co-op cadence). */
 const STATE_HZ = 15;
@@ -184,6 +185,7 @@ export function useWorldServer(
           setPeers((p) => ({ ...p, [id]: name }));
         },
         onState: (id, p) => {
+          logNetEquip(id, p.held, p.eq);
           optsRef.current.getEngine()?.setRemoteState(id, p);
         },
         onBlock: (b) => {

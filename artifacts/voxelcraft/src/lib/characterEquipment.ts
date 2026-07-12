@@ -116,6 +116,45 @@ export function equipmentKey(raw: unknown, held: string | null): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Dev observability                                                   */
+/* ------------------------------------------------------------------ */
+
+const lastNetEqKey = new Map<string, string>();
+
+/** True when equipment-sync debug logging is enabled: dev builds, or any build
+ *  with localStorage "voxelrealms.debug.eq" set to "1" (opt-in; NODE_ENV=
+ *  production in the host env makes import.meta.env.DEV false even under the
+ *  Vite dev server, so the flag is the reliable switch). */
+export function eqDebugEnabled(): boolean {
+  if (import.meta.env.DEV) return true;
+  try {
+    return globalThis.localStorage?.getItem("voxelrealms.debug.eq") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Dev-only: log a remote peer's held/equipment payload at the network
+ *  boundary whenever it changes. Fires even when the 3D engine failed to
+ *  boot (no WebGL), so headless clients can still verify gear propagation. */
+export function logNetEquip(
+  id: string,
+  held: string | null | undefined,
+  eq: unknown,
+): void {
+  if (!eqDebugEnabled()) return;
+  const key = equipmentKey(eq, held ?? null);
+  if (lastNetEqKey.get(id) === key) return;
+  lastNetEqKey.set(id, key);
+  const line = `[eq-net] peer ${id} held=${held ?? "none"} eq=${JSON.stringify(eq ?? null)}`;
+  console.log(line);
+  const w = globalThis as { __eqNetLog?: string[] };
+  w.__eqNetLog = w.__eqNetLog ?? [];
+  w.__eqNetLog.push(line);
+  if (w.__eqNetLog.length > 50) w.__eqNetLog.shift();
+}
+
+/* ------------------------------------------------------------------ */
 /* NPC weapon-by-style                                                 */
 /* ------------------------------------------------------------------ */
 

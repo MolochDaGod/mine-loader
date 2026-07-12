@@ -14,6 +14,7 @@ import type {
   CoopHit,
 } from "@/lib/voxelEngine";
 import { emptyScene, type SceneDoc } from "@/lib/editorTypes";
+import { logNetEquip } from "@/lib/characterEquipment";
 
 const STATE_HZ = 15; // transform + foe-snapshot broadcast rate
 
@@ -162,6 +163,7 @@ export function useCoop(opts: UseCoopOptions): UseCoopApi {
               setPeers((p) => ({ ...p, [id]: name }));
             },
             onState: (id, s) => {
+              logNetEquip(id, s.held, s.eq);
               optsRef.current.getEngine()?.setRemoteState(id, s);
             },
             onBlock: (_id, b) => {

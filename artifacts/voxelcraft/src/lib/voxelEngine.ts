@@ -73,6 +73,7 @@ import {
   COSMETIC_SLOTS,
   HAND_GRIP,
   emptyEquipmentSummary,
+  eqDebugEnabled,
   equipmentKey,
   findBone,
   normalizeEquipmentSummary,
@@ -6337,10 +6338,10 @@ export class VoxelEngine {
     root: THREE.Object3D,
     rawEq: unknown,
     held: string | null,
-  ) {
+  ): boolean {
     const key = equipmentKey(rawEq ?? null, held);
     let rig = this.equipRigs.get(root);
-    if (rig && rig.key === key) return;
+    if (rig && rig.key === key) return false;
     if (!rig) {
       rig = { objs: [], key: "", token: 0 };
       this.equipRigs.set(root, rig);
@@ -6418,6 +6419,17 @@ export class VoxelEngine {
         spec.scale,
       );
     }
+    return true;
+  }
+
+  /** Dev-only observability: log when a REMOTE peer's visual equipment set
+   *  actually changes, so live multiplayer checks can assert gear propagation
+   *  from the browser console. No-op in production builds. */
+  private logRemoteEquip(id: string, s: RemotePlayerState): void {
+    if (!eqDebugEnabled()) return;
+    console.info(
+      `[eq] remote ${id} held=${s.held ?? "none"} eq=${JSON.stringify(s.eq ?? null)}`,
+    );
   }
 
   /** Async: load a catalog model (weapon/cosmetic) and hang its clone off a
@@ -6741,7 +6753,8 @@ export class VoxelEngine {
     animator?.forceBase("Idle");
     // reflect the peer's held weapon + armor + cosmetics (after tint — the
     // tint pass replaces all mesh materials, which would repaint attachments)
-    this.applyEquipmentTo(inst.holder, s.eq ?? null, s.held);
+    if (this.applyEquipmentTo(inst.holder, s.eq ?? null, s.held))
+      this.logRemoteEquip(id, s);
     this.remoteAvatars.set(id, {
       holder: inst.holder,
       animator,
@@ -6771,7 +6784,8 @@ export class VoxelEngine {
       }
       // keep visual equipment in sync with the latest received state (cheap:
       // no-ops via the per-rig key check unless something actually changed)
-      this.applyEquipmentTo(r.holder, s.eq ?? null, s.held);
+      if (this.applyEquipmentTo(r.holder, s.eq ?? null, s.held))
+        this.logRemoteEquip(id, s);
       r.cur.x += (s.x - r.cur.x) * k;
       r.cur.y += (s.y - r.cur.y) * k;
       r.cur.z += (s.z - r.cur.z) * k;
