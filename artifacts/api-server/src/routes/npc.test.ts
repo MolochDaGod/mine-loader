@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import express, { type Express } from "express";
 import request from "supertest";
+import { CHARACTERS } from "@workspace/asset-catalog";
 
 // Mock the AI integration so tests never hit the real Anthropic API. The route
 // imports `anthropic` from this package and calls `anthropic.messages.create`.
@@ -232,14 +233,17 @@ describe("POST /api/npc/villager", () => {
     });
     const res = await postVillager({ description: "x", villageCount: 3 });
     expect(res.status).toBe(200);
-    expect([
+    const validModels = [
       "villager0",
       "villager1",
       "villager2",
       "villager3",
       "villager4",
       "villager5",
-    ]).toContain(res.body.villager.model);
+      ...CHARACTERS.filter((d) => d.dir.startsWith("tvs/")).map((d) => d.key),
+    ];
+    expect(validModels).toContain(res.body.villager.model);
+    expect(res.body.villager.model).not.toBe("../../etc/passwd");
     expect(res.body.villager.homeVillage).toBeLessThanOrEqual(2);
     expect(res.body.villager.personality.length).toBeLessThanOrEqual(500);
   });

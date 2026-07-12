@@ -27,7 +27,10 @@ export interface VillagerEntry {
   enabled: boolean;
 }
 
-/** The six villager visual variants that exist in the model catalog. */
+/** Villager visual variants that exist in the model catalog. villager0..5 are
+ *  the classic tinted box_hero rigs; the rest are TVS pack characters —
+ *  self-animated, self-textured GLBs (the engine spawns the real model and
+ *  skips material tinting; the tint below is UI color-coding only). */
 export const VILLAGER_MODELS = [
   "villager0",
   "villager1",
@@ -35,6 +38,51 @@ export const VILLAGER_MODELS = [
   "villager3",
   "villager4",
   "villager5",
+  // TVS Village
+  "village_barmaid",
+  "village_butcher",
+  "village_chef",
+  "village_jeweller",
+  "village_market_woman",
+  "village_old_man",
+  "village_old_woman",
+  "village_pub_landlord",
+  "village_young_man",
+  "village_young_woman",
+  // TVS Farm
+  "farm_farmer",
+  "farm_daughter",
+  "farm_hand",
+  // TVS Knights
+  "knight_archer",
+  "knight_captain",
+  "knight_champion",
+  "knight_commander",
+  "knight",
+  "knight_helm_down",
+  // TVS Palace
+  "palace_guard",
+  "king",
+  "prince",
+  "princess",
+  "queen",
+  // TVS Cathedral
+  "crusader",
+  "monk",
+  "nun",
+  "priest",
+  // TVS Wizards
+  "master_witch",
+  "master_wizard",
+  "warlock",
+  "witch",
+  "wizard",
+  // TVS Rangers
+  "ranger_captain",
+  "ranger_hooded",
+  "ranger_hooded_stubble",
+  "ranger_longhair",
+  "ranger_longhair_beard",
 ] as const;
 
 /** Per-variant tint (hex) so roster villagers are visually distinct in-world
@@ -48,8 +96,52 @@ export const VILLAGER_MODEL_TINTS: Record<string, number> = {
   villager5: 0xe74c3c,
 };
 
+/** UI accent color per TVS pack (portraits, list badges). TVS models keep
+ *  their own textures in-world, so these are never applied as material tints. */
+const TVS_PACK_UI_TINTS: [RegExp, number][] = [
+  [/^village_/, 0xd98e4a],
+  [/^farm_/, 0x7cb342],
+  [/^(knight|palace_guard)/, 0x8899b3],
+  [/^(king|prince|princess|queen)$/, 0xd4af37],
+  [/^(crusader|monk|nun|priest)$/, 0xc0b283],
+  [/^(master_|warlock|witch|wizard)/, 0x7e57c2],
+  [/^ranger_/, 0x33691e],
+];
+
+export function isTvsVillagerModel(model: string): boolean {
+  return (
+    VILLAGER_MODELS.includes(model as (typeof VILLAGER_MODELS)[number]) &&
+    !(model in VILLAGER_MODEL_TINTS)
+  );
+}
+
+/** Human-readable picker label, e.g. "village_barmaid" → "Barmaid (Village)". */
+export function villagerModelLabel(model: string): string {
+  const classic = /^villager(\d)$/.exec(model);
+  if (classic) return `Villager ${Number(classic[1]) + 1}`;
+  const packs: [RegExp, string][] = [
+    [/^village_/, "Village"],
+    [/^farm_/, "Farm"],
+    [/^(knight)/, "Knights"],
+    [/^(palace_guard|king|prince|princess|queen)$/, "Palace"],
+    [/^(crusader|monk|nun|priest)$/, "Cathedral"],
+    [/^(master_|warlock|witch|wizard)/, "Wizards"],
+    [/^ranger_/, "Rangers"],
+  ];
+  const pack = packs.find(([re]) => re.test(model))?.[1];
+  const name = model
+    .replace(/^(village|farm|ranger)_/, "")
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+  return pack ? `${name} (${pack})` : name;
+}
+
 export function villagerColor(model: string): string {
-  const tint = VILLAGER_MODEL_TINTS[model] ?? 0x9aa0a6;
+  const tint =
+    VILLAGER_MODEL_TINTS[model] ??
+    TVS_PACK_UI_TINTS.find(([re]) => re.test(model))?.[1] ??
+    0x9aa0a6;
   return `#${tint.toString(16).padStart(6, "0")}`;
 }
 

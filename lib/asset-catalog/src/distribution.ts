@@ -78,16 +78,25 @@ function modelToSource(def: ModelDef, kind: AssetKind, category: AssetCategory):
 }
 
 /**
+ * Third-party licensed packs (The Voxel Store, itch.io) are fully usable
+ * IN-GAME but must not be redistributed as raw files through the public
+ * asset API — their store license grants game use, not asset resale.
+ */
+function isDistributable(def: ModelDef): boolean {
+  return !def.dir.startsWith("tvs/");
+}
+
+/**
  * Every distributable model/tool/weapon asset as `AssetSource` rows. Blocks are
  * NOT here (they come from the DB); the api-server merges both streams.
  */
 export function listModelAssetSources(): AssetSource[] {
   return [
-    ...CHARACTERS.map((d) => modelToSource(d, "model", "character")),
-    ...CREATURES.map((d) => modelToSource(d, "model", "creature")),
-    ...PROPS.map((d) => modelToSource(d, "model", "prop")),
-    ...ANIMALS.map((d) => modelToSource(d, "model", "animal")),
-    ...TOOLS.map((d) => modelToSource(d, "tool", "tool")),
-    ...WEAPONS.map((d) => modelToSource(d, "tool", "weapon")),
+    ...CHARACTERS.filter(isDistributable).map((d) => modelToSource(d, "model", "character")),
+    ...CREATURES.filter(isDistributable).map((d) => modelToSource(d, "model", "creature")),
+    ...PROPS.filter(isDistributable).map((d) => modelToSource(d, "model", "prop")),
+    ...ANIMALS.filter(isDistributable).map((d) => modelToSource(d, "model", "animal")),
+    ...TOOLS.filter(isDistributable).map((d) => modelToSource(d, "tool", "tool")),
+    ...WEAPONS.filter(isDistributable).map((d) => modelToSource(d, "tool", "weapon")),
   ];
 }

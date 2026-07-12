@@ -5,6 +5,7 @@ import {
   GenerateVillagerBody,
   GenerateVillagerResponse,
 } from "@workspace/api-zod";
+import { CHARACTERS } from "@workspace/asset-catalog";
 import { runCompletion } from "../ai/aiService";
 import { bus } from "../runtime/eventBus";
 import { createRateLimiter } from "../lib/rateLimit";
@@ -164,8 +165,10 @@ router.post("/npc/chat", async (req, res) => {
 // malformed or hostile model reply can never reach the client unclamped.
 // ---------------------------------------------------------------------------
 
-/** The six visual variants the game can actually render (keep in sync with
- *  VILLAGER_MODELS in the voxelcraft villagers module). */
+/** The visual variants the game can actually render (keep in sync with
+ *  VILLAGER_MODELS in the voxelcraft villagers module): the six classic
+ *  tinted rigs plus every TVS pack character, derived from the shared
+ *  asset catalog so new pack characters can't drift out of sync. */
 const VILLAGER_MODELS = [
   "villager0",
   "villager1",
@@ -173,6 +176,7 @@ const VILLAGER_MODELS = [
   "villager3",
   "villager4",
   "villager5",
+  ...CHARACTERS.filter((d) => d.dir.startsWith("tvs/")).map((d) => d.key),
 ];
 
 const generateLimited = createRateLimiter(10, 60_000);
@@ -191,7 +195,7 @@ function buildVillagerSystemPrompt(villageCount: number): string {
     '- "personality": a second-person system prompt seed ("You are ..."), 1-3 sentences describing how they speak and behave, max 500 chars.',
     '- "greeting": the first line they say to the player, in character, max 200 chars.',
     '- "emoji": ONE emoji that fits the character.',
-    `- "model": one of ${VILLAGER_MODELS.join(", ")} — pick the variant that best fits (0 warm/orange, 1 purple/mystic, 2 green/outdoorsy, 3 blue/scholarly, 4 gold/merchant, 5 red/fiery).`,
+    `- "model": one of ${VILLAGER_MODELS.join(", ")} — pick the look that best fits the character. villager0-5 are generic colored townsfolk (0 warm/orange, 1 purple/mystic, 2 green/outdoorsy, 3 blue/scholarly, 4 gold/merchant, 5 red/fiery); the rest are themed medieval characters (village_* townsfolk, farm_* farmers, knight* soldiers, palace/royalty, clergy, wizards & witches, ranger_* woodsfolk) — prefer a themed model when the description matches one.`,
     `- "homeVillage": an integer from 0 to ${Math.max(0, villageCount - 1)} — which village they live in (pick one that fits, or 0).`,
     "",
     "Stay family-friendly. Match the requested vibe closely.",

@@ -13,6 +13,7 @@ import {
   resolveRoster,
   villageName,
   villagerColor,
+  villagerModelLabel,
   type VillagerEntry,
 } from "@/lib/villagers";
 import { useGame } from "@/hooks/useGame";
@@ -273,9 +274,9 @@ export function NpcChat({ villagers, villageCount, onChange }: NpcChatProps) {
               data-testid="select-villager-model"
               className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:border-ring"
             >
-              {VILLAGER_MODELS.map((m, i) => (
+              {VILLAGER_MODELS.map((m) => (
                 <option key={m} value={m}>
-                  Villager {i + 1}
+                  {villagerModelLabel(m)}
                 </option>
               ))}
             </select>

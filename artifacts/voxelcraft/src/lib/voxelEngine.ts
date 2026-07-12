@@ -27,6 +27,7 @@ import {
   rosterForVillage,
   fillerVillagerCount,
   VILLAGER_MODEL_TINTS,
+  isTvsVillagerModel,
   type VillagerEntry,
 } from "./villagers";
 import {
@@ -4290,10 +4291,18 @@ export class VoxelEngine {
         if (hostile && !content.enemies) return;
         if (!hostile && !content.villagers) return;
       }
-      // All in-world humanoids now use the rigged, animated box_hero mesh; the
-      // requested key only selects the role tint + attack style.
-      const def = defByKey("box_hero");
-      const t = tmpl.get("box_hero");
+      // All in-world humanoids use the rigged, animated box_hero mesh (the
+      // requested key only selects the role tint + attack style) — EXCEPT
+      // roster villagers whose variant is a TVS pack character: those are
+      // self-animated, self-textured GLBs, so spawn the real model untinted.
+      const tvsDef =
+        rosterEntry && isTvsVillagerModel(rosterEntry.model)
+          ? defByKey(rosterEntry.model)
+          : undefined;
+      const tvsT = tvsDef ? tmpl.get(tvsDef.key) : undefined;
+      const useTvs = !!(tvsDef && tvsT && tvsT.animations.length > 0);
+      const def = useTvs ? tvsDef : defByKey("box_hero");
+      const t = useTvs ? tvsT : tmpl.get("box_hero");
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
@@ -4309,13 +4318,18 @@ export class VoxelEngine {
       const role: HumanoidRole =
         key === "zombie" ? "zombie" : key === "hero" ? "hero" : "villager";
       const model = inst.holder.children[0];
-      if (model) model.rotation.y += HUMANOID_FACE_YAW;
+      // HUMANOID_FACE_YAW is a box_hero-rig constant; TVS GLBs are baked
+      // facing-as-authored (same convention as editor-placed NPCs).
+      if (model && !useTvs) model.rotation.y += HUMANOID_FACE_YAW;
       // Roster villagers tint by their visual variant (distinct tint-cache key
-      // per variant so cached materials never collide across tints).
+      // per variant so cached materials never collide across tints). TVS
+      // models keep their own baked textures — never material-tint them.
       if (rosterEntry) {
-        const tint =
-          VILLAGER_MODEL_TINTS[rosterEntry.model] ?? ROLE_TINT[role];
-        this.tintHumanoid(inst.holder, "villager:" + rosterEntry.model, tint);
+        if (!useTvs) {
+          const tint =
+            VILLAGER_MODEL_TINTS[rosterEntry.model] ?? ROLE_TINT[role];
+          this.tintHumanoid(inst.holder, "villager:" + rosterEntry.model, tint);
+        }
         const { sprite, tex, mat } = this.makeNameSprite(rosterEntry.name);
         sprite.position.set(0, 2.6, 0);
         inst.holder.add(sprite);
@@ -4333,7 +4347,9 @@ export class VoxelEngine {
       const style = ROLE_STYLE[role];
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
-      this.attachStyleWeapon(inst.holder, style);
+      // style weapons attach to box_hero hand bones; TVS rigs have their own
+      // bone names (and authored props baked in), so skip them there.
+      if (!useTvs) this.attachStyleWeapon(inst.holder, style);
       if (patrol)
         this.patrols.push({
           holder: inst.holder,

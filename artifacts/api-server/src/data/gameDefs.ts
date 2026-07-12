@@ -119,14 +119,15 @@ const CATEGORIES: RawCategory[] = [
         icon: "🏗️",
         summary: "A growing library of premium GLB builds, stations, and decor you place from the editor.",
         details:
-          "Beyond the procedural scatter, the editor's prop palette carries a curated set of meshopt-compressed GLB models that you drop in by hand. Hero structures are full landmark builds (Forest Villa, Wood Shop & Mill, Pyramid, Survival House, Taiga House, a multi-house cluster, a Water Taiga Village, a block-assets set, and an Australia-edition model set). Crafting stations include a Medieval Blast Furnace plus a second animated-texture furnace version, an Antique Loom, a Dwarven Steampunk Minecart, a Campfire, and a Torch. Decor adds a spear-rack display, a dungeon potion, and a cosmetic set (Pirate Hat, Cape, and two hat mini-packs) — the cosmetics are placeable decor today since there is no character wear-slot system yet.",
+          "Beyond the procedural scatter, the editor's prop palette carries a curated set of meshopt-compressed GLB models that you drop in by hand. Hero structures are full landmark builds (Forest Villa, Wood Shop & Mill, Pyramid, Survival House, Taiga House, a multi-house cluster, a Water Taiga Village, a block-assets set, and an Australia-edition model set). Crafting stations include a Medieval Blast Furnace plus a second animated-texture furnace version, an Antique Loom, a Dwarven Steampunk Minecart, a Campfire, and a Torch. Decor adds a spear-rack display, a dungeon potion, and a cosmetic set (Pirate Hat, Cape, and two hat mini-packs) — the cosmetics are placeable decor today since there is no character wear-slot system yet. The Voxel Store medieval packs add ~100 more: whole buildings (inn, church, cathedral, windmill, farm house, wizard tower, palace walls & towers), village clutter (market stalls, carts, wells, lampposts, fences, barrels, crates), farm gear, and wizard/cathedral set-dressing.",
         properties: [
           { label: "Hero builds", value: "Forest Villa, Wood Shop, Pyramid, Survival/Taiga House, Houses, Water Taiga Village, Australia set" },
           { label: "Stations", value: "Blast Furnace (×2: medieval + animated), Loom, Minecart, Campfire, Torch" },
           { label: "Decor / cosmetics", value: "Spear rack, Dungeon Potion, Pirate Hat, Cape, Hat packs 4 & 5" },
+          { label: "Voxel Store packs", value: "Village, Knights, Farm, Palace, Cathedral, Wizards, Rangers — buildings, clutter & set-dressing" },
           { label: "Placement", value: "Editor prop palette (hand-placed, not auto-scattered)" },
         ],
-        tags: ["structures", "stations", "props", "cosmetics", "editor"],
+        tags: ["structures", "stations", "props", "cosmetics", "editor", "voxel-store"],
       },
       {
         id: "tile-streaming",
@@ -354,6 +355,20 @@ const CATEGORIES: RawCategory[] = [
           { label: "Damage", value: "22" },
         ],
         tags: ["weapon", "melee"],
+      },
+      {
+        id: "medieval-arsenal",
+        name: "Medieval Arsenal",
+        icon: "⚔️",
+        summary: "34 Voxel Store medieval weapon models for foes and set-dressing.",
+        details:
+          "The Voxel Store packs contribute a 34-piece medieval arsenal — knight swords, greatswords, axes, maces, spears, bows, crossbows, shields and banners, ranger bows and daggers, wizard staffs and wands, and palace ceremonial pieces. In the Creator, any of them can be put in a custom foe's hand as its held weapon; they are also placeable from the editor palette. (Licensed pack content — used in-game only, not redistributed via the public asset API.)",
+        properties: [
+          { label: "Count", value: "34 models across 7 packs" },
+          { label: "Foe hands", value: "Creator custom-foe Held Weapon picker" },
+          { label: "Placement", value: "Editor palette" },
+        ],
+        tags: ["weapon", "voxel-store", "creator"],
       },
       {
         id: "crossbow",
@@ -1135,12 +1150,13 @@ const CATEGORIES: RawCategory[] = [
         icon: "🧑‍🌾",
         summary: "Friendly humanoids that idle in villages and offer chat/quests.",
         details:
-          "Villagers populate village zones, stay on their Idle base in view mode, and back the five AI chat personalities that hand out quests.",
+          "Villagers populate village zones, stay on their Idle base in view mode, and back the five AI chat personalities that hand out quests. Beyond the six classic tinted variants, the roster now offers 38 fully-textured medieval character looks from the Voxel Store packs — Village townsfolk (barmaid, butcher, chef, jeweller, pub landlord and more), Farm folk, Knights (archer, captain, champion, commander), Palace royalty (king, queen, prince, princess, guard), Cathedral clergy (priest, monk, nun, crusader), Wizards & witches, and hooded Rangers. Pack characters are self-animated GLBs with their own idle/walk/sit and role clips (bartering, praying, spellcasting, command).",
         properties: [
           { label: "Behavior", value: "Idle in villages" },
           { label: "Role", value: "AI chat + quests" },
+          { label: "Looks", value: "6 classic tints + 38 Voxel Store characters (7 medieval packs)" },
         ],
-        tags: ["npc", "friendly"],
+        tags: ["npc", "friendly", "voxel-store"],
       },
       {
         id: "enemies",
@@ -1174,13 +1190,14 @@ const CATEGORIES: RawCategory[] = [
         icon: "🐑",
         summary: "Animated animals placed by biome that walk and idle.",
         details:
-          "Wildlife roams by biome: villages have pets/livestock, plains graze (now joined by sprinting cheetahs and roaming rhinos), forests hold wolves/raccoons and perched owls, and beaches host basking crocodiles. Each is a skinned GLB that walks and idles on its own clips and can also be placed from the editor.",
+          "Wildlife roams by biome: villages have pets/livestock, plains graze (now joined by sprinting cheetahs and roaming rhinos), forests hold wolves/raccoons and perched owls, and beaches host basking crocodiles. The Voxel Store Farm pack adds a barnyard set — bull, cow, goat, pig, sheep, duck, goose, corgi, and mouse — each a self-animated GLB in the same wander system. All are skinned GLBs that walk and idle on their own clips and can also be placed from the editor.",
         properties: [
           { label: "Domestic", value: "Cat, Dog, Pig, Sheep, Horse, Chicken, Chick" },
+          { label: "Farm pack", value: "Bull, Cow, Goat, Pig, Sheep, Duck, Goose, Corgi, Mouse" },
           { label: "Wild", value: "Wolf, Raccoon, Cheetah, Rhino, Crocodile, Owl" },
           { label: "Behavior", value: "Idle ↔ walk wander within a home radius" },
         ],
-        tags: ["animal", "wildlife"],
+        tags: ["animal", "wildlife", "voxel-store"],
       },
       {
         id: "creatures",
