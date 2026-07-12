@@ -259,9 +259,11 @@ export interface CosmeticAttachSpec {
 
 export const COSMETIC_ATTACH: Record<CosmeticSlot, CosmeticAttachSpec> = {
   // hat sits on top of the head bone (which starts at the neck)
-  hat: { point: "head", offset: [0, 0.38, 0], scale: 1.0, rotDeg: [0, 0, 0] },
-  // cape hangs from the upper spine, behind the torso
-  back: { point: "chest", offset: [0, 0.3, -0.24], scale: 0.9, rotDeg: [0, 180, 0] },
+  hat: { point: "head", offset: [0, 0.46, 0], scale: 0.55, rotDeg: [0, 0, 0] },
+  // cape hangs from the upper spine, behind the torso; the instance's origin
+  // is at the model BASE, so drop it far enough that the top lands at the
+  // shoulders and the cloth hangs DOWN the back
+  back: { point: "chest", offset: [0, -0.75, 0.26], scale: 0.9, rotDeg: [0, 180, 0] },
 };
 
 /** Per-model tweaks layered over the slot default — fitted headgear sits
@@ -302,8 +304,14 @@ export function resolveCosmeticAttach(
  *  REASONED, NOT VISUALLY VERIFIED — tune here (single source) if the held
  *  pose looks off in a real browser. */
 export const HAND_GRIP = {
-  offset: [0, 0.09, 0.02] as [number, number, number],
-  rotDeg: [-90, 0, 0] as [number, number, number],
+  // negative Y = choke the grip up the shaft (weapon origin is at its BASE,
+  // so without it the whole length hangs below the fist and long weapons
+  // pierce the ground in a relaxed idle)
+  offset: [0, -0.25, 0.02] as [number, number, number],
+  // blade extends along the bone's +Y (wrist -> fingers): hangs down in a
+  // relaxed idle, points forward when attack anims raise the hand; the small
+  // X tilt angles the blade slightly outward so it clears the leg
+  rotDeg: [-15, 0, 0] as [number, number, number],
   /** uniform scale on the catalog-normalized weapon instance */
-  scale: 0.85,
+  scale: 0.7,
 };

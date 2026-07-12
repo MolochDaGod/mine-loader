@@ -10,6 +10,7 @@ import Join from "@/pages/Join";
 import Setup from "@/pages/Setup";
 import Game from "@/pages/Game";
 import Defs from "@/pages/Defs";
+import EquipDebug from "@/pages/EquipDebug";
 import NotFound from "@/pages/not-found";
 
 const queryClient = new QueryClient();
@@ -23,6 +24,8 @@ function Router() {
       <Route path="/setup" component={Setup} />
       <Route path="/play" component={Game} />
       <Route path="/defs" component={Defs} />
+      <Route path="/equipdebug" component={EquipDebug} />
+      <Route path="/equipdebug/:view" component={EquipDebug} />
       <Route component={NotFound} />
     </Switch>
   );

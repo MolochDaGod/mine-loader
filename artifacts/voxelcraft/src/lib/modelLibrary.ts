@@ -147,14 +147,18 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
       obj.traverse((o) => {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        mesh.material = mats.map((m) => {
+        const wasArray = Array.isArray(mesh.material);
+        const mats = wasArray ? (mesh.material as THREE.Material[]) : [mesh.material];
+        const swapped = mats.map((m) => {
           const nm = (m as THREE.MeshPhongMaterial)?.clone?.() ?? new THREE.MeshLambertMaterial();
           (nm as THREE.MeshPhongMaterial).map = tex;
           (nm as THREE.MeshPhongMaterial).color = new THREE.Color(0xffffff);
           nm.needsUpdate = true;
           return nm;
         });
+        // Keep scalar material scalar: an array material on geometry without
+        // groups renders NOTHING in THREE (single-material OBJs have no groups).
+        mesh.material = wasArray ? swapped : swapped[0];
       });
     }
 
