@@ -35,3 +35,13 @@ Bolts are real inventory but the engine is the play-time ammo authority. After a
 from-ref helper adds bolts, re-sync once: bump `lastAmmoRef` + `engine.setAmmo(total)`
 (`syncAmmo` in Game.tsx). The `onCombat` mirror compares `s.ammo` vs `lastAmmoRef`, so
 after syncing they match and no double-count occurs.
+
+## Event-driven progress counters (missions)
+When several progress events can fire in one render cycle (multi-stack loot, rapid
+kills), the update payload must carry a **delta**, and accumulation must happen
+inside a functional `setSave` updater against the live state. Precomputing an
+absolute progress value from a snapshot (props/ref) drops increments — two events
+computed from the same stale snapshot both write "progress = 1". Rewards must be
+granted on the not-completed → completed transition *inside* the updater so they
+can't double-grant. Completion side effects (toasts) should watch actual quest
+state in an effect, not predict from the snapshot.

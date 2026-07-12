@@ -46,6 +46,7 @@ import type {
   TriggerObject,
 } from "@/lib/editorTypes";
 import type { EngineMode, CombatState } from "@/lib/voxelEngine";
+import { applyMissionEvent, type MissionEvent } from "@/lib/missions";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
@@ -78,6 +79,7 @@ export default function Game() {
     logout,
     saveGame,
     acceptQuest,
+    applyMissionUpdates,
     player,
     setPlayer,
     setInventory,
@@ -165,6 +167,37 @@ export default function Game() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3500);
   };
+
+  // Custom-mission tracking: engine callbacks fire from stable closures, so
+  // read the current quest log through a ref (avoids stale-closure progress).
+  const questsRef = useRef(quests);
+  questsRef.current = quests;
+  const fireMissionEvent = (ev: MissionEvent) => {
+    const missions = liveScene.current?.custom?.missions;
+    if (!missions?.length) return;
+    const updates = applyMissionEvent(missions, questsRef.current, ev);
+    if (updates.length) applyMissionUpdates(updates);
+  };
+
+  // Completion toasts key off the ACTUAL quest state (progress accumulates
+  // inside the save's functional updater, so snapshots here can't predict
+  // completion). First pass seeds already-completed quests without toasting.
+  const toastedMissions = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const first = toastedMissions.current === null;
+    const seen = (toastedMissions.current ??= new Set());
+    for (const q of quests) {
+      if (!q.missionId || !q.completed || seen.has(q.id)) continue;
+      seen.add(q.id);
+      if (first) continue;
+      const m = liveScene.current?.custom?.missions?.find(
+        (mm) => mm.id === q.missionId,
+      );
+      const xp = m?.rewardXp ?? 0;
+      showToast(`🏆 Mission complete: ${q.title}${xp > 0 ? ` (+${xp} XP)` : ""}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quests]);
 
   // Co-op multiplayer (browser-hosted WebRTC P2P, no game server). The host's
   // browser is the world authority; joiners adopt the host's world on join.
@@ -321,6 +354,11 @@ export default function Game() {
     }
     const summary = loot.map((l) => `${l.count} ${l.name}`).join(", ");
     showToast(`📦 Found ${summary}`);
+    // advance any accepted collect missions (functional updates compose with
+    // the inventory fold above; see applyMissionUpdates)
+    for (const stack of loot) {
+      fireMissionEvent({ type: "collect", itemId: stack.id, count: stack.count });
+    }
   };
 
   // An opened chest's contents — surface them in a take-able container window
@@ -345,6 +383,7 @@ export default function Game() {
     const recipeId = blueprintRecipeId(stack.id);
     syncAmmo(takeContainerLoot([stack]));
     if (recipeId) showToast(`📜 Learned: ${stack.name.replace(/^Blueprint:\s*/, "")}`);
+    fireMissionEvent({ type: "collect", itemId: stack.id, count: stack.count });
     setContainer({
       ...container,
       stacks: container.stacks.filter((_, i) => i !== index),
@@ -356,6 +395,9 @@ export default function Game() {
     syncAmmo(takeContainerLoot(container.stacks));
     if (container.stacks.some((s) => blueprintRecipeId(s.id))) {
       showToast("📜 Blueprint learned!");
+    }
+    for (const stack of container.stacks) {
+      fireMissionEvent({ type: "collect", itemId: stack.id, count: stack.count });
     }
     setContainer({ ...container, stacks: [] });
   };
@@ -462,6 +504,35 @@ export default function Game() {
     };
   }, [mode, setHeldSlot, keybindings]);
 
+  // Keep the engine's reach-mission targets synced with accepted, incomplete
+  // reach quests (target id = mission id). sceneRev re-runs this when the
+  // Creator edits missions; mode re-runs it when a Play session starts.
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    const missions = liveScene.current?.custom?.missions ?? [];
+    const targets: {
+      id: string;
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+    }[] = [];
+    for (const q of quests) {
+      if (!q.missionId || q.completed || !q.accepted) continue;
+      const m = missions.find((mm) => mm.id === q.missionId);
+      if (!m || m.objective.type !== "reach") continue;
+      targets.push({
+        id: m.id,
+        x: m.objective.x,
+        y: m.objective.y,
+        z: m.objective.z,
+        radius: m.objective.radius,
+      });
+    }
+    eng.setReachTargets(targets);
+  }, [quests, sceneRev, mode, loading]);
+
   useEffect(() => {
     return () => {
       // Persist any editor changes when leaving the page.
@@ -559,6 +630,7 @@ export default function Game() {
             triggers: s.triggers,
             paths: s.paths,
             spawn: s.spawn ?? null,
+            custom: s.custom ?? null,
           });
           if (sig !== lastSceneSig.current) {
             lastSceneSig.current = sig;
@@ -583,6 +655,14 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
+        onFoeKilled={(kill) =>
+          fireMissionEvent({
+            type: "kill",
+            customId: kill.customId,
+            isBoss: kill.isBoss,
+          })
+        }
+        onReachTarget={(missionId) => fireMissionEvent({ type: "reach", missionId })}
         onBlockEdit={(e) => {
           coop.relayBlock(e);
           worldNet.relayBlock(e);
@@ -920,7 +1000,12 @@ export default function Game() {
                 )}
                 {tab === "chat" && <NpcChat />}
                 {tab === "inventory" && <InventoryPanel />}
-                {tab === "quests" && <QuestLog />}
+                {tab === "quests" && (
+                  <QuestLog
+                    missions={liveScene.current?.custom?.missions ?? []}
+                    rev={sceneRev}
+                  />
+                )}
               </div>
 
               {lastSavedAt && (

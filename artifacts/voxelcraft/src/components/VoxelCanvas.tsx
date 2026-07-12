@@ -39,6 +39,12 @@ interface Props {
   onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   onTrapPlaced?: (itemId: string) => void;
   onOpenForge?: () => void;
+  onFoeKilled?: (kill: {
+    name: string;
+    isBoss: boolean;
+    customId: string | null;
+  }) => void;
+  onReachTarget?: (id: string) => void;
   onBlockEdit?: (e: RemoteBlockEdit) => void;
   onCoopTransient?: (e: RemoteBlockEdit) => void;
   onCoopAction?: (a: CoopAction) => void;
@@ -75,6 +81,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onOpenContainer,
     onTrapPlaced,
     onOpenForge,
+    onFoeKilled,
+    onReachTarget,
     onBlockEdit,
     onCoopTransient,
     onCoopAction,
@@ -118,6 +126,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onOpenContainer = onOpenContainer;
     engine.onTrapPlaced = onTrapPlaced;
     engine.onOpenForge = onOpenForge;
+    engine.onFoeKilled = onFoeKilled;
+    engine.onReachTarget = onReachTarget;
     engine.onContextLost = () => setContextLost(true);
     engine.onBlockEdit = onBlockEdit;
     engine.onCoopTransient = onCoopTransient;

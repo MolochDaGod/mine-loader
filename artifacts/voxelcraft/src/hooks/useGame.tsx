@@ -28,6 +28,7 @@ import {
   type LootStack,
 } from "@/lib/items";
 import { applyCraft, type Recipe } from "@/lib/recipes";
+import type { MissionUpdate } from "@/lib/missions";
 import {
   craftFromGrid,
   blueprintRecipeId,
@@ -141,6 +142,8 @@ interface GameContextValue {
   flushWorld: (world: Partial<WorldState>, scene: SceneDoc) => void;
   acceptQuest: (quest: QuestEntry) => void;
   completeQuest: (questId: string) => void;
+  /** Fold custom-mission progress/completions + rewards into one save write. */
+  applyMissionUpdates: (updates: MissionUpdate[]) => void;
   saveGame: () => void;
 }
 
@@ -544,6 +547,46 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  // Custom-mission progress: fold quest progress, completion flags, reward XP
+  // and reward items into ONE functional save update. Callers (e.g. mining
+  // loot) may have just queued their own functional setInventory in the same
+  // event, so this MUST be a functional updater too — a ref-based object write
+  // here would clobber those still-pending updates (save-transactions rule).
+  // Updates carry DELTAS accumulated against the live save state `s`, so
+  // several events queued in one render cycle each land their increment, and
+  // rewards grant exactly once (on the not-completed → completed transition).
+  const applyMissionUpdates = useCallback((updates: MissionUpdate[]) => {
+    if (!updates.length) return;
+    setSave((s) => {
+      let inv = s.inventory;
+      let xp = s.player.xp;
+      let changed = false;
+      const quests = s.quests.map((q) => {
+        const u = updates.find((x) => x.questId === q.id);
+        if (!u || q.completed) return q;
+        const progress = Math.min(u.goal, (q.progress ?? 0) + u.delta);
+        if (progress === (q.progress ?? 0)) return q;
+        changed = true;
+        const completed = progress >= u.goal;
+        if (completed) {
+          xp += u.mission.rewardXp;
+          for (const item of u.mission.rewardItems) {
+            inv = addItem(inv, {
+              id: item.id,
+              name: item.name,
+              emoji: item.emoji,
+              count: item.count,
+              model: item.model,
+            });
+          }
+        }
+        return { ...q, progress, goal: u.goal, completed };
+      });
+      if (!changed) return s;
+      return { ...s, quests, inventory: inv, player: { ...s.player, xp } };
+    });
+  }, []);
+
   const saveGame = useCallback(() => {
     persist(saveRef.current);
   }, [persist]);
@@ -602,9 +645,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
       flushWorld,
       acceptQuest,
       completeQuest,
+      applyMissionUpdates,
       saveGame,
     }),
-    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, saveGame],
+    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

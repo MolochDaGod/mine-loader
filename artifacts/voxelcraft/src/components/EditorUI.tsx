@@ -24,6 +24,18 @@ import {
   type WorldFileParams,
 } from "@/lib/worldShare";
 import { NPC_DEFS } from "@/lib/npcs";
+import {
+  emptyCustom,
+  defaultFoeDef,
+  defaultMissionDef,
+  defaultMovementPreset,
+  type CustomContent,
+  type CustomFoeDef,
+  type CustomMissionDef,
+  type CustomLootStack,
+  type MovementPreset,
+  type MissionObjective,
+} from "@/lib/customContent";
 import { Button } from "@/components/ui/button";
 import { GameIcon } from "@/components/GameIcon";
 
@@ -315,6 +327,9 @@ export function EditorUI({
       <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-card-border bg-card/85 p-3 backdrop-blur">
         <Inspector engine={engine} selected={selected} key={`${selected?.id ?? "none"}-${rev}`} />
       </div>
+
+      {/* Creator: custom foes / missions / movement presets */}
+      <CreatorPanel engine={engine} rev={rev} onToast={onToast} />
 
       {/* Scene actions */}
       <div className="rounded-lg border border-card-border bg-card/85 p-2 backdrop-blur">
@@ -626,6 +641,24 @@ function Inspector({
               )}
             </select>
           </Field>
+          {(selected.behavior === "enemy" || selected.behavior === "boss") && (
+            <Field label="Custom Foe (Creator)">
+              <select
+                value={selected.customFoeId ?? ""}
+                onChange={(e) => up({ customFoeId: e.target.value || null })}
+                className={inputCls}
+              >
+                <option value="">— default stats —</option>
+                {(engine.getScene()?.custom?.foes ?? [])
+                  .filter((f) => f.boss === (selected.behavior === "boss"))
+                  .map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
           {selected.behavior === "patrol" && (
             <>
               <NumberRow
@@ -830,6 +863,684 @@ function TriggerFields({
         />
         Fire only once
       </label>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Creator panel: author custom foes, missions & movement presets      */
+/* ------------------------------------------------------------------ */
+
+const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 8)}`;
+
+function CreatorPanel({
+  engine,
+  rev,
+  onToast,
+}: {
+  engine: VoxelEngine;
+  rev: number;
+  onToast: (msg: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"foes" | "missions" | "movement">("foes");
+  // which def is expanded for editing, per tab
+  const [editId, setEditId] = useState<string | null>(null);
+  void rev; // re-read engine scene state whenever the scene changes
+
+  const custom: CustomContent = engine.getScene()?.custom ?? emptyCustom();
+  const write = (next: CustomContent) => engine.setCustomContent(next);
+
+  const counts = `${custom.foes.length} foes · ${custom.missions.length} missions · ${custom.movement.length} presets`;
+
+  return (
+    <div className="rounded-lg border border-card-border bg-card/85 p-2 backdrop-blur">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
+      >
+        <span>🛠 Creator</span>
+        <span className="normal-case tracking-normal">
+          {counts} {open ? "▾" : "▸"}
+        </span>
+      </button>
+      {open && (
+        <>
+          <div className="mt-2 grid grid-cols-3 gap-1">
+            {(
+              [
+                ["foes", "Foes"],
+                ["missions", "Missions"],
+                ["movement", "Movement"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => {
+                  setTab(id);
+                  setEditId(null);
+                }}
+                className={`rounded-md px-1 py-1 text-[10px] font-semibold transition ${
+                  tab === id
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted hover:bg-muted/70"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
+            {tab === "foes" && (
+              <FoesTab
+                custom={custom}
+                write={write}
+                editId={editId}
+                setEditId={setEditId}
+                onToast={onToast}
+              />
+            )}
+            {tab === "missions" && (
+              <MissionsTab
+                custom={custom}
+                write={write}
+                editId={editId}
+                setEditId={setEditId}
+                onToast={onToast}
+              />
+            )}
+            {tab === "movement" && (
+              <MovementTab
+                custom={custom}
+                write={write}
+                editId={editId}
+                setEditId={setEditId}
+              />
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CreatorRow({
+  title,
+  subtitle,
+  active,
+  onEdit,
+  onDelete,
+}: {
+  title: string;
+  subtitle: string;
+  active: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div
+      className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 ${
+        active ? "bg-primary/15" : "bg-muted"
+      }`}
+    >
+      <button onClick={onEdit} className="min-w-0 flex-1 text-left">
+        <div className="truncate text-[11px] font-semibold">{title}</div>
+        <div className="truncate text-[10px] text-muted-foreground">{subtitle}</div>
+      </button>
+      <button
+        onClick={onDelete}
+        title="Delete"
+        className="shrink-0 rounded px-1 text-[11px] text-destructive hover:bg-destructive/10"
+      >
+        ✕
+      </button>
+    </div>
+  );
+}
+
+function LootEditor({
+  loot,
+  onChange,
+  label,
+}: {
+  loot: CustomLootStack[];
+  onChange: (loot: CustomLootStack[]) => void;
+  label: string;
+}) {
+  return (
+    <div>
+      <div className="mb-0.5 flex items-center justify-between">
+        <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+          {label}
+        </span>
+        <button
+          onClick={() =>
+            onChange([
+              ...loot,
+              { id: "gold", name: "Gold", emoji: "🪙", count: 1 },
+            ])
+          }
+          disabled={loot.length >= 8}
+          className="rounded bg-muted px-1.5 text-[10px] font-semibold hover:bg-muted/70 disabled:opacity-40"
+        >
+          + Add
+        </button>
+      </div>
+      {loot.map((l, i) => (
+        <div key={i} className="mb-1 grid grid-cols-[1fr_1fr_3rem_2.5rem_1.25rem] gap-1">
+          <input
+            value={l.id}
+            placeholder="item id"
+            onChange={(e) => {
+              const next = [...loot];
+              next[i] = { ...l, id: e.target.value };
+              onChange(next);
+            }}
+            className={inputCls}
+          />
+          <input
+            value={l.name}
+            placeholder="name"
+            onChange={(e) => {
+              const next = [...loot];
+              next[i] = { ...l, name: e.target.value };
+              onChange(next);
+            }}
+            className={inputCls}
+          />
+          <input
+            value={l.emoji}
+            placeholder="🪙"
+            onChange={(e) => {
+              const next = [...loot];
+              next[i] = { ...l, emoji: e.target.value };
+              onChange(next);
+            }}
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={1}
+            value={l.count}
+            onChange={(e) => {
+              const next = [...loot];
+              next[i] = { ...l, count: Math.max(1, parseInt(e.target.value) || 1) };
+              onChange(next);
+            }}
+            className={inputCls}
+          />
+          <button
+            onClick={() => onChange(loot.filter((_, j) => j !== i))}
+            className="text-[11px] text-destructive"
+            title="Remove"
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FoesTab({
+  custom,
+  write,
+  editId,
+  setEditId,
+  onToast,
+}: {
+  custom: CustomContent;
+  write: (c: CustomContent) => void;
+  editId: string | null;
+  setEditId: (id: string | null) => void;
+  onToast: (msg: string) => void;
+}) {
+  const upFoe = (id: string, patch: Partial<CustomFoeDef>) =>
+    write({
+      ...custom,
+      foes: custom.foes.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+    });
+  const add = (boss: boolean) => {
+    if (custom.foes.length >= 32) {
+      onToast("⚠ Foe limit reached (32).");
+      return;
+    }
+    const def = defaultFoeDef(uid(boss ? "boss" : "foe"), boss);
+    write({ ...custom, foes: [...custom.foes, def] });
+    setEditId(def.id);
+  };
+  const editing = editId ? custom.foes.find((f) => f.id === editId) : undefined;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-1">
+        <Button size="sm" variant="secondary" onClick={() => add(false)}>
+          + Foe
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => add(true)}>
+          + Boss
+        </Button>
+      </div>
+      {custom.foes.length === 0 && (
+        <p className="py-1 text-center text-[10px] text-muted-foreground">
+          Author a foe, then link it to an Enemy/Boss NPC in the inspector.
+        </p>
+      )}
+      {custom.foes.map((f) => (
+        <CreatorRow
+          key={f.id}
+          title={`${f.boss ? "👑 " : "⚔ "}${f.name}`}
+          subtitle={`${f.hp} HP · ${f.dmg} dmg · ${f.boss ? `${f.stages} stage${f.stages > 1 ? "s" : ""}` : "basic"}`}
+          active={editId === f.id}
+          onEdit={() => setEditId(editId === f.id ? null : f.id)}
+          onDelete={() => {
+            write({ ...custom, foes: custom.foes.filter((x) => x.id !== f.id) });
+            if (editId === f.id) setEditId(null);
+          }}
+        />
+      ))}
+      {editing && (
+        <div className="space-y-1.5 rounded-md border border-card-border bg-background/60 p-2">
+          <Field label="Name">
+            <input
+              value={editing.name}
+              maxLength={40}
+              onChange={(e) => upFoe(editing.id, { name: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-1">
+            <NumberRow label="HP" value={editing.hp} step={10} onChange={(hp) => upFoe(editing.id, { hp })} />
+            <NumberRow label="Damage" value={editing.dmg} step={1} onChange={(dmg) => upFoe(editing.id, { dmg })} />
+            <NumberRow label="Speed" value={editing.speed} step={0.2} onChange={(speed) => upFoe(editing.id, { speed })} />
+            <NumberRow label="Reach" value={editing.reach} step={0.2} onChange={(reach) => upFoe(editing.id, { reach })} />
+            <NumberRow label="Aggro Range" value={editing.aggro} step={1} onChange={(aggro) => upFoe(editing.id, { aggro })} />
+            <NumberRow label="Windup (s)" value={editing.windup} step={0.05} onChange={(windup) => upFoe(editing.id, { windup })} />
+          </div>
+          <Field label="Attack Style">
+            <select
+              value={editing.style}
+              onChange={(e) =>
+                upFoe(editing.id, { style: e.target.value as CustomFoeDef["style"] })
+              }
+              className={inputCls}
+            >
+              <option value="auto">Auto (match model)</option>
+              <option value="sword">Sword swings</option>
+              <option value="unarmed">Unarmed punches</option>
+            </select>
+          </Field>
+          {editing.boss && (
+            <div className="grid grid-cols-2 gap-1">
+              <Field label="Enrage Stages">
+                <select
+                  value={editing.stages}
+                  onChange={(e) => upFoe(editing.id, { stages: parseInt(e.target.value) || 1 })}
+                  className={inputCls}
+                >
+                  <option value={1}>1 (never)</option>
+                  <option value={2}>2 (at 50% HP)</option>
+                  <option value={3}>3 (50% + 25%)</option>
+                </select>
+              </Field>
+              <NumberRow
+                label="AOE Radius"
+                value={editing.aoeRadius}
+                step={0.5}
+                onChange={(aoeRadius) => upFoe(editing.id, { aoeRadius })}
+              />
+            </div>
+          )}
+          <LootEditor
+            label="Loot Drops"
+            loot={editing.loot}
+            onChange={(loot) => upFoe(editing.id, { loot })}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function MissionsTab({
+  custom,
+  write,
+  editId,
+  setEditId,
+  onToast,
+}: {
+  custom: CustomContent;
+  write: (c: CustomContent) => void;
+  editId: string | null;
+  setEditId: (id: string | null) => void;
+  onToast: (msg: string) => void;
+}) {
+  const upMission = (id: string, patch: Partial<CustomMissionDef>) =>
+    write({
+      ...custom,
+      missions: custom.missions.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+    });
+  const add = () => {
+    if (custom.missions.length >= 32) {
+      onToast("⚠ Mission limit reached (32).");
+      return;
+    }
+    const def = defaultMissionDef(uid("mission"));
+    write({ ...custom, missions: [...custom.missions, def] });
+    setEditId(def.id);
+  };
+  const editing = editId
+    ? custom.missions.find((m) => m.id === editId)
+    : undefined;
+  const setObjective = (id: string, objective: MissionObjective) =>
+    upMission(id, { objective });
+  return (
+    <>
+      <Button size="sm" variant="secondary" className="w-full" onClick={add}>
+        + Mission
+      </Button>
+      {custom.missions.length === 0 && (
+        <p className="py-1 text-center text-[10px] text-muted-foreground">
+          Missions appear in the Quests tab for players to accept.
+        </p>
+      )}
+      {custom.missions.map((m) => (
+        <CreatorRow
+          key={m.id}
+          title={`🎯 ${m.title}`}
+          subtitle={`${m.objective.type} · +${m.rewardXp} XP`}
+          active={editId === m.id}
+          onEdit={() => setEditId(editId === m.id ? null : m.id)}
+          onDelete={() => {
+            write({
+              ...custom,
+              missions: custom.missions.filter((x) => x.id !== m.id),
+            });
+            if (editId === m.id) setEditId(null);
+          }}
+        />
+      ))}
+      {editing && (
+        <div className="space-y-1.5 rounded-md border border-card-border bg-background/60 p-2">
+          <Field label="Title">
+            <input
+              value={editing.title}
+              maxLength={60}
+              onChange={(e) => upMission(editing.id, { title: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Description">
+            <input
+              value={editing.description}
+              maxLength={240}
+              onChange={(e) => upMission(editing.id, { description: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Objective">
+            <select
+              value={editing.objective.type}
+              onChange={(e) => {
+                const t = e.target.value;
+                if (t === "kill")
+                  setObjective(editing.id, { type: "kill", target: "any", count: 3 });
+                else if (t === "collect")
+                  setObjective(editing.id, {
+                    type: "collect",
+                    itemId: "wood",
+                    itemName: "Wood",
+                    count: 10,
+                  });
+                else
+                  setObjective(editing.id, { type: "reach", x: 0, y: 40, z: 0, radius: 3 });
+              }}
+              className={inputCls}
+            >
+              <option value="kill">Defeat foes</option>
+              <option value="collect">Collect items</option>
+              <option value="reach">Reach a spot</option>
+            </select>
+          </Field>
+          {editing.objective.type === "kill" && (
+            <div className="grid grid-cols-2 gap-1">
+              <Field label="Target">
+                <select
+                  value={editing.objective.target}
+                  onChange={(e) =>
+                    setObjective(editing.id, {
+                      ...(editing.objective as { type: "kill"; target: string; count: number }),
+                      target: e.target.value,
+                    })
+                  }
+                  className={inputCls}
+                >
+                  <option value="any">Any foe</option>
+                  <option value="boss">Bosses only</option>
+                  {custom.foes.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <NumberRow
+                label="Count"
+                value={editing.objective.count}
+                step={1}
+                onChange={(count) =>
+                  setObjective(editing.id, {
+                    ...(editing.objective as { type: "kill"; target: string; count: number }),
+                    count: Math.max(1, Math.round(count)),
+                  })
+                }
+              />
+            </div>
+          )}
+          {editing.objective.type === "collect" && (
+            <div className="grid grid-cols-3 gap-1">
+              <Field label="Item Id">
+                <input
+                  value={editing.objective.itemId}
+                  onChange={(e) =>
+                    setObjective(editing.id, {
+                      ...(editing.objective as {
+                        type: "collect";
+                        itemId: string;
+                        itemName: string;
+                        count: number;
+                      }),
+                      itemId: e.target.value,
+                    })
+                  }
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Item Name">
+                <input
+                  value={editing.objective.itemName}
+                  onChange={(e) =>
+                    setObjective(editing.id, {
+                      ...(editing.objective as {
+                        type: "collect";
+                        itemId: string;
+                        itemName: string;
+                        count: number;
+                      }),
+                      itemName: e.target.value,
+                    })
+                  }
+                  className={inputCls}
+                />
+              </Field>
+              <NumberRow
+                label="Count"
+                value={editing.objective.count}
+                step={1}
+                onChange={(count) =>
+                  setObjective(editing.id, {
+                    ...(editing.objective as {
+                      type: "collect";
+                      itemId: string;
+                      itemName: string;
+                      count: number;
+                    }),
+                    count: Math.max(1, Math.round(count)),
+                  })
+                }
+              />
+            </div>
+          )}
+          {editing.objective.type === "reach" && (
+            <>
+              <Vec3Row
+                label="Spot (x/y/z)"
+                value={{
+                  x: editing.objective.x,
+                  y: editing.objective.y,
+                  z: editing.objective.z,
+                }}
+                onChange={(v) =>
+                  setObjective(editing.id, {
+                    ...(editing.objective as {
+                      type: "reach";
+                      x: number;
+                      y: number;
+                      z: number;
+                      radius: number;
+                    }),
+                    x: v.x,
+                    y: v.y,
+                    z: v.z,
+                  })
+                }
+              />
+              <NumberRow
+                label="Radius"
+                value={editing.objective.radius}
+                step={0.5}
+                onChange={(radius) =>
+                  setObjective(editing.id, {
+                    ...(editing.objective as {
+                      type: "reach";
+                      x: number;
+                      y: number;
+                      z: number;
+                      radius: number;
+                    }),
+                    radius: Math.max(1, radius),
+                  })
+                }
+              />
+            </>
+          )}
+          <NumberRow
+            label="Reward XP"
+            value={editing.rewardXp}
+            step={10}
+            onChange={(rewardXp) =>
+              upMission(editing.id, { rewardXp: Math.max(0, Math.round(rewardXp)) })
+            }
+          />
+          <LootEditor
+            label="Reward Items"
+            loot={editing.rewardItems}
+            onChange={(rewardItems) => upMission(editing.id, { rewardItems })}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function MovementTab({
+  custom,
+  write,
+  editId,
+  setEditId,
+}: {
+  custom: CustomContent;
+  write: (c: CustomContent) => void;
+  editId: string | null;
+  setEditId: (id: string | null) => void;
+}) {
+  const upPreset = (id: string, patch: Partial<MovementPreset>) =>
+    write({
+      ...custom,
+      movement: custom.movement.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    });
+  const add = () => {
+    if (custom.movement.length >= 32) return;
+    const def = defaultMovementPreset(uid("move"));
+    write({ ...custom, movement: [...custom.movement, def] });
+    setEditId(def.id);
+  };
+  const editing = editId
+    ? custom.movement.find((p) => p.id === editId)
+    : undefined;
+  return (
+    <>
+      <Button size="sm" variant="secondary" className="w-full" onClick={add}>
+        + Preset
+      </Button>
+      <label className="flex items-center gap-2 rounded-md bg-muted px-1.5 py-1 text-[11px]">
+        <input
+          type="radio"
+          checked={custom.activeMovementId === null}
+          onChange={() => write({ ...custom, activeMovementId: null })}
+        />
+        Default movement
+      </label>
+      {custom.movement.map((p) => (
+        <div key={p.id} className="flex items-center gap-1.5">
+          <input
+            type="radio"
+            title="Use this preset in Play mode"
+            checked={custom.activeMovementId === p.id}
+            onChange={() => write({ ...custom, activeMovementId: p.id })}
+          />
+          <div className="min-w-0 flex-1">
+            <CreatorRow
+              title={`🏃 ${p.name}`}
+              subtitle={`walk ${p.walkSpeed} · sprint ${p.sprintSpeed} · jump ${p.jumpPower}`}
+              active={editId === p.id}
+              onEdit={() => setEditId(editId === p.id ? null : p.id)}
+              onDelete={() => {
+                write({
+                  ...custom,
+                  movement: custom.movement.filter((x) => x.id !== p.id),
+                  activeMovementId:
+                    custom.activeMovementId === p.id ? null : custom.activeMovementId,
+                });
+                if (editId === p.id) setEditId(null);
+              }}
+            />
+          </div>
+        </div>
+      ))}
+      {editing && (
+        <div className="space-y-1.5 rounded-md border border-card-border bg-background/60 p-2">
+          <Field label="Name">
+            <input
+              value={editing.name}
+              maxLength={40}
+              onChange={(e) => upPreset(editing.id, { name: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-1">
+            <NumberRow label="Walk Speed" value={editing.walkSpeed} step={0.5} onChange={(walkSpeed) => upPreset(editing.id, { walkSpeed })} />
+            <NumberRow label="Sprint Speed" value={editing.sprintSpeed} step={0.5} onChange={(sprintSpeed) => upPreset(editing.id, { sprintSpeed })} />
+            <NumberRow label="Jump Power" value={editing.jumpPower} step={0.5} onChange={(jumpPower) => upPreset(editing.id, { jumpPower })} />
+            <NumberRow label="Gravity" value={editing.gravity} step={1} onChange={(gravity) => upPreset(editing.id, { gravity })} />
+            <NumberRow label="Swim Speed" value={editing.swimSpeed} step={0.5} onChange={(swimSpeed) => upPreset(editing.id, { swimSpeed })} />
+            <NumberRow label="Chute Fall" value={editing.parachuteFall} step={0.2} onChange={(parachuteFall) => upPreset(editing.id, { parachuteFall })} />
+            <NumberRow label="Chute Drift" value={editing.parachuteDrift} step={0.2} onChange={(parachuteDrift) => upPreset(editing.id, { parachuteDrift })} />
+          </div>
+          <p className="text-[10px] text-muted-foreground">
+            The checked preset applies when anyone plays this world.
+          </p>
+        </div>
+      )}
     </>
   );
 }

@@ -50,6 +50,13 @@ import {
   type DungeonSpike,
 } from "./dungeonBuilder";
 import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
+import {
+  DEFAULT_MOVEMENT,
+  resolveFoeStats,
+  resolveMovement,
+  type CustomContent,
+  type MovementTuning,
+} from "./customContent";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -94,8 +101,8 @@ const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
 const CHEST_OPEN_RANGE = 2.6; // walk within this of a chest to open it (Play mode)
 const FORGE_USE_RANGE = 3.2; // walk within this of a forge/anvil to use it (Play mode)
 // Parachute (Play mode): deploy with P while falling, glide down slowly.
-const PARACHUTE_FALL = -2.6; // terminal descent rate while the canopy is open (u/s)
-const PARACHUTE_DRIFT = 2.4; // gentle forward glide along the look heading (u/s)
+// Parachute descent/drift rates live in the movement tuning (Creator presets
+// can override them); only the glide cap stays fixed.
 const PARACHUTE_GLIDE_MAX = 7.5; // cap on horizontal glide speed while steering (u/s)
 const PARACHUTE_OFFSET = 2.6; // canopy height above the player's feet
 const PARACHUTE_MIN_AIRTIME = 0.3; // must be airborne this long before it can open (s)
@@ -241,6 +248,12 @@ interface Foe {
   // underground foes are pinned to a fixed cavern-floor Y instead of snapping to
   // the (far-above) terrain surface; they also use distance-only awareness.
   groundY?: number;
+  // Creator link: the custom foe def this foe was built from (mission kill
+  // tracking keys off it), its authored loot table, and how far it may enrage
+  // (1 = never, 2 = at 50% HP, 3 = again at 25% HP).
+  customId?: string | null;
+  lootTable?: LootStack[];
+  maxStage: number;
   // dungeon grid path-follow state (lazily created; only used in dungeons).
   nav?: NavState;
 }
@@ -1097,6 +1110,18 @@ export class VoxelEngine {
   // true while a blocking UI (the forge bench) is open over Play mode — pauses
   // input/sim so the player can't walk/fight blindly behind the modal.
   private playPaused = false;
+  // Creator: movement tuning applied to the Play controller (resolved from the
+  // scene's active movement preset on enterPlay) + reach-mission targets.
+  private movement: MovementTuning = { ...DEFAULT_MOVEMENT };
+  private reachTargets: {
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+  }[] = [];
+  private reachFired = new Set<string>();
+  private reachAcc = 0;
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
@@ -1339,6 +1364,15 @@ export class VoxelEngine {
   onTrapPlaced?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
+  /** A foe died in Play mode — React advances kill-mission progress. customId
+   *  is the Creator foe def id when this foe was built from one. */
+  onFoeKilled?: (kill: {
+    name: string;
+    isBoss: boolean;
+    customId: string | null;
+  }) => void;
+  /** The player entered a reach-mission target radius (id = mission id). */
+  onReachTarget?: (id: string) => void;
   // Fired when the WebGL context is lost (GPU reset / driver crash / browser
   // throttling a long-lived tab). React surfaces a reload prompt — we don't try
   // to rebuild every GPU buffer in place, a clean remount is safer.
@@ -5600,6 +5634,16 @@ export class VoxelEngine {
     this.commitScene();
   }
 
+  /** Replace the scene's Creator content (custom foes / missions / movement).
+   *  Undo-aware and committed like any other editor mutation, so it autosaves,
+   *  exports, and relays with the rest of the scene. */
+  setCustomContent(custom: CustomContent | null) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    this.scene_.custom = custom;
+    this.commitScene();
+  }
+
   deleteObject(id: string) {
     if (!this.scene_) return;
     this.pushUndo();
@@ -6456,6 +6500,11 @@ export class VoxelEngine {
     // never start a Play session paused — a stale forge-bench pause from a prior
     // session must not lock the player out of input/sim.
     this.playPaused = false;
+    // Creator: apply the scene's active movement preset (defaults when none)
+    // and reset per-session reach-mission state.
+    this.movement = resolveMovement(this.scene_?.custom);
+    this.reachFired.clear();
+    this.reachAcc = 0;
     // start grounded with no canopy; a leftover open parachute must not carry over
     this.closeParachute();
     this.airborneT = 0;
@@ -6692,7 +6741,9 @@ export class VoxelEngine {
     // a blocking UI (forge bench) is open — freeze the sim/input but keep
     // rendering the frozen frame behind the modal.
     if (this.playPaused) return;
-    const speed = this.held("sprint") ? 9 : 5;
+    const speed = this.held("sprint")
+      ? this.movement.sprintSpeed
+      : this.movement.walkSpeed;
     const fwd = this._sFwd.set(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
     const right = this._sRight.set(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
     const move = this._sMove.set(0, 0, 0);
@@ -6728,6 +6779,27 @@ export class VoxelEngine {
         this.dungeonSpikeAcc = 0;
       }
     }
+    // reach-mission targets: throttled proximity check. Runs before the boat
+    // early-return so sailing into a target still counts (boating invariant).
+    if (this.reachTargets.length && !this.playDead) {
+      this.reachAcc += dt;
+      if (this.reachAcc >= 0.25) {
+        this.reachAcc = 0;
+        for (const t of this.reachTargets) {
+          if (this.reachFired.has(t.id)) continue;
+          const dx = this.playPos.x - t.x;
+          const dz = this.playPos.z - t.z;
+          const dy = Math.abs(this.playPos.y - t.y);
+          if (
+            dx * dx + dz * dz <= t.radius * t.radius &&
+            dy <= Math.max(6, t.radius)
+          ) {
+            this.reachFired.add(t.id);
+            this.onReachTarget?.(t.id);
+          }
+        }
+      }
+    }
     // driving a boat takes over the whole movement model (throttle/turn on the
     // water plane); skip the on-foot walking/gravity path entirely.
     if (this.mountedBoat) {
@@ -6743,8 +6815,9 @@ export class VoxelEngine {
       this.playVel.z = 0;
     } else if (this.parachuteOpen) {
       // gliding: drift forward along the look heading + steer with WASD, capped
-      let gx = -Math.sin(this.playYaw) * PARACHUTE_DRIFT + move.x * 0.85;
-      let gz = -Math.cos(this.playYaw) * PARACHUTE_DRIFT + move.z * 0.85;
+      const drift = this.movement.parachuteDrift;
+      let gx = -Math.sin(this.playYaw) * drift + move.x * 0.85;
+      let gz = -Math.cos(this.playYaw) * drift + move.z * 0.85;
       const gl = Math.hypot(gx, gz);
       if (gl > PARACHUTE_GLIDE_MAX) {
         gx = (gx / gl) * PARACHUTE_GLIDE_MAX;
@@ -6789,10 +6862,12 @@ export class VoxelEngine {
       this.playVel.y += Math.min(Math.max(depth, 0), 2) * 9 * dt; // buoyant lift
       this.playVel.y -= 5 * dt; // mild residual gravity
       this.playVel.y *= 0.82; // vertical fluid drag
-      if (!this.playDead && this.held("jump")) this.playVel.y = 4.5; // swim up
+      const swim = this.movement.swimSpeed;
+      if (!this.playDead && this.held("jump")) this.playVel.y = swim; // swim up
       else if (!this.playDead && this.held("sink"))
-        this.playVel.y = -4.5; // swim down
-      this.playVel.y = Math.max(-5, Math.min(5, this.playVel.y));
+        this.playVel.y = -swim; // swim down
+      const swimCap = Math.max(5, swim + 0.5);
+      this.playVel.y = Math.max(-swimCap, Math.min(swimCap, this.playVel.y));
       // lava burns the player while submerged
       if (inLava && !this.playDead) {
         this.lavaDmgAcc += dt;
@@ -6809,11 +6884,12 @@ export class VoxelEngine {
         // open canopy: ease the descent toward a gentle terminal rate (catches a
         // fast free-fall with a soft "whump" instead of a hard clamp)
         this.playVel.y +=
-          (PARACHUTE_FALL - this.playVel.y) * Math.min(1, dt * 2.2);
+          (-this.movement.parachuteFall - this.playVel.y) *
+          Math.min(1, dt * 2.2);
       } else {
-        this.playVel.y -= 25 * dt;
+        this.playVel.y -= this.movement.gravity * dt;
         if (!this.playDead && this.held("jump") && this.playOnGround) {
-          this.playVel.y = 8.5;
+          this.playVel.y = this.movement.jumpPower;
           this.playOnGround = false;
         }
       }
@@ -7264,6 +7340,29 @@ export class VoxelEngine {
     this.playAmmo = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
   }
 
+  /** Sync the active reach-mission targets (id = mission id). React calls this
+   *  whenever the accepted reach quests change; already-fired targets stay
+   *  fired for the rest of the Play session. */
+  setReachTargets(
+    targets: { id: string; x: number; y: number; z: number; radius: number }[],
+  ) {
+    this.reachTargets = targets
+      .filter(
+        (t) =>
+          typeof t?.id === "string" &&
+          Number.isFinite(t.x) &&
+          Number.isFinite(t.y) &&
+          Number.isFinite(t.z),
+      )
+      .map((t) => ({
+        id: t.id,
+        x: t.x,
+        y: t.y,
+        z: t.z,
+        radius: Math.min(64, Math.max(1, Number.isFinite(t.radius) ? t.radius : 3)),
+      }));
+  }
+
   /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
    *  and authored enemy/boss NPCs. References existing holders/nodes — never
    *  owns geometry. Re-run on every enterPlay so foes revive for a rematch. */
@@ -7289,14 +7388,38 @@ export class VoxelEngine {
         this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy", p.fixedY),
       );
     }
-    // authored enemy / boss NPCs become hostile foes too
+    // authored enemy / boss NPCs become hostile foes too; a linked Creator foe
+    // def (scene.custom.foes) overrides the hardcoded stats + adds loot.
     if (this.scene_) {
+      const defs = this.scene_.custom?.foes ?? [];
       for (const n of this.scene_.npcs) {
         if (n.behavior !== "enemy" && n.behavior !== "boss") continue;
         const node = this.findNode(n.id);
         if (!node) continue;
         const boss = n.behavior === "boss";
-        this.foes.push(this.makeFoe(node, true, boss, boss ? "Boss" : "Enemy"));
+        const foe = this.makeFoe(node, true, boss, boss ? "Boss" : "Enemy");
+        const def = n.customFoeId
+          ? defs.find((d) => d.id === n.customFoeId)
+          : undefined;
+        if (def) {
+          const s = resolveFoeStats(def);
+          foe.customId = def.id;
+          foe.name = s.name;
+          foe.isBoss = s.isBoss;
+          foe.hp = s.hp;
+          foe.maxHp = s.hp;
+          foe.staggerMax = s.isBoss ? 120 : 45;
+          foe.aggro = s.aggro;
+          foe.reach = s.reach;
+          foe.speed = s.speed;
+          foe.dmg = s.dmg;
+          foe.windup = s.windup;
+          foe.maxStage = s.maxStage;
+          foe.aoeRadius = s.aoeRadius;
+          if (s.style !== "auto") foe.style = s.style;
+          if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
+        }
+        this.foes.push(foe);
         this.playDirty = true; // authored nodes get rebuilt on exit
       }
     }
@@ -7346,6 +7469,8 @@ export class VoxelEngine {
       animator: this.foeAnim.get(holder)?.animator,
       style: this.foeAnim.get(holder)?.style ?? "unarmed",
       groundY,
+      customId: null,
+      maxStage: isBoss ? 3 : 1,
     };
   }
 
@@ -9404,14 +9529,15 @@ export class VoxelEngine {
       f.holder.position.z,
       mag,
     );
-    // boss enrages at half health: faster, AOE slams, brief flinch
-    if (f.isBoss && f.stage < 2 && f.hp <= f.maxHp * 0.5) {
+    // boss enrages at half health: faster, AOE slams, brief flinch. Creator
+    // foes gate how far the enrage ladder goes via maxStage (1 = never).
+    if (f.isBoss && f.maxStage >= 2 && f.stage < 2 && f.hp <= f.maxHp * 0.5) {
       f.stage = 2;
       f.flashT = 0.5;
       f.stagger = 0;
     }
     // final enrage at a quarter health: fastest wind-ups + relentless slams
-    if (f.isBoss && f.stage < 3 && f.hp <= f.maxHp * 0.25) {
+    if (f.isBoss && f.maxStage >= 3 && f.stage < 3 && f.hp <= f.maxHp * 0.25) {
       f.stage = 3;
       f.flashT = 0.5;
       f.stagger = 0;
@@ -9424,6 +9550,15 @@ export class VoxelEngine {
       f.deadT = f.animator ? 2.2 : 1.4;
       f.animator?.playOnce("Death", { hold: true, fade: 0.15 });
       if (f.aoe && this.bossRing) this.bossRing.visible = false;
+      // Creator hooks: drop the authored loot table straight into the bag and
+      // report the kill so mission progress can advance.
+      if (f.lootTable?.length && this.onLoot)
+        this.onLoot(f.lootTable.map((l) => ({ ...l })));
+      this.onFoeKilled?.({
+        name: f.name,
+        isBoss: f.isBoss,
+        customId: f.customId ?? null,
+      });
       this.emitCombat(true);
       return;
     }

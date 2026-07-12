@@ -3,6 +3,7 @@ import {
   type DungeonRoom,
   type DungeonSpec,
 } from "@workspace/dungeon-spec";
+import { normalizeCustom, type CustomContent } from "./customContent";
 
 // The dungeon spec, its grid alphabet, and the engine-safe normalizer live in
 // the shared `@workspace/dungeon-spec` lib so the engine, the 2D minimap, the
@@ -61,6 +62,9 @@ export interface NpcObject {
   patrolSpeed?: number;
   pathId?: string | null;
   speed?: number;
+  /** When behavior is enemy/boss: link to a Creator foe def (scene.custom.foes)
+   *  that overrides the hardcoded combat stats + adds a loot table. */
+  customFoeId?: string | null;
 }
 
 export interface ColliderObject {
@@ -166,6 +170,9 @@ export interface SceneDoc {
   spawn?: Vec3 | null;
   /** Optional pre-made bounded map; absent/null = infinite procedural world. */
   map?: MapSpec | null;
+  /** Creator content (custom foes, missions, movement presets); rides the
+   *  scene so it persists, exports, shares, and relays with everything else. */
+  custom?: CustomContent | null;
 }
 
 export type SceneObject =
@@ -186,6 +193,7 @@ export function emptyScene(): SceneDoc {
     blockEdits: [],
     spawn: null,
     map: null,
+    custom: null,
   };
 }
 
@@ -311,6 +319,7 @@ export function normalizeScene(raw: unknown): SceneDoc {
     blockEdits: Array.isArray(r.blockEdits) ? r.blockEdits : [],
     spawn: r.spawn ?? null,
     map: normalizeMap((r as { map?: unknown }).map),
+    custom: normalizeCustom((r as { custom?: unknown }).custom),
   };
 }
 

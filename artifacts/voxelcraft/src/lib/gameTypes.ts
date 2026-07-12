@@ -64,6 +64,11 @@ export interface QuestEntry {
   title: string;
   accepted: boolean;
   completed: boolean;
+  /** Custom-mission link (scene.custom.missions): objective progress tracked
+   *  automatically from engine events. Absent on classic NPC/trigger quests. */
+  missionId?: string;
+  progress?: number;
+  goal?: number;
 }
 
 export interface PlayerState {
