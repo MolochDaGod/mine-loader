@@ -1,3 +1,4 @@
+- [Stale deps after merges](post-merge-stale-deps.md) — "Cannot find module …/.pnpm/<old-ver>…" after a lockfile-changing merge = running workflows hold pruned store paths; reinstall + restart, don't debug.
 - [Voxel underground realm](voxel-underground.md) — negative-Y world (bedrock floor, lava, dungeons, Y-pinned foes) plumbing rules + fluid/camera invariants.
 - [Voxel crossbow ammo](voxel-ammo.md) — bolts are real inventory; engine is play-time authority, seeded via setAmmo before setMode, mirrored back via onCombat; no passive regen.
 - [Voxel audio + impact FX](voxel-audio-fx.md) — synth WebAudio (resume in enterPlay) + particle/flash FX; damageFoe is the single hit-reaction hook for all damage sources.
