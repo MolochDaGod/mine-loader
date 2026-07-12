@@ -1780,7 +1780,7 @@ export class VoxelEngine {
   // Traps placed by the player in Play mode. Each owns a visible mesh + the
   // baked spec; spike/fire/snare re-arm after a cooldown, bombs are one-shot.
   private traps: {
-    mesh: THREE.Mesh;
+    mesh: THREE.Object3D;
     spec: TrapSpec;
     x: number;
     z: number;
@@ -8476,6 +8476,18 @@ export class VoxelEngine {
     } else {
       c.holder.rotation.x = -0.18;
     }
+    // treasure feedback: a little golden sparkle over the lid + a wooden
+    // creak-and-latch sound (audio is a nice-to-have — helpers no-op safely)
+    this.spawnBurst(
+      c.holder.position.x,
+      c.holder.position.y + 0.9,
+      c.holder.position.z,
+      [0xffd24a, 0xfff0b0, 0xd9a441],
+      12,
+      2.5,
+      0.9,
+    );
+    this.playChestSfx();
     const loot = this.filterLoot(rollChestLoot(c.dungeon));
     // pause + release pointer lock like the forge so the container window is
     // clickable; React resumes via setPlayPaused(false) when it closes.
@@ -9617,14 +9629,14 @@ export class VoxelEngine {
           hit = true;
       }
       if (hit) {
-        // a remote bomb flashes where it lands (visual only — the thrower's
-        // client owns all damage)
+        // a remote bomb detonates where it lands with the full bomb FX
+        // package (visual/audio only — the thrower's client owns all damage)
         if (p.flash)
-          this.spawnHitFx(
+          this.spawnTrapFx(
+            "bomb",
             p.mesh.position.x,
-            p.mesh.position.y,
+            p.mesh.position.y - 0.3,
             p.mesh.position.z,
-            1.1,
           );
         this.scene.remove(p.mesh);
         this.coopProjectiles.splice(i, 1);
@@ -10599,7 +10611,7 @@ export class VoxelEngine {
           // explosive throwables detonate on ANY end (impact or fuse-out);
           // direct-hit-only throwables just spend themselves on impact
           if (p.aoe && p.aoe > 0)
-            this.explodeSpell(p.mesh.position, p.dmg, p.aoe);
+            this.explodeSpell(p.mesh.position, p.dmg, p.aoe, "bomb");
         } else if (hit) {
           // a bolt/arrow that struck terrain or a foe can be recovered; one that
           // simply timed out mid-air (over water/lava/a void) is lost.
@@ -10739,6 +10751,15 @@ export class VoxelEngine {
       this.noise(0.6, { gain: 0.45, lpStart: 3000, lpEnd: 120 });
       this.tone(160, 0.3, { type: "sawtooth", gain: 0.2, glideTo: 50, delay: 0.02 });
     }
+  }
+
+  /** Chest-open sound: a low wooden creak sliding up plus a bright latch
+   *  click — matches the rigged lid-open animation. */
+  private playChestSfx() {
+    this.ensureAudio();
+    this.tone(90, 0.35, { type: "sawtooth", gain: 0.1, glideTo: 180 });
+    this.noise(0.25, { gain: 0.12, lpStart: 900, lpEnd: 300 });
+    this.tone(1500, 0.06, { type: "square", gain: 0.08, delay: 0.22 });
   }
 
   /** Weapon-impact sound; `power` (0..1) makes stronger hits meatier. */
@@ -10943,8 +10964,27 @@ export class VoxelEngine {
     const tx = this.playPos.x + fwd.x * 1.6;
     const tz = this.playPos.z + fwd.z * 1.6;
     const gy = this.surfaceY(Math.round(tx), Math.round(tz)) + 0.15;
-    if (!this.trapGeo) this.trapGeo = new THREE.CylinderGeometry(0.5, 0.6, 0.2, 8);
-    const mesh = new THREE.Mesh(this.trapGeo, this.trapMaterial(this.heldTrap.type));
+    let mesh: THREE.Object3D | null = null;
+    // bomb traps place the real TNT crate model when its template is loaded
+    // (same detach-only clone as thrown bombs); other types keep the disc
+    if (this.heldTrap.type === "bomb" || this.heldTrap.explode) {
+      const def = findModelDef("tnt");
+      if (def && this.tntTmpl) {
+        const inst = instantiate(def, this.tntTmpl);
+        inst.holder.scale.multiplyScalar(0.6);
+        mesh = inst.holder;
+      } else if (def && !this.tntTmpl) {
+        // template not ready — fall back to the disc for this placement and
+        // kick off the load so the next bomb uses the real crate
+        void getTemplate(def).then((t) => {
+          if (!this.disposed && t) this.tntTmpl = t;
+        });
+      }
+    }
+    if (!mesh) {
+      if (!this.trapGeo) this.trapGeo = new THREE.CylinderGeometry(0.5, 0.6, 0.2, 8);
+      mesh = new THREE.Mesh(this.trapGeo, this.trapMaterial(this.heldTrap.type));
+    }
     mesh.position.set(tx, gy, tz);
     mesh.renderOrder = 996;
     this.scene.add(mesh);
@@ -11286,9 +11326,19 @@ export class VoxelEngine {
   /** Fireball detonation: flash + AOE damage to foes (and non-party players in
    *  co-op) around the impact point. Peer clients relay foe damage to the host
    *  (foe authority) exactly like projectile hits. */
-  private explodeSpell(pos: THREE.Vector3, dmg: number, radius: number) {
-    this.spawnHitFx(pos.x, pos.y, pos.z, 1);
-    this.playHitSfx(1);
+  private explodeSpell(
+    pos: THREE.Vector3,
+    dmg: number,
+    radius: number,
+    fx: "hit" | "bomb" = "hit",
+  ) {
+    // bombs reuse the full bomb-trap detonation package (big flash + debris +
+    // deep boom); fireballs keep the lighter spark/crack impact
+    if (fx === "bomb") this.spawnTrapFx("bomb", pos.x, pos.y - 0.3, pos.z);
+    else {
+      this.spawnHitFx(pos.x, pos.y, pos.z, 1);
+      this.playHitSfx(1);
+    }
     const r2 = radius * radius;
     for (let fi = 0; fi < this.foes.length; fi++) {
       const f = this.foes[fi];
