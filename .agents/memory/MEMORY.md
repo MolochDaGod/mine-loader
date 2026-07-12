@@ -33,3 +33,4 @@
 - [Voxel character equipment](voxel-character-equipment.md) — visual armor/weapons/cosmetics on rigs; new PeerTransform fields MUST be added to the world-protocol Zod schema or the relay strips them; grip/cosmetic axes visually verified (bone +Y=fingers, +Z=back); /#/equipdebug harness + headless-chromium screenshot recipe.
 - [Pre-game world content setup](voxel-world-content.md) — content toggles ride SceneDoc.content (default→null); shared-world setup map MUST use the server's seed; pending-content merge must prime sceneSig.
 - [Voxel world sites layer](voxel-world-sites.md) — camps/dens/cave mouths/dungeons/ocean; deep-carving sites must keep avoidUnderground distance from cavern anchors or stamps overwrite carved caverns.
+- [World-linked villagers](voxel-villagers.md) — SceneDoc.villagers null=default vs []=empty; custom villagers must send persona to chat; live edits re-run populate (never mid-Play); Setup only writes roster when dirty.

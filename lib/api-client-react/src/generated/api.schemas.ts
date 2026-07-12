@@ -23,14 +23,75 @@ export interface NpcChatMessage {
   content: string;
 }
 
+/**
+ * A world-roster villager identity; when present the chat uses this persona instead of a built-in NPC definition.
+ */
+export interface VillagerPersona {
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  role: string;
+  /**
+     * @minLength 1
+     * @maxLength 500
+     */
+  personality: string;
+  /** @maxLength 200 */
+  greeting?: string;
+}
+
 export interface NpcChatInput {
   /** @minLength 1 */
   npcId: string;
   messages: NpcChatMessage[];
+  persona?: VillagerPersona;
 }
 
 export interface NpcChatReply {
   reply: string;
+}
+
+export interface GenerateVillagerInput {
+  /**
+     * Plain-language description of the villager to generate
+     * @minLength 1
+     * @maxLength 500
+     */
+  description: string;
+  /**
+     * Names already in the roster, so the AI avoids duplicates
+     * @maxItems 64
+     * @items.maxLength 60
+     */
+  existingNames?: string[];
+  /**
+     * How many villages exist in the world (home village is picked within range)
+     * @minimum 1
+     * @maximum 64
+     */
+  villageCount?: number;
+}
+
+export interface GeneratedVillager {
+  name: string;
+  role: string;
+  personality: string;
+  greeting: string;
+  emoji: string;
+  /** Visual variant id (villager0..villager5) */
+  model: string;
+  /** @minimum 0 */
+  homeVillage: number;
+}
+
+export interface GenerateVillagerReply {
+  villager: GeneratedVillager;
 }
 
 export interface GenerateDungeonInput {

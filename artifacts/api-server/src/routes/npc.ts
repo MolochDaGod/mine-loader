@@ -1,5 +1,10 @@
 import { Router, type IRouter } from "express";
-import { ChatWithNpcBody, ChatWithNpcResponse } from "@workspace/api-zod";
+import {
+  ChatWithNpcBody,
+  ChatWithNpcResponse,
+  GenerateVillagerBody,
+  GenerateVillagerResponse,
+} from "@workspace/api-zod";
 import { runCompletion } from "../ai/aiService";
 import { bus } from "../runtime/eventBus";
 import { createRateLimiter } from "../lib/rateLimit";
@@ -64,16 +69,26 @@ const MAX_TOTAL_CHARS = 8000;
 // Lightweight in-memory fixed-window rate limiter (per client IP).
 const rateLimited = createRateLimiter(20, 60_000);
 
-function buildSystemPrompt(npc: NpcDef): string {
-  return [
+function buildSystemPrompt(npc: {
+  name: string;
+  role: string;
+  personality: string;
+  quests?: string[];
+}): string {
+  const lines = [
     npc.personality,
     `Your name is ${npc.name} and your role is ${npc.role}.`,
     `You exist inside a blocky voxel sandbox world (a Minecraft-style game called Voxel Realms).`,
     `Stay fully in character at all times. Never break character or mention that you are an AI.`,
     `Keep replies short and conversational — usually 1 to 3 sentences.`,
-    `Quests you can offer the player: ${npc.quests.join("; ")}.`,
-    `If the player asks for a task, quest, or help, naturally weave in one of your quests.`,
-  ].join(" ");
+  ];
+  if (npc.quests?.length) {
+    lines.push(
+      `Quests you can offer the player: ${npc.quests.join("; ")}.`,
+      `If the player asks for a task, quest, or help, naturally weave in one of your quests.`,
+    );
+  }
+  return lines.join(" ");
 }
 
 router.post("/npc/chat", async (req, res) => {
@@ -88,8 +103,17 @@ router.post("/npc/chat", async (req, res) => {
     return;
   }
 
-  const { npcId, messages } = parsed.data;
-  const npc = NPC_DEFS[npcId];
+  const { npcId, messages, persona } = parsed.data;
+  // A world-roster persona (custom/edited villager) takes priority; otherwise
+  // fall back to the built-in quest-aware defs keyed by npcId.
+  const npc = persona
+    ? {
+        name: persona.name,
+        role: persona.role,
+        personality: persona.personality,
+        quests: undefined,
+      }
+    : NPC_DEFS[npcId];
   if (!npc) {
     res.status(400).json({ error: `Unknown npcId: ${npcId}` });
     return;
@@ -129,6 +153,157 @@ router.post("/npc/chat", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "NPC chat failed");
     res.status(500).json({ error: "Failed to get NPC reply" });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AI villager generation: plain-language description → structured, validated
+// villager persona for the world roster. Mirrors /dungeon/generate hardening:
+// tight per-IP budget, generated-Zod input validation, bounded prompt, and a
+// server-side clamp of every field BEFORE the generated-Zod output check so a
+// malformed or hostile model reply can never reach the client unclamped.
+// ---------------------------------------------------------------------------
+
+/** The six visual variants the game can actually render (keep in sync with
+ *  VILLAGER_MODELS in the voxelcraft villagers module). */
+const VILLAGER_MODELS = [
+  "villager0",
+  "villager1",
+  "villager2",
+  "villager3",
+  "villager4",
+  "villager5",
+];
+
+const generateLimited = createRateLimiter(10, 60_000);
+
+function buildVillagerSystemPrompt(villageCount: number): string {
+  return [
+    "You invent villager characters for a Minecraft-style voxel game called Voxel Realms.",
+    "Given a player's description, reply with ONLY a single JSON object — no prose, no markdown fences.",
+    "",
+    "The JSON shape is:",
+    '{"name": string, "role": string, "personality": string, "greeting": string, "emoji": string, "model": string, "homeVillage": number}',
+    "",
+    "Field rules:",
+    '- "name": a memorable character name with a title or epithet (e.g. "Bram the Beekeeper"), max 60 chars.',
+    '- "role": a short job/archetype label, max 60 chars.',
+    '- "personality": a second-person system prompt seed ("You are ..."), 1-3 sentences describing how they speak and behave, max 500 chars.',
+    '- "greeting": the first line they say to the player, in character, max 200 chars.',
+    '- "emoji": ONE emoji that fits the character.',
+    `- "model": one of ${VILLAGER_MODELS.join(", ")} — pick the variant that best fits (0 warm/orange, 1 purple/mystic, 2 green/outdoorsy, 3 blue/scholarly, 4 gold/merchant, 5 red/fiery).`,
+    `- "homeVillage": an integer from 0 to ${Math.max(0, villageCount - 1)} — which village they live in (pick one that fits, or 0).`,
+    "",
+    "Stay family-friendly. Match the requested vibe closely.",
+  ].join("\n");
+}
+
+/** Pull the first JSON object out of a model reply (tolerates stray fences). */
+function extractJson(text: string): unknown {
+  const trimmed = text.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) return null;
+  try {
+    return JSON.parse(trimmed.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+function clampVillager(
+  raw: unknown,
+  villageCount: number,
+): {
+  name: string;
+  role: string;
+  personality: string;
+  greeting: string;
+  emoji: string;
+  model: string;
+  homeVillage: number;
+} | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown, cap: number) =>
+    typeof v === "string" ? v.trim().slice(0, cap) : "";
+  const name = str(r.name, 60);
+  if (!name) return null;
+  const model = VILLAGER_MODELS.includes(r.model as string)
+    ? (r.model as string)
+    : VILLAGER_MODELS[Math.floor(Math.random() * VILLAGER_MODELS.length)];
+  const hv =
+    typeof r.homeVillage === "number" && Number.isFinite(r.homeVillage)
+      ? Math.trunc(r.homeVillage)
+      : 0;
+  return {
+    name,
+    role: str(r.role, 60) || "Villager",
+    personality:
+      str(r.personality, 500) ||
+      `You are ${name}, a friendly villager in a blocky voxel world.`,
+    greeting: str(r.greeting, 200) || "Hello, traveler!",
+    emoji: str(r.emoji, 8) || "🙂",
+    model,
+    homeVillage: Math.min(Math.max(0, hv), Math.max(0, villageCount - 1)),
+  };
+}
+
+router.post("/npc/villager", async (req, res) => {
+  if (generateLimited(req.ip ?? "unknown")) {
+    res.status(429).json({
+      error: "Too many villager requests. Give it a moment, then try again.",
+    });
+    return;
+  }
+
+  const parsed = GenerateVillagerBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Please describe the villager you want (a short sentence or two).",
+    });
+    return;
+  }
+
+  const { description, existingNames, villageCount } = parsed.data;
+  const villages = villageCount ?? 8;
+  const userLines = [description];
+  if (existingNames?.length) {
+    userLines.push(
+      `Already in this world (pick a DIFFERENT name): ${existingNames
+        .slice(0, 64)
+        .join(", ")}`,
+    );
+  }
+
+  const startedAt = Date.now();
+  try {
+    const text = await runCompletion({
+      system: buildVillagerSystemPrompt(villages),
+      messages: [{ role: "user", content: userLines.join("\n") }],
+      maxTokens: 600,
+    });
+
+    const villager = clampVillager(extractJson(text), villages);
+    if (!villager) {
+      req.log.warn({ description }, "Villager generation produced no usable persona");
+      res.status(502).json({
+        error:
+          "The village elder shrugged — couldn't shape that villager. Try rephrasing your idea.",
+      });
+      return;
+    }
+
+    const data = GenerateVillagerResponse.parse({ villager });
+    bus.emit("ai.villager.generated", {
+      durationMs: Date.now() - startedAt,
+    });
+    res.json(data);
+  } catch (err) {
+    req.log.error({ err }, "Villager generation failed");
+    res.status(502).json({
+      error: "The village square went quiet — generation failed. Please try again.",
+    });
   }
 });
 

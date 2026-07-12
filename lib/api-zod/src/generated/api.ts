@@ -107,6 +107,14 @@ export const GetJobStatusResponse = zod.object({
  */
 
 
+export const chatWithNpcBodyPersonaNameMax = 60;
+
+export const chatWithNpcBodyPersonaRoleMax = 60;
+
+export const chatWithNpcBodyPersonaPersonalityMax = 500;
+
+export const chatWithNpcBodyPersonaGreetingMax = 200;
+
 
 
 export const ChatWithNpcBody = zod.object({
@@ -114,11 +122,54 @@ export const ChatWithNpcBody = zod.object({
   "messages": zod.array(zod.object({
   "role": zod.enum(['user', 'assistant']),
   "content": zod.string().min(1)
-}))
+})),
+  "persona": zod.object({
+  "name": zod.string().min(1).max(chatWithNpcBodyPersonaNameMax),
+  "role": zod.string().min(1).max(chatWithNpcBodyPersonaRoleMax),
+  "personality": zod.string().min(1).max(chatWithNpcBodyPersonaPersonalityMax),
+  "greeting": zod.string().max(chatWithNpcBodyPersonaGreetingMax).optional()
+}).optional().describe('A world-roster villager identity; when present the chat uses this persona instead of a built-in NPC definition.')
 })
 
 export const ChatWithNpcResponse = zod.object({
   "reply": zod.string()
+})
+
+
+/**
+ * Turns a plain-language description into a structured, validated villager persona (name, role, personality, greeting, model) for the world roster.
+ * @summary Generate a villager persona from a description
+ */
+export const generateVillagerBodyDescriptionMax = 500;
+
+export const generateVillagerBodyExistingNamesItemMax = 60;
+
+export const generateVillagerBodyExistingNamesMax = 64;
+
+export const generateVillagerBodyVillageCountMax = 64;
+
+
+
+export const GenerateVillagerBody = zod.object({
+  "description": zod.string().min(1).max(generateVillagerBodyDescriptionMax).describe('Plain-language description of the villager to generate'),
+  "existingNames": zod.array(zod.string().max(generateVillagerBodyExistingNamesItemMax)).max(generateVillagerBodyExistingNamesMax).optional().describe('Names already in the roster, so the AI avoids duplicates'),
+  "villageCount": zod.number().min(1).max(generateVillagerBodyVillageCountMax).optional().describe('How many villages exist in the world (home village is picked within range)')
+})
+
+export const generateVillagerResponseVillagerHomeVillageMin = 0;
+
+
+
+export const GenerateVillagerResponse = zod.object({
+  "villager": zod.object({
+  "name": zod.string(),
+  "role": zod.string(),
+  "personality": zod.string(),
+  "greeting": zod.string(),
+  "emoji": zod.string(),
+  "model": zod.string().describe('Visual variant id (villager0..villager5)'),
+  "homeVillage": zod.number().min(generateVillagerResponseVillagerHomeVillageMin)
+})
 })
 
 

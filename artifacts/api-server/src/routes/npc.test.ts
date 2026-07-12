@@ -150,4 +150,125 @@ describe("POST /api/npc/chat", () => {
     expect(throttled).toBe(true);
     expect(lastStatus).toBe(429);
   });
+
+  it("accepts a world-roster persona even with an unknown npcId", async () => {
+    const res = await post({
+      npcId: "vill_custom123",
+      messages: [{ role: "user", content: "Hello!" }],
+      persona: {
+        name: "Bram the Beekeeper",
+        role: "Beekeeper",
+        personality: "You are Bram, a calm beekeeper who hums while he talks.",
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBeTruthy();
+    // the persona should drive the system prompt sent to the model
+    const call = createMock.mock.calls[0][0] as { system: string };
+    expect(call.system).toContain("Bram the Beekeeper");
+    expect(call.system).not.toContain("Quests you can offer");
+  });
+
+  it("rejects a persona that fails schema validation", async () => {
+    const res = await post({
+      npcId: "vill_custom123",
+      messages: [{ role: "user", content: "Hello!" }],
+      persona: { name: "", role: "Beekeeper", personality: "You are Bram." },
+    });
+    expect(res.status).toBe(400);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+});
+
+function postVillager(body: string | object, ip = freshIp()) {
+  return request(app)
+    .post("/api/npc/villager")
+    .set("X-Forwarded-For", ip)
+    .send(body);
+}
+
+const generatedVillager = {
+  name: "Bram the Beekeeper",
+  role: "Beekeeper",
+  personality: "You are Bram, a calm beekeeper who hums while he talks.",
+  greeting: "Ah, mind the bees, friend.",
+  emoji: "🐝",
+  model: "villager2",
+  homeVillage: 1,
+};
+
+describe("POST /api/npc/villager", () => {
+  it("returns a clamped villager persona for a valid request", async () => {
+    createMock.mockResolvedValueOnce({
+      content: [{ type: "text", text: JSON.stringify(generatedVillager) }],
+    });
+    const res = await postVillager({
+      description: "a gentle beekeeper",
+      villageCount: 4,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.villager).toEqual(generatedVillager);
+  });
+
+  it("rejects a missing description via the schema", async () => {
+    const res = await postVillager({});
+    expect(res.status).toBe(400);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it("clamps a hostile model reply (bad model id, out-of-range village, long strings)", async () => {
+    createMock.mockResolvedValueOnce({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ...generatedVillager,
+            model: "../../etc/passwd",
+            homeVillage: 9999,
+            personality: "p".repeat(5000),
+          }),
+        },
+      ],
+    });
+    const res = await postVillager({ description: "x", villageCount: 3 });
+    expect(res.status).toBe(200);
+    expect([
+      "villager0",
+      "villager1",
+      "villager2",
+      "villager3",
+      "villager4",
+      "villager5",
+    ]).toContain(res.body.villager.model);
+    expect(res.body.villager.homeVillage).toBeLessThanOrEqual(2);
+    expect(res.body.villager.personality.length).toBeLessThanOrEqual(500);
+  });
+
+  it("tolerates markdown fences around the JSON", async () => {
+    createMock.mockResolvedValueOnce({
+      content: [
+        {
+          type: "text",
+          text: "```json\n" + JSON.stringify(generatedVillager) + "\n```",
+        },
+      ],
+    });
+    const res = await postVillager({ description: "beekeeper" });
+    expect(res.status).toBe(200);
+    expect(res.body.villager.name).toBe("Bram the Beekeeper");
+  });
+
+  it("returns 502 when the model reply has no usable JSON", async () => {
+    createMock.mockResolvedValueOnce({
+      content: [{ type: "text", text: "Sorry, I cannot do that." }],
+    });
+    const res = await postVillager({ description: "beekeeper" });
+    expect(res.status).toBe(502);
+  });
+
+  it("returns 502 when the AI call fails", async () => {
+    createMock.mockRejectedValueOnce(new Error("upstream boom"));
+    const res = await postVillager({ description: "beekeeper" });
+    expect(res.status).toBe(502);
+  });
 });

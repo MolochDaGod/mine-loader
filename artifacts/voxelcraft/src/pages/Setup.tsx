@@ -13,6 +13,12 @@ import {
 } from "@/lib/worldContent";
 import { CATALOG_CATEGORIES, catalogByCategory } from "@/lib/blockCatalog";
 import { RECIPES } from "@/lib/recipes";
+import {
+  resolveRoster,
+  villagerColor,
+  villageName,
+  type VillagerEntry,
+} from "@/lib/villagers";
 
 /* =====================================================
    PRE-GAME WORLD SETUP
@@ -144,6 +150,20 @@ export default function Setup() {
   const [cfg, setCfg] = useState<WorldContentConfig>(
     () => normalizeContent(scene.content) ?? defaultWorldContent(),
   );
+  // Villager roster: shown for per-villager enable/disable before entering.
+  // `rosterDirty` gates persistence so an untouched tab never overwrites a
+  // shared world's server-side roster with a stale local copy.
+  const [roster, setRoster] = useState<VillagerEntry[]>(() =>
+    resolveRoster(scene.villagers),
+  );
+  const rosterIsDefault = scene.villagers == null;
+  const [rosterDirty, setRosterDirty] = useState(false);
+  const toggleVillager = (id: string) => {
+    setRosterDirty(true);
+    setRoster((r) =>
+      r.map((e) => (e.id === id ? { ...e, enabled: !e.enabled } : e)),
+    );
+  };
 
   // Weapon list: crafted weapons + forged (premium) weapons, deduped by the
   // OUTPUT item id (that's what loot/drops carry and what the gate checks).
@@ -185,13 +205,17 @@ export default function Setup() {
 
   const enterWorld = () => {
     const content = normalizeContent(cfg);
-    flushScene({ ...scene, content });
+    const villagers = rosterDirty ? roster : scene.villagers;
+    flushScene({ ...scene, content, villagers });
     // Shared world: the scene will be replaced by the server's copy on join —
     // stash the owner's picks so Game can merge + relay them after adoption.
+    // The roster rides along only when it was actually touched here.
     if (currentWorld) {
       sessionStorage.setItem(
         `vr_pending_content:${currentWorld.id}`,
-        JSON.stringify({ content }),
+        JSON.stringify(
+          rosterDirty ? { content, villagers: roster } : { content },
+        ),
       );
     }
     navigate("/play");
@@ -353,19 +377,81 @@ export default function Setup() {
                   />
                 ))}
 
-              {tab === "npcs" &&
-                NPC_TOGGLES.map((n) => (
-                  <ToggleRow
-                    key={n.key}
-                    name={n.name}
-                    icon={n.icon}
-                    blurb={n.blurb}
-                    enabled={cfg[n.key]}
-                    onToggle={() =>
-                      setCfg((c) => ({ ...c, [n.key]: !c[n.key] }))
-                    }
-                  />
-                ))}
+              {tab === "npcs" && (
+                <>
+                  {NPC_TOGGLES.map((n) => (
+                    <ToggleRow
+                      key={n.key}
+                      name={n.name}
+                      icon={n.icon}
+                      blurb={n.blurb}
+                      enabled={cfg[n.key]}
+                      onToggle={() =>
+                        setCfg((c) => ({ ...c, [n.key]: !c[n.key] }))
+                      }
+                    />
+                  ))}
+                  <div className="pt-2">
+                    <h3 className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.25em] text-muted-foreground">
+                      Villager Roster{" "}
+                      {rosterIsDefault && !rosterDirty ? "(classic cast)" : ""}
+                    </h3>
+                    <p className="mb-1.5 font-mono text-[10px] leading-tight text-muted-foreground">
+                      This world's named villagers — toggle who shows up.
+                      Create and edit villagers in-game on the Villagers tab.
+                    </p>
+                    <div className="space-y-1.5">
+                      {roster.length === 0 && (
+                        <p className="font-mono text-[10px] text-muted-foreground">
+                          No villagers in this world's roster.
+                        </p>
+                      )}
+                      {roster.map((v) => (
+                        <button
+                          key={v.id}
+                          onClick={() => toggleVillager(v.id)}
+                          data-testid={`toggle-villager-${v.id}`}
+                          className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition ${
+                            v.enabled
+                              ? "border-card-border bg-background/50 hover:border-accent/60"
+                              : "border-destructive/40 bg-destructive/5 opacity-70 hover:opacity-90"
+                          }`}
+                        >
+                          <span
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-black/40 text-sm"
+                            style={{ background: villagerColor(v.model) }}
+                          >
+                            {v.emoji}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className={`block truncate font-mono text-xs font-bold ${
+                                v.enabled
+                                  ? "text-foreground"
+                                  : "text-muted-foreground line-through"
+                              }`}
+                            >
+                              {v.name}
+                            </span>
+                            <span className="block truncate font-mono text-[10px] leading-tight text-muted-foreground">
+                              {v.role} · {villageName(v.homeVillage)}
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
+                              v.enabled
+                                ? "bg-accent/20 text-accent"
+                                : "bg-destructive/20 text-destructive"
+                            }`}
+                          >
+                            {v.enabled ? "On" : "Off"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {tab === "ai" && (
                 <>

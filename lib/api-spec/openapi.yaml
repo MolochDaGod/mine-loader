@@ -173,6 +173,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /npc/villager:
+    post:
+      operationId: generateVillager
+      tags: [npc]
+      summary: Generate a villager persona from a description
+      description: Turns a plain-language description into a structured, validated villager persona (name, role, personality, greeting, model) for the world roster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateVillagerInput"
+      responses:
+        "200":
+          description: Generated villager persona
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateVillagerReply"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /dungeon/generate:
     post:
       operationId: generateDungeon
@@ -666,12 +691,81 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/NpcChatMessage"
+        persona:
+          $ref: "#/components/schemas/VillagerPersona"
+    VillagerPersona:
+      type: object
+      description: A world-roster villager identity; when present the chat uses this persona instead of a built-in NPC definition.
+      required: [name, role, personality]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        role:
+          type: string
+          minLength: 1
+          maxLength: 60
+        personality:
+          type: string
+          minLength: 1
+          maxLength: 500
+        greeting:
+          type: string
+          maxLength: 200
     NpcChatReply:
       type: object
       required: [reply]
       properties:
         reply:
           type: string
+    GenerateVillagerInput:
+      type: object
+      required: [description]
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Plain-language description of the villager to generate
+        existingNames:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            maxLength: 60
+          description: Names already in the roster, so the AI avoids duplicates
+        villageCount:
+          type: integer
+          minimum: 1
+          maximum: 64
+          description: How many villages exist in the world (home village is picked within range)
+    GeneratedVillager:
+      type: object
+      required: [name, role, personality, greeting, emoji, model, homeVillage]
+      properties:
+        name:
+          type: string
+        role:
+          type: string
+        personality:
+          type: string
+        greeting:
+          type: string
+        emoji:
+          type: string
+        model:
+          type: string
+          description: Visual variant id (villager0..villager5)
+        homeVillage:
+          type: integer
+          minimum: 0
+    GenerateVillagerReply:
+      type: object
+      required: [villager]
+      properties:
+        villager:
+          $ref: "#/components/schemas/GeneratedVillager"
     GenerateDungeonInput:
       type: object
       required: [prompt]

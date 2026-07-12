@@ -34,6 +34,8 @@ import type {
   DistributableAsset,
   GenerateDungeonInput,
   GenerateDungeonReply,
+  GenerateVillagerInput,
+  GenerateVillagerReply,
   GetAssetsParams,
   GetBlocksParams,
   HealthStatus,
@@ -611,6 +613,78 @@ export const useChatWithNpc = <TError = ErrorType<ApiErrorResponse>,
         TContext
       > => {
       return useMutation(getChatWithNpcMutationOptions(options));
+    }
+
+export const getGenerateVillagerUrl = () => {
+
+
+
+
+  return `/api/npc/villager`
+}
+
+/**
+ * Turns a plain-language description into a structured, validated villager persona (name, role, personality, greeting, model) for the world roster.
+ * @summary Generate a villager persona from a description
+ */
+export const generateVillager = async (generateVillagerInput: GenerateVillagerInput, options?: RequestInit): Promise<GenerateVillagerReply> => {
+
+  return customFetch<GenerateVillagerReply>(getGenerateVillagerUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(generateVillagerInput)
+  }
+);}
+
+
+
+
+
+export const getGenerateVillagerMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateVillager>>, TError,{data: BodyType<GenerateVillagerInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof generateVillager>>, TError,{data: BodyType<GenerateVillagerInput>}, TContext> => {
+
+const mutationKey = ['generateVillager'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof generateVillager>>, {data: BodyType<GenerateVillagerInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  generateVillager(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GenerateVillagerMutationResult = NonNullable<Awaited<ReturnType<typeof generateVillager>>>
+    export type GenerateVillagerMutationBody = BodyType<GenerateVillagerInput>
+    export type GenerateVillagerMutationError = ErrorType<ApiErrorResponse>
+
+    /**
+ * @summary Generate a villager persona from a description
+ */
+export const useGenerateVillager = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateVillager>>, TError,{data: BodyType<GenerateVillagerInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof generateVillager>>,
+        TError,
+        {data: BodyType<GenerateVillagerInput>},
+        TContext
+      > => {
+      return useMutation(getGenerateVillagerMutationOptions(options));
     }
 
 export const getGenerateDungeonUrl = () => {

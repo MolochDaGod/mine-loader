@@ -25,6 +25,7 @@ import type { ProgressData, SceneBlob } from "@workspace/world-protocol";
 import type { InventoryItem, PlayerState } from "@/lib/gameTypes";
 import { normalizeScene } from "@/lib/editorTypes";
 import { normalizeContent, type WorldContentConfig } from "@/lib/worldContent";
+import { normalizeVillagers, type VillagerEntry } from "@/lib/villagers";
 import {
   HOTBAR_SIZE,
   isRangedItem,
@@ -82,6 +83,7 @@ function sceneSigOf(s: SceneDoc): string {
     spawn: s.spawn ?? null,
     custom: s.custom ?? null,
     content: s.content ?? null,
+    villagers: s.villagers ?? null,
   });
 }
 
@@ -91,16 +93,25 @@ function sceneSigOf(s: SceneDoc): string {
  *  is removed on read so a later rejoin doesn't re-apply a stale selection.
  *  Returns null when there is no pending selection at all (joiner path);
  *  a wrapper with `content: null` means "owner explicitly reset to default". */
-function takePendingContent(
-  worldId: string,
-): { content: WorldContentConfig | null } | null {
+function takePendingContent(worldId: string): {
+  content: WorldContentConfig | null;
+  /** undefined = setup didn't touch the roster; array/null = apply this. */
+  villagers?: VillagerEntry[] | null;
+} | null {
   const key = `vr_pending_content:${worldId}`;
   const raw = sessionStorage.getItem(key);
   if (raw == null) return null;
   sessionStorage.removeItem(key);
   try {
-    const parsed = JSON.parse(raw) as { content?: unknown };
-    return { content: normalizeContent(parsed?.content) };
+    const parsed = JSON.parse(raw) as { content?: unknown; villagers?: unknown };
+    const out: {
+      content: WorldContentConfig | null;
+      villagers?: VillagerEntry[] | null;
+    } = { content: normalizeContent(parsed?.content) };
+    if ("villagers" in (parsed ?? {})) {
+      out.villagers = normalizeVillagers(parsed.villagers);
+    }
+    return out;
   } catch {
     return null;
   }
@@ -362,6 +373,11 @@ export default function Game() {
       let contentChanged = false;
       if (pending) {
         const merged = { ...s, content: pending.content ?? undefined };
+        // roster edits from Setup ride the same pending stash; undefined means
+        // the owner never touched the Villagers tab, so keep the server's copy.
+        if (pending.villagers !== undefined) {
+          merged.villagers = pending.villagers;
+        }
         contentChanged = sceneSigOf(merged) !== sceneSigOf(s);
         s = merged;
       }
@@ -1080,7 +1096,31 @@ export default function Game() {
                     }
                   />
                 )}
-                {tab === "chat" && <NpcChat />}
+                {tab === "chat" && (
+                  <NpcChat
+                    villagers={
+                      liveScene.current?.villagers ?? scene.villagers ?? null
+                    }
+                    villageCount={
+                      canvasRef.current?.engine?.getVillageCount() ?? 0
+                    }
+                    onChange={(next) => {
+                      const eng = canvasRef.current?.engine;
+                      if (eng) {
+                        // updates the live world + commits the scene, which
+                        // flows back through onSceneChange (persist + relay).
+                        eng.applyVillagers(next);
+                      } else {
+                        const s = {
+                          ...(liveScene.current ?? scene),
+                          villagers: next,
+                        };
+                        liveScene.current = s;
+                        flushScene(s);
+                      }
+                    }}
+                  />
+                )}
                 {tab === "inventory" && <InventoryPanel />}
                 {tab === "quests" && (
                   <QuestLog

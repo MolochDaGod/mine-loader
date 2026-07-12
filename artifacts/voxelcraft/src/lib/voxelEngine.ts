@@ -23,6 +23,13 @@ import {
 import { blockMeta } from "./blockCatalogMeta";
 import { aggressionScale, filterLootStacks } from "./worldContent";
 import {
+  resolveRoster,
+  rosterForVillage,
+  fillerVillagerCount,
+  VILLAGER_MODEL_TINTS,
+  type VillagerEntry,
+} from "./villagers";
+import {
   DEFAULT_BINDINGS,
   GAME_ACTIONS,
   type Bindings,
@@ -1251,6 +1258,13 @@ export class VoxelEngine {
   }[] = [];
   // holder -> animator/style lookup so buildFoes can wire a foe to its rig
   private foeAnim = new Map<THREE.Object3D, { animator: CharacterAnimator; style: AttackStyle }>();
+  // World-roster villagers: holder -> roster entry (drives persona chat lookup)
+  // plus the nameplate textures/materials WE created (disposed on clear).
+  private rosterVillagers = new Map<THREE.Object3D, VillagerEntry>();
+  private villagerLabels: {
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  }[] = [];
   // one cloned+tinted material per (role, source-material), reused across all
   // instances and regenerations so tinting never leaks GPU materials
   private tintCache = new Map<string, THREE.Material>();
@@ -1258,6 +1272,20 @@ export class VoxelEngine {
   // resolved after a newer reset) can detect they're outdated and bail.
   private authoredToken = { id: 0 };
   private modelsToken = { id: 0 };
+  // Last inputs handed to populateModels so a villager-roster edit can respawn
+  // the procedural scatter (villagers included) without regenerating terrain.
+  private lastPopulate: {
+    result: {
+      CHUNK: number;
+      heights: Int32Array;
+      biome: Uint8Array;
+      WATER: number;
+      villages: { x: number; z: number; y: number }[];
+      enemies: { x: number; z: number; y: number }[];
+      caverns?: { x: number; z: number; y: number; dungeon: boolean }[];
+    };
+    seed: number;
+  } | null = null;
 
   // render-loop power saving
   private paused = false;
@@ -3832,6 +3860,14 @@ export class VoxelEngine {
     this.modelsToken.id++;
     this.patrols = [];
     this.allies = [];
+    // roster villager nameplates are OUR canvas textures/materials — dispose
+    // them (the holders they hang on are detach-only template clones).
+    for (const l of this.villagerLabels) {
+      l.mat.dispose();
+      l.tex.dispose();
+    }
+    this.villagerLabels = [];
+    this.rosterVillagers.clear();
     for (const c of this.critters) c.mixer.stopAllAction();
     this.critters = [];
     for (const h of this.humanoids) h.animator.dispose();
@@ -4244,6 +4280,7 @@ export class VoxelEngine {
       patrol?: { radius: number; speed: number },
       forceY?: number,
       allowOnSite = false,
+      rosterEntry?: VillagerEntry,
     ) => {
       if (charCount >= MAX_CHARS) return;
       // setup-screen gating: villagers vs hostile foes (zombie/hero) toggle
@@ -4273,7 +4310,20 @@ export class VoxelEngine {
         key === "zombie" ? "zombie" : key === "hero" ? "hero" : "villager";
       const model = inst.holder.children[0];
       if (model) model.rotation.y += HUMANOID_FACE_YAW;
-      this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
+      // Roster villagers tint by their visual variant (distinct tint-cache key
+      // per variant so cached materials never collide across tints).
+      if (rosterEntry) {
+        const tint =
+          VILLAGER_MODEL_TINTS[rosterEntry.model] ?? ROLE_TINT[role];
+        this.tintHumanoid(inst.holder, "villager:" + rosterEntry.model, tint);
+        const { sprite, tex, mat } = this.makeNameSprite(rosterEntry.name);
+        sprite.position.set(0, 2.6, 0);
+        inst.holder.add(sprite);
+        this.villagerLabels.push({ tex, mat });
+        this.rosterVillagers.set(inst.holder, rosterEntry);
+      } else {
+        this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
+      }
       const y = forceY != null ? forceY : yTop(ix, iz);
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = rng() * Math.PI * 2;
@@ -4343,6 +4393,9 @@ export class VoxelEngine {
 
     const mountainRocks = ["rock3", "rock10", "rock11", "rock12"];
 
+    // Effective villager roster for this world (null scene field = default cast)
+    const roster = resolveRoster(this.scene_?.villagers);
+
     // VILLAGES — buildings, lanterns, a chest, and idle villagers
     for (let vi = 0; vi < result.villages.length; vi++) {
       const v = result.villages[vi];
@@ -4379,8 +4432,25 @@ export class VoxelEngine {
       spawnProp("blacksmith_stand", v.x + 5, v.z - 4, 0);
       spawnProp("weapon_rack", v.x + 3, v.z - 4, -Math.PI / 2);
       spawnProp("barrel_water", v.x + 6, v.z - 4, 0);
-      const nv = 3 + Math.floor(rng() * 3);
-      for (let i = 0; i < nv; i++) {
+      // World-roster villagers live at their home village (index resolved
+      // modulo the actual village count); unnamed filler locals top the
+      // population up to the minimum so no village is a ghost town.
+      const locals = rosterForVillage(roster, vi, result.villages.length);
+      for (const entry of locals) {
+        const ang = rng() * Math.PI * 2;
+        const r = 2 + rng() * 5;
+        spawnChar(
+          "villager",
+          v.x + Math.cos(ang) * r,
+          v.z + Math.sin(ang) * r,
+          undefined,
+          undefined,
+          false,
+          entry,
+        );
+      }
+      const fillers = fillerVillagerCount(locals.length);
+      for (let i = 0; i < fillers; i++) {
         const ang = rng() * Math.PI * 2;
         const r = 2 + rng() * 5;
         spawnChar(
@@ -4849,6 +4919,7 @@ export class VoxelEngine {
       this.buildClouds();
       this.applyTOD();
 
+      this.lastPopulate = { result, seed };
       void this.populateModels(result, seed);
       void this.applyScene();
 
@@ -5167,6 +5238,29 @@ export class VoxelEngine {
 
   getScene(): SceneDoc | null {
     return this.scene_;
+  }
+
+  /** How many villages the generated world actually has (0 = not built yet). */
+  getVillageCount(): number {
+    return this.lastPopulate?.result.villages.length ?? 0;
+  }
+
+  /** Apply an edited villager roster to the live world: update the working
+   *  scene and respawn the procedural scatter (villagers included) WITHOUT
+   *  regenerating terrain. Skipped mid-Play (live foes reference procedural
+   *  patrol holders); the roster then applies on the next populate. Emits the
+   *  scene change so the UI persists + relays it. */
+  applyVillagers(villagers: VillagerEntry[] | null): void {
+    if (!this.scene_) return;
+    this.scene_ = { ...this.scene_, villagers };
+    this.commitScene();
+    if (this.mode === "play") return;
+    const lp = this.lastPopulate;
+    if (!lp) return;
+    void this.populateModels(lp.result, lp.seed);
+    // populateModels → clearWorldModels emptied entityGroup (incl. remote
+    // avatars); drop our avatar entries so the render tick rebuilds them.
+    this.clearRemoteAvatarMeshes();
   }
 
   setEditorTool(tool: EditorTool) {
@@ -6822,9 +6916,18 @@ export class VoxelEngine {
    *  authored entities so the change is visible immediately. */
   applyRemoteScene(scene: SceneDoc): void {
     if (!this.scene_) return;
+    // a remote roster edit must respawn this client's villagers too (outside
+    // Play — mid-Play the procedural scatter is owned by the live foe list).
+    const villagersChanged =
+      JSON.stringify(this.scene_.villagers ?? null) !==
+      JSON.stringify(scene.villagers ?? null);
     // keep our own (live-relayed) terrain edits; adopt the host's authored content.
     const keepBlockEdits = this.scene_.blockEdits;
     this.scene_ = { ...scene, blockEdits: keepBlockEdits };
+    if (villagersChanged && this.mode !== "play" && this.lastPopulate) {
+      void this.populateModels(this.lastPopulate.result, this.lastPopulate.seed);
+      this.clearRemoteAvatarMeshes();
+    }
     this.undoStack = [];
     this.redoStack = [];
     // a remote-driven scene can drop the object we had selected locally.

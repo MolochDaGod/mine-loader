@@ -5,6 +5,7 @@ import {
 } from "@workspace/dungeon-spec";
 import { normalizeCustom, type CustomContent } from "./customContent";
 import { normalizeContent, type WorldContentConfig } from "./worldContent";
+import { normalizeVillagers, type VillagerEntry } from "./villagers";
 
 // The dungeon spec, its grid alphabet, and the engine-safe normalizer live in
 // the shared `@workspace/dungeon-spec` lib so the engine, the 2D minimap, the
@@ -178,6 +179,11 @@ export interface SceneDoc {
    *  the scene so it persists per world and reaches every joiner. null =
    *  everything enabled (the default). */
   content?: WorldContentConfig | null;
+  /** World-linked villager roster (named AI personas with home villages);
+   *  rides the scene so it persists, exports, shares, and relays. null =
+   *  never customized (the classic default cast applies); [] = deliberately
+   *  no named villagers. */
+  villagers?: VillagerEntry[] | null;
 }
 
 export type SceneObject =
@@ -200,6 +206,7 @@ export function emptyScene(): SceneDoc {
     map: null,
     custom: null,
     content: null,
+    villagers: null,
   };
 }
 
@@ -327,6 +334,7 @@ export function normalizeScene(raw: unknown): SceneDoc {
     map: normalizeMap((r as { map?: unknown }).map),
     custom: normalizeCustom((r as { custom?: unknown }).custom),
     content: normalizeContent((r as { content?: unknown }).content),
+    villagers: normalizeVillagers((r as { villagers?: unknown }).villagers),
   };
 }
 

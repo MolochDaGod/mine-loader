@@ -6,9 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { NpcChatMessage } from './npcChatMessage';
+import type { VillagerPersona } from './villagerPersona';
 
 export interface NpcChatInput {
   /** @minLength 1 */
   npcId: string;
   messages: NpcChatMessage[];
+  persona?: VillagerPersona;
 }
