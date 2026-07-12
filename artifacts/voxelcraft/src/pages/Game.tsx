@@ -31,8 +31,11 @@ import {
   isRangedItem,
   countBolts,
   withBoltCount,
+  countArrows,
+  withArrowCount,
   removeItem,
   BOLT_ITEM_ID,
+  ARROW_ITEM_ID,
   type LootStack,
 } from "@/lib/items";
 import { Crosshair } from "@/components/Crosshair";
@@ -201,6 +204,8 @@ export default function Game() {
   // mirror the engine's live bolt count back into the inventory so the crossbow
   // draws from real ammo (consumed per shot, restocked by recovering bolts).
   const lastAmmoRef = useRef<number>(countBolts(inventory));
+  // same mirror for the bow's arrow pool (bolts and arrows are separate stocks)
+  const lastArrowsRef = useRef<number>(countArrows(inventory));
   const onCombat = (s: CombatState) => {
     setCombat(s);
     const h = Math.round(s.health);
@@ -213,6 +218,11 @@ export default function Game() {
       if (a !== lastAmmoRef.current) {
         lastAmmoRef.current = a;
         setInventory((inv) => withBoltCount(inv, a));
+      }
+      const ar = Math.max(0, Math.round(s.arrows));
+      if (ar !== lastArrowsRef.current) {
+        lastArrowsRef.current = ar;
+        setInventory((inv) => withArrowCount(inv, ar));
       }
     }
   };
@@ -338,6 +348,7 @@ export default function Game() {
     if (Array.isArray(data.inventory)) {
       setInventory(() => data.inventory!.map((it) => ({ ...it })));
       lastAmmoRef.current = countBolts(data.inventory);
+      lastArrowsRef.current = countArrows(data.inventory);
     }
     if (data.player) {
       setPlayer((p) => ({ ...p, ...data.player }));
@@ -439,6 +450,14 @@ export default function Game() {
       lastAmmoRef.current = newTotal;
       canvasRef.current?.engine?.setAmmo(newTotal);
     }
+    const arrows = loot
+      .filter((l) => l.id === ARROW_ITEM_ID)
+      .reduce((n, l) => n + l.count, 0);
+    if (arrows > 0) {
+      const newTotal = lastArrowsRef.current + arrows;
+      lastArrowsRef.current = newTotal;
+      canvasRef.current?.engine?.setAmmo(lastAmmoRef.current, newTotal);
+    }
     const summary = loot.map((l) => `${l.count} ${l.name}`).join(", ");
     showToast(`📦 Found ${summary}`);
     // advance any accepted collect missions (functional updates compose with
@@ -454,13 +473,16 @@ export default function Game() {
     setContainer({ stacks: loot, dungeon });
   };
 
-  // Re-sync the engine's live ammo authority after bolts are folded into the bag
-  // (takeContainerLoot returns how many bolts were taken in the transaction).
-  const syncAmmo = (boltsTaken: number) => {
-    if (boltsTaken <= 0) return;
-    const newTotal = lastAmmoRef.current + boltsTaken;
-    lastAmmoRef.current = newTotal;
-    canvasRef.current?.engine?.setAmmo(newTotal);
+  // Re-sync the engine's live ammo authority after bolts/arrows are folded into
+  // the bag (takeContainerLoot returns how many of each were taken).
+  const syncAmmo = (taken: { bolts: number; arrows: number }) => {
+    if (taken.bolts <= 0 && taken.arrows <= 0) return;
+    if (taken.bolts > 0) lastAmmoRef.current += taken.bolts;
+    if (taken.arrows > 0) lastArrowsRef.current += taken.arrows;
+    canvasRef.current?.engine?.setAmmo(
+      lastAmmoRef.current,
+      lastArrowsRef.current,
+    );
   };
 
   const takeFromContainer = (index: number) => {
@@ -519,11 +541,13 @@ export default function Game() {
     if (next === "play") {
       eng.setCombatMaxHealth(player.maxHealth);
       lastHealthRef.current = player.maxHealth;
-      // draw the crossbow from the player's real bolt stock; the engine becomes
-      // the authority during Play and mirrors changes back via onCombat.
+      // draw the crossbow/bow from the player's real bolt+arrow stock; the
+      // engine becomes the authority during Play and mirrors back via onCombat.
       const bolts = countBolts(inventory);
+      const arrows = countArrows(inventory);
       lastAmmoRef.current = bolts;
-      eng.setAmmo(bolts);
+      lastArrowsRef.current = arrows;
+      eng.setAmmo(bolts, arrows);
     }
     eng.setMode(next);
   };
@@ -542,6 +566,8 @@ export default function Game() {
       eng.setHeldItem(item?.model ?? null, {
         damage: item?.damage,
         ranged: item?.ranged,
+        ammo: item?.ammo,
+        magic: item?.magic,
         trap: item?.trap ?? null,
         trapItemId: item?.trap ? item.id : null,
         trapCount: item?.trap ? item.count : 0,

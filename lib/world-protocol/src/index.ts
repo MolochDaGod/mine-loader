@@ -68,6 +68,16 @@ export type ActionMsg =
       dx: number;
       dy: number;
       dz: number;
+    }
+  | {
+      kind: "spell";
+      spell: "fireball" | "blizzard" | "heal" | "barrier" | "push";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
     };
 
 /** Opaque authored-scene blob (full SceneDoc; normalised on the client). */
@@ -206,6 +216,18 @@ const actionMsg = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("melee") }),
   z.object({
     kind: z.literal("shoot"),
+    ox: finite,
+    oy: finite,
+    oz: finite,
+    dx: finite,
+    dy: finite,
+    dz: finite,
+  }),
+  // spell casts relay origin + direction; the relay MUST know this shape or it
+  // strips the message (same invariant as PeerTransform fields)
+  z.object({
+    kind: z.literal("spell"),
+    spell: z.enum(["fireball", "blizzard", "heal", "barrier", "push"]),
     ox: finite,
     oy: finite,
     oz: finite,

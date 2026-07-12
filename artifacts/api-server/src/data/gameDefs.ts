@@ -400,6 +400,34 @@ const CATEGORIES: RawCategory[] = [
         tags: ["ammo", "craftable"],
       },
       {
+        id: "longbow",
+        name: "Longbow",
+        icon: "🏹",
+        summary: "Arcing ranged weapon that fires arrows — a separate ammo pool from bolts.",
+        details:
+          "The longbow fires arrows on a gravity arc: slower than crossbow bolts but hitting harder at range. Aiming down sights (hold RMB) zooms the camera; each shot consumes one arrow. Missed arrows stick in the ground and can be recovered.",
+        properties: [
+          { label: "Ammo", value: "Arrows (own pool, separate from bolts)" },
+          { label: "Trajectory", value: "Gravity arc — lead and loft your shots" },
+          { label: "Recovery", value: "Spent arrows can be picked back up" },
+        ],
+        tags: ["weapon", "ranged", "craftable"],
+      },
+      {
+        id: "arrows",
+        name: "Arrows",
+        icon: "➶",
+        summary: "Stackable longbow ammunition; craftable and recoverable.",
+        details:
+          "Arrows are the longbow's ammo, tracked separately from crossbow bolts. Craft them from materials, loot them from chests, or recover them from the ground after a miss.",
+        properties: [
+          { label: "Stackable", value: "Yes (single quiver count)" },
+          { label: "Pool", value: "Separate from bolts — each weapon draws its own" },
+          { label: "Recovery", value: "Walk over a spent arrow to pick it up" },
+        ],
+        tags: ["ammo", "craftable"],
+      },
+      {
         id: "materials",
         name: "Materials (Oak Log / Stone)",
         icon: "🪵",
@@ -443,6 +471,104 @@ const CATEGORIES: RawCategory[] = [
           { label: "Persistence", value: "Saved per-user in the browser" },
         ],
         tags: ["inventory", "ui"],
+      },
+    ],
+  },
+  {
+    id: "magic",
+    name: "Magic & Spells",
+    icon: "🪄",
+    description:
+      "The mage kit: hold a magic weapon (wizard staff) to unlock a five-spell bar powered by regenerating mana.",
+    entries: [
+      {
+        id: "mana",
+        name: "Mana",
+        icon: "🔷",
+        summary: "The spell resource — spent per cast, regenerates over time.",
+        details:
+          "Every spell costs mana. The pool regenerates steadily while in Play mode and refills on entering Play. The mana bar only shows while a magic weapon is held.",
+        properties: [
+          { label: "Pool", value: "100" },
+          { label: "Regen", value: "7 / second" },
+          { label: "Shown", value: "While holding a magic weapon" },
+        ],
+        tags: ["magic", "resource"],
+      },
+      {
+        id: "spell-fireball",
+        name: "Fireball",
+        icon: "🔥",
+        summary: "Hurl an exploding projectile — splash damage around the impact.",
+        details:
+          "Launches a fast fire projectile where you aim. On impact it explodes, damaging every foe in the blast radius with distance falloff. In PvP the blast also hits rival players.",
+        properties: [
+          { label: "Damage", value: "24 at the epicenter (falls off)" },
+          { label: "Blast radius", value: "3.2 units" },
+          { label: "Cost / cooldown", value: "25 mana / 3 s" },
+          { label: "Default key", value: "Z" },
+        ],
+        tags: ["magic", "spell", "damage"],
+      },
+      {
+        id: "spell-blizzard",
+        name: "Blizzard",
+        icon: "❄️",
+        summary: "Freeze an area — foes inside are chilled (slowed) and take damage over time.",
+        details:
+          "Places a frozen zone where you aim (up to a max range). Foes inside are slowed and tick damage for the zone's duration — great for kiting packs or holding a chokepoint.",
+        properties: [
+          { label: "Radius / duration", value: "4.5 units / 6 s" },
+          { label: "Damage", value: "4 / second inside" },
+          { label: "Slow", value: "Foes move at 45% speed" },
+          { label: "Cost / cooldown", value: "35 mana / 9 s" },
+          { label: "Default key", value: "X" },
+        ],
+        tags: ["magic", "spell", "control"],
+      },
+      {
+        id: "spell-heal",
+        name: "Heal",
+        icon: "💚",
+        summary: "Restore your own health.",
+        details:
+          "Instantly restores health to the caster (never over max — casting at full health does nothing and costs nothing).",
+        properties: [
+          { label: "Restores", value: "8 health" },
+          { label: "Cost / cooldown", value: "30 mana / 6 s" },
+          { label: "Default key", value: "H" },
+        ],
+        tags: ["magic", "spell", "support"],
+      },
+      {
+        id: "spell-barrier",
+        name: "Barrier",
+        icon: "🛡️",
+        summary: "Raise a shield that absorbs incoming damage before your health.",
+        details:
+          "Wraps the caster in a barrier that soaks damage before armor and health. It shatters when its absorb runs out or its duration expires.",
+        properties: [
+          { label: "Absorb", value: "20 damage" },
+          { label: "Duration", value: "10 s" },
+          { label: "Cost / cooldown", value: "30 mana / 12 s" },
+          { label: "Default key", value: "B" },
+        ],
+        tags: ["magic", "spell", "defense"],
+      },
+      {
+        id: "spell-push",
+        name: "Force Push",
+        icon: "💨",
+        summary: "Blast foes in front of you away with knockback.",
+        details:
+          "Shoves every foe in a forward arc away from the caster with heavy knockback and a little damage — a panic button when you're being swarmed.",
+        properties: [
+          { label: "Reach", value: "6 units, forward arc" },
+          { label: "Damage", value: "4 + strong knockback" },
+          { label: "Cost / cooldown", value: "18 mana / 4 s" },
+          { label: "Default key", value: "G" },
+        ],
+        tags: ["magic", "spell", "control"],
       },
     ],
   },

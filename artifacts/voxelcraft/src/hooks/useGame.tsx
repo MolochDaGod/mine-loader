@@ -26,6 +26,7 @@ import {
   totalDefense as sumDefense,
   HOTBAR_SIZE,
   BOLT_ITEM_ID,
+  ARROW_ITEM_ID,
   type LootStack,
 } from "@/lib/items";
 import { applyCraft, type Recipe } from "@/lib/recipes";
@@ -129,7 +130,7 @@ interface GameContextValue {
    *  the bag, `blueprint:*` stacks learn their recipe, and bolt stacks add to the
    *  bag. Returns the number of bolts added so the caller can re-sync the engine's
    *  live ammo authority. Persists synchronously in one transaction. */
-  takeContainerLoot: (stacks: LootStack[]) => number;
+  takeContainerLoot: (stacks: LootStack[]) => { bolts: number; arrows: number };
   /** The lobby world the player is set to enter (drives the realtime join).
    *  null for offline guests / before a world is chosen. Persisted. */
   currentWorld: CurrentWorld | null;
@@ -404,11 +405,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
   // the last write clobber the others — so all inventory + discovery changes are
   // folded together here. Returns the bolt count for engine ammo re-sync.
   const takeContainerLoot = useCallback(
-    (stacks: LootStack[]): number => {
+    (stacks: LootStack[]): { bolts: number; arrows: number } => {
       const cur = saveRef.current;
       let inv = cur.inventory;
       const learned = [...(cur.discovered ?? [])];
       let bolts = 0;
+      let arrows = 0;
       for (const stack of stacks) {
         const recipeId = blueprintRecipeId(stack.id);
         if (recipeId) {
@@ -425,12 +427,13 @@ export function GameProvider({ children }: { children: ReactNode }) {
           cosmeticSlot: stack.cosmeticSlot,
         });
         if (stack.id === BOLT_ITEM_ID) bolts += stack.count;
+        if (stack.id === ARROW_ITEM_ID) arrows += stack.count;
       }
       const merged = { ...cur, inventory: inv, discovered: learned };
       saveRef.current = merged;
       setSave(merged);
       persist(merged);
-      return bolts;
+      return { bolts, arrows };
     },
     [persist],
   );

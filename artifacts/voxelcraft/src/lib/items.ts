@@ -1,4 +1,4 @@
-import type { CosmeticSlot, InventoryItem, ItemKind } from "./gameTypes";
+import type { AmmoKind, CosmeticSlot, InventoryItem, ItemKind } from "./gameTypes";
 import { blockMeta } from "./blockCatalogMeta";
 
 /** Tool/weapon items backed by 3D models (modelLibrary TOOLS keys). The emoji
@@ -23,7 +23,7 @@ export const TOOL_ITEMS: InventoryItem[] = [
   // Ranged weapon: a crossbow whose held view-model is built procedurally in
   // the engine (model key "crossbow", no asset file — the 🏹 emoji is the
   // inventory icon). Equipping it shows the precise reticle and fires bolts.
-  { id: "crossbow", name: "Crossbow", emoji: "🏹", count: 1, model: "crossbow", ranged: true },
+  { id: "crossbow", name: "Crossbow", emoji: "🏹", count: 1, model: "crossbow", ranged: true, ammo: "bolt" },
 ];
 
 const tool = (id: string) => TOOL_ITEMS.find((t) => t.id === id)!;
@@ -46,9 +46,37 @@ export const BOLT_ITEM: InventoryItem = {
   count: 0,
 };
 
+/** Inventory id of the consumable bow ammo. */
+export const ARROW_ITEM_ID = "arrow";
+
+/** The stackable arrow item bows consume when firing. Restocked by recovering
+ *  spent arrows off the ground in Play mode, from chests, or by fletching. */
+export const ARROW_ITEM: InventoryItem = {
+  id: ARROW_ITEM_ID,
+  name: "Arrow",
+  emoji: "🏹",
+  count: 0,
+};
+
+/** The consumable item a given ammo kind draws from. */
+export const AMMO_ITEMS: Record<AmmoKind, InventoryItem> = {
+  bolt: BOLT_ITEM,
+  arrow: ARROW_ITEM,
+};
+
+/** The ammo kind a ranged weapon fires (legacy ranged items default to bolt). */
+export function ammoKindOf(item?: InventoryItem | null): AmmoKind {
+  return item?.ammo === "arrow" ? "arrow" : "bolt";
+}
+
 /** Total bolts the player is carrying across inventory slots. */
 export function countBolts(inv: InventoryItem[]): number {
   return inv.reduce((n, it) => (it.id === BOLT_ITEM_ID ? n + it.count : n), 0);
+}
+
+/** Total arrows the player is carrying across inventory slots. */
+export function countArrows(inv: InventoryItem[]): number {
+  return inv.reduce((n, it) => (it.id === ARROW_ITEM_ID ? n + it.count : n), 0);
 }
 
 /** Total count of a given item id across all inventory slots. */
@@ -101,19 +129,40 @@ export function withBoltCount(
   inv: InventoryItem[],
   count: number,
 ): InventoryItem[] {
+  return withAmmoCount(inv, "bolt", count);
+}
+
+/** Return a new inventory with the player's arrow count set to `count` (same
+ *  slot-folding semantics as withBoltCount). */
+export function withArrowCount(
+  inv: InventoryItem[],
+  count: number,
+): InventoryItem[] {
+  return withAmmoCount(inv, "arrow", count);
+}
+
+/** Set the carried count of one ammo kind, folding duplicate slots into the
+ *  first and appending a slot when none exists (kept even at zero so the
+ *  HUD/inventory still shows the player can carry that ammo). */
+export function withAmmoCount(
+  inv: InventoryItem[],
+  kind: AmmoKind,
+  count: number,
+): InventoryItem[] {
+  const proto = AMMO_ITEMS[kind];
   const c = Math.max(0, Math.floor(count));
   let assigned = false;
   const next: InventoryItem[] = [];
   for (const it of inv) {
-    if (it.id === BOLT_ITEM_ID) {
-      if (assigned) continue; // collapse duplicate bolt slots
+    if (it.id === proto.id) {
+      if (assigned) continue; // collapse duplicate ammo slots
       assigned = true;
       next.push({ ...it, count: c });
     } else {
       next.push(it);
     }
   }
-  if (!assigned) next.push({ ...BOLT_ITEM, count: c });
+  if (!assigned) next.push({ ...proto, count: c });
   return next;
 }
 
@@ -567,6 +616,7 @@ export const STARTING_INVENTORY: InventoryItem[] = [
   // backpack
   { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32 },
   { ...BOLT_ITEM, count: 48 },
+  { ...ARROW_ITEM, count: 24 },
   tool("shovel_diamond"),
   { id: "bread", name: "Bread", emoji: "🍞", count: 8 },
   { id: "apple", name: "Apple", emoji: "🍎", count: 5 },

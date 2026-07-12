@@ -143,6 +143,10 @@ interface ForgedDef {
   emoji: string;
   damage: number;
   ranged?: boolean;
+  /** ranged: which consumable it fires (bows use arrows, crossbows bolts) */
+  ammo?: "bolt" | "arrow";
+  /** magic weapon: holding it enables the mana-powered spell bar */
+  magic?: boolean;
   ingredients: Ingredient[];
   blurb: string;
 }
@@ -218,16 +222,27 @@ const FORGED_DEFS: ForgedDef[] = [
     emoji: "🏹",
     damage: 18,
     ranged: true,
+    ammo: "arrow",
     ingredients: [ing("stick", 3), ing("string", 3), ing("feather", 2)],
-    blurb: "Ranged · fires bolts · 18 dmg",
+    blurb: "Ranged · fires arcing arrows · 18 dmg",
   },
   {
     id: "runed_staff",
     name: "Runed Staff",
     emoji: "🪄",
     damage: 22,
+    magic: true,
     ingredients: [ing("stick", 2), ing("gold_ingot", 2), ing("diamond", 1)],
-    blurb: "Channels arcane bite",
+    blurb: "Arcane melee · unlocks the spell bar",
+  },
+  {
+    id: "wizard_staff",
+    name: "Wizard's Staff",
+    emoji: "🔮",
+    damage: 18,
+    magic: true,
+    ingredients: [ing("stick", 3), ing("diamond", 2), ing("string", 1)],
+    blurb: "Master conduit · unlocks the spell bar",
   },
 ];
 
@@ -244,6 +259,8 @@ function forgedRecipes(): Recipe[] {
       damage: d.damage,
       model: d.id,
       ...(d.ranged ? { ranged: true } : {}),
+      ...(d.ammo ? { ammo: d.ammo } : {}),
+      ...(d.magic ? { magic: true } : {}),
     },
     ingredients: d.ingredients,
     blurb: d.blurb,
@@ -412,6 +429,14 @@ function toolRecipes(): Recipe[] {
     output: { id: "bolt", name: "Crossbow Bolt", emoji: "➳", count: 6, kind: "ammo" },
     ingredients: [ing("stick", 1), ing("flint", 1), ing("feather", 1)],
     blurb: "Fletched bolts · ×6",
+  });
+  // arrows: bow ammo — longer shafts, more feathers per batch
+  out.push({
+    id: "craft_arrow",
+    category: "tool",
+    output: { id: "arrow", name: "Arrow", emoji: "🏹", count: 8, kind: "ammo" },
+    ingredients: [ing("stick", 2), ing("flint", 1), ing("feather", 2)],
+    blurb: "Fletched arrows · ×8",
   });
   for (const fam of TOOL_FAMILIES) {
     for (const tier of TOOL_TIERS) {

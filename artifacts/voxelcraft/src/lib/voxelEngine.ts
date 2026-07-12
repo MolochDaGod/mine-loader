@@ -138,6 +138,39 @@ const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
 const EQUIP_DUR = 0.26; // first-person equip dip length when the held item changes (s)
 const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
+/* ---- bows (arrow ammo) ---- */
+const ARROW_SPEED = 34; // arrow launch speed (slower than bolts; gravity arcs the shot)
+const ARROW_GRAVITY = 22; // downward acceleration on arrows in flight (units/s²)
+/* ---- mage spells (Play mode; require a held magic weapon + mana) ---- */
+const MANA_MAX = 100;
+const MANA_REGEN = 7; // mana regenerated per second
+const SPELL_DEFS = {
+  fireball: { cost: 25, cd: 3.0 },
+  blizzard: { cost: 35, cd: 9.0 },
+  heal: { cost: 30, cd: 6.0 },
+  barrier: { cost: 30, cd: 12.0 },
+  push: { cost: 18, cd: 4.0 },
+} as const;
+const FIREBALL_DMG = 24; // direct-hit + epicenter explosion damage
+const FIREBALL_RADIUS = 3.2; // explosion blast radius
+const FIREBALL_SPEED = 30;
+const BLIZZARD_RADIUS = 4.5; // frozen-ground zone radius
+const BLIZZARD_DUR = 6; // zone lifetime (seconds)
+const BLIZZARD_DPS = 4; // damage per second to foes chilling inside
+const BLIZZARD_SLOW = 0.45; // foe speed multiplier while chilled
+const BLIZZARD_MAX_RANGE = 26; // furthest the zone can be placed from the caster
+const HEAL_AMOUNT = 8;
+const BARRIER_ABSORB = 20; // damage soaked before the shield shatters
+const BARRIER_DUR = 10; // barrier lifetime (seconds)
+const PUSH_RADIUS = 6; // force-push reach
+const PUSH_FORCE = 16; // knockback velocity imparted
+const PUSH_DMG = 4;
+/** The castable spell ids (the keys of SPELL_DEFS). */
+export type SpellId = keyof typeof SPELL_DEFS;
+// cone geometry points +Y by default — arrows rotate from this axis onto their
+// velocity so the tip leads the arc
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const SPELL_IDS = Object.keys(SPELL_DEFS) as SpellId[];
 const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishing
 const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
 const CHEST_OPEN_RANGE = 2.6; // walk within this of a chest to open it (Play mode)
@@ -203,8 +236,21 @@ export interface CombatState {
   ranged: boolean;
   /** bolts the player is carrying (drawn from the real inventory) */
   ammo: number;
+  /** arrows the player is carrying (bow ammo pool; `ammo` stays the bolt pool) */
+  arrows: number;
+  /** which ammo pool the held ranged weapon draws from */
+  ammoKind: "bolt" | "arrow";
   /** ranged weapon can fire right now (off cooldown + has a bolt) */
   rangedReady: boolean;
+  /** a magic weapon (staff/wand) is held — shows the spell bar */
+  magic: boolean;
+  /** current mana (spells spend it; regenerates over time) */
+  mana: number;
+  maxMana: number;
+  /** remaining barrier absorb (0 = no barrier up) */
+  barrier: number;
+  /** per-spell bar state: remaining cooldown + castable right now */
+  spells: Record<SpellId, { ready: boolean; cd: number }>;
   /** equipped armor defense points (mitigates incoming damage on the HUD) */
   defense: number;
   /** the player's team of friendly allies (empty when fighting solo) */
@@ -270,6 +316,9 @@ interface Foe {
   hitMag: number;
   kbX: number;
   kbZ: number;
+  // blizzard chill: while > 0 the foe moves at BLIZZARD_SLOW speed (optional so
+  // existing foe constructors don't all need touching; absent = not chilled)
+  slowT?: number;
   deadT: number;
   aggro: number;
   reach: number;
@@ -381,6 +430,18 @@ export type CoopAction =
   | { kind: "melee" }
   | {
       kind: "shoot";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+    }
+  | {
+      kind: "spell";
+      spell: SpellId;
+      // origin (caster/zone position) + direction (fireball flight; zeroed for
+      // point/self spells)
       ox: number;
       oy: number;
       oz: number;
@@ -1537,9 +1598,49 @@ export class VoxelEngine {
   // recovering spent bolts off the ground. Mirrored back to the inventory via
   // the onCombat snapshot — no passive refill.
   private playAmmo = 0;
+  // live arrow count (the bow ammo pool; playAmmo stays the bolt pool). Same
+  // lifecycle: seeded via setAmmo, consumed per shot, restocked from drops,
+  // mirrored back through onCombat.
+  private playArrows = 0;
   // true while the held item is a ranged weapon (crossbow): left-click fires a
   // projectile (instead of melee) and the HUD shows the ammo/cooldown.
   private heldRanged = false;
+  // which ammo pool the held ranged weapon draws from (bows fire arrows).
+  private heldAmmo: "bolt" | "arrow" = "bolt";
+  // true while the held item is a magic weapon (staff/wand): the spell bar is
+  // live and the spell keybinds cast.
+  private heldMagic = false;
+  /* ---- mage spells ---- */
+  private playMana = MANA_MAX;
+  private spellCds: Record<SpellId, number> = {
+    fireball: 0,
+    blizzard: 0,
+    heal: 0,
+    barrier: 0,
+    push: 0,
+  };
+  // active damage-absorbing barrier: remaining absorb + lifetime + the bubble
+  // mesh that follows the player (owned geo/material, disposed on clear).
+  private barrierHp = 0;
+  private barrierT = 0;
+  private barrierMesh: THREE.Mesh | null = null;
+  // active blizzard ground zones. `visual` zones (remote casters') render but
+  // never damage — the caster's own client owns the DoT (peer hits relay to the
+  // host through the same coopIsPeer path projectiles use).
+  private blizzards: {
+    mesh: THREE.Mesh;
+    x: number;
+    y: number;
+    z: number;
+    t: number;
+    acc: number;
+    visual: boolean;
+  }[] = [];
+  private blizzardGeo: THREE.CylinderGeometry | null = null;
+  private blizzardMat: THREE.MeshBasicMaterial | null = null;
+  private fireMat: THREE.MeshBasicMaterial | null = null;
+  private arrowGeo: THREE.ConeGeometry | null = null;
+  private arrowMat: THREE.MeshStandardMaterial | null = null;
   // countdown that drives a small first-person draw/recoil kick on the crossbow
   // view-model after each shot (seconds).
   private heldRecoilT = 0;
@@ -1548,6 +1649,9 @@ export class VoxelEngine {
     vel: THREE.Vector3;
     life: number;
     dmg: number;
+    /** what was fired: bolts fly flat, arrows arc under gravity and drop as
+     *  recoverable arrows, fireballs explode on impact */
+    kind: "bolt" | "arrow" | "fire";
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
@@ -1573,7 +1677,7 @@ export class VoxelEngine {
   }[] = [];
   // recoverable bolts dropped where spent shots land; walking over one restocks
   // a bolt. Meshes share one geo/material (detach only, never dispose per-drop).
-  private boltDrops: { mesh: THREE.Mesh; life: number }[] = [];
+  private boltDrops: { mesh: THREE.Mesh; life: number; kind: "bolt" | "arrow" }[] = [];
   private boltGeo: THREE.ConeGeometry | null = null;
   private boltMat: THREE.MeshStandardMaterial | null = null;
   // procedural crossbow view-model (built once, reused) + its disposables.
@@ -5316,6 +5420,8 @@ export class VoxelEngine {
     meta?: {
       damage?: number;
       ranged?: boolean;
+      ammo?: "bolt" | "arrow";
+      magic?: boolean;
       trap?: TrapSpec | null;
       trapItemId?: string | null;
       trapCount?: number;
@@ -5333,6 +5439,8 @@ export class VoxelEngine {
     if (this.playerAvatar)
       this.applyEquipmentTo(this.playerAvatar, this.localEquip, modelKey);
     this.heldRanged = meta?.ranged ?? modelKey === "crossbow";
+    this.heldAmmo = meta?.ammo === "arrow" ? "arrow" : "bolt";
+    this.heldMagic = meta?.magic ?? false;
     // play a quick equip dip whenever the item actually changes
     this.heldEquipT = EQUIP_DUR;
     const token = ++this.heldToken;
@@ -7562,6 +7670,9 @@ export class VoxelEngine {
     this.clearProjectiles();
     this.clearCoopProjectiles();
     this.remoteFoeStates.clear();
+    // fresh magic state each Play session: full mana, no cooldowns, no lingering
+    // barrier/blizzard visuals from a previous run
+    this.clearSpellFx(true);
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     this.camDistCur = this.camDist;
@@ -7601,6 +7712,7 @@ export class VoxelEngine {
     this.clearCoopProjectiles();
     this.remoteFoeStates.clear();
     this.clearBoltDrops();
+    this.clearSpellFx(true);
     this.clearTraps();
     this.clearFx();
     this.camera.fov = BASE_FOV;
@@ -7698,6 +7810,21 @@ export class VoxelEngine {
         break;
       case "attack":
         if (this.pointerLocked && !this.playDead) this.doAttackInput();
+        break;
+      case "spellFireball":
+        this.castSpell("fireball");
+        break;
+      case "spellBlizzard":
+        this.castSpell("blizzard");
+        break;
+      case "spellHeal":
+        this.castSpell("heal");
+        break;
+      case "spellBarrier":
+        this.castSpell("barrier");
+        break;
+      case "spellPush":
+        this.castSpell("push");
         break;
       default:
         break;
@@ -8035,6 +8162,7 @@ export class VoxelEngine {
     this.updateProjectiles(dt);
     this.updateTraps(dt);
     this.updateBoltDrops(dt);
+    this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -8279,6 +8407,7 @@ export class VoxelEngine {
     this.updateProjectiles(dt);
     this.updateTraps(dt);
     this.updateBoltDrops(dt);
+    this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -8333,8 +8462,10 @@ export class VoxelEngine {
   /** Sync the engine's live bolt count from the React inventory. Called when
    *  entering Play so the crossbow draws from the player's real ammo; from then
    *  on the engine is the authority and mirrors changes back via onCombat. */
-  setAmmo(count: number) {
+  setAmmo(count: number, arrows?: number) {
     this.playAmmo = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    if (arrows !== undefined)
+      this.playArrows = Number.isFinite(arrows) ? Math.max(0, Math.floor(arrows)) : 0;
   }
 
   /** Sync the active reach-mission targets (id = mission id). React calls this
@@ -9174,6 +9305,28 @@ export class VoxelEngine {
       });
       return;
     }
+    if (a.kind === "spell") {
+      // cast pose + a purely visual effect — the caster's client owns all the
+      // damage (foe hits relay to the host; PvP is attacker-authoritative)
+      r?.animator?.playOnce(["MagicCast", "MagicArea", "Punch"], {
+        fit: 0.6,
+        fade: 0.08,
+      });
+      switch (a.spell) {
+        case "fireball":
+          this.spawnVisualProjectile(a.ox, a.oy, a.oz, a.dx, a.dy, a.dz, "fire");
+          break;
+        case "blizzard":
+          this.spawnBlizzard(a.ox, a.oy, a.oz, true);
+          break;
+        case "heal":
+        case "barrier":
+        case "push":
+          this.spawnHitFx(a.ox, a.oy + 1.2, a.oz, 0.5);
+          break;
+      }
+      return;
+    }
     // shoot: bow pose on the avatar + a purely visual bolt that everyone sees
     r?.animator?.playOnce(["BowDraw", "MagicCast", "SwordAttack", "Punch"], {
       fit: 0.5,
@@ -9191,21 +9344,28 @@ export class VoxelEngine {
     dx: number,
     dy: number,
     dz: number,
+    kind: "bolt" | "fire" = "bolt",
   ): void {
     if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
     if (!this.projMat)
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
+    if (kind === "fire" && !this.fireMat)
+      this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
     const dir = new THREE.Vector3(dx, dy, dz);
     if (dir.lengthSq() < 1e-6) return;
     dir.normalize();
-    const mesh = new THREE.Mesh(this.projGeo, this.projMat);
+    const mesh = new THREE.Mesh(
+      this.projGeo,
+      kind === "fire" ? this.fireMat! : this.projMat,
+    );
+    if (kind === "fire") mesh.scale.setScalar(1.9);
     mesh.position.set(ox, oy, oz);
     mesh.renderOrder = 998;
     this.scene.add(mesh);
     this.coopProjectiles.push({
       mesh,
-      vel: dir.multiplyScalar(PROJ_SPEED),
-      life: 2.5,
+      vel: dir.multiplyScalar(kind === "fire" ? FIREBALL_SPEED : PROJ_SPEED),
+      life: kind === "fire" ? 3 : 2.5,
     });
   }
 
@@ -9361,7 +9521,9 @@ export class VoxelEngine {
     const fx = f.holder.position.x;
     const fz = f.holder.position.z;
     const base = Math.atan2(tz - fz, tx - fx);
-    const step = f.speed * dt;
+    // blizzard chill: crawl at reduced speed while the slow timer is live
+    const chilled = f.slowT !== undefined && f.slowT > 0;
+    const step = f.speed * (chilled ? BLIZZARD_SLOW : 1) * dt;
     const offsets = [0, 0.4, -0.4, 0.85, -0.85, 1.3, -1.3, 1.9, -1.9];
     for (const off of offsets) {
       const a = base + off;
@@ -9440,6 +9602,9 @@ export class VoxelEngine {
         if (f.deadT <= 0) f.holder.visible = false;
         continue;
       }
+      // blizzard chill wears off
+      if (f.slowT !== undefined && f.slowT > 0)
+        f.slowT = Math.max(0, f.slowT - dt);
       // hit reaction: a brief scale "punch" + decaying knockback shove. Both
       // scale with the blow so heavier crafted weapons read harder on impact.
       if (f.hitT > 0) {
@@ -9927,30 +10092,46 @@ export class VoxelEngine {
     // only a ranged weapon can fire (gates ADS-without-weapon out)
     if (!this.heldRanged) return;
     if (this.rangedCd > 0) return;
-    if (this.playAmmo < 1) return; // out of bolts — restock by recovering spent ones
+    const arrow = this.heldAmmo === "arrow";
+    // out of ammo — restock by recovering spent shots off the ground
+    if (arrow ? this.playArrows < 1 : this.playAmmo < 1) return;
     if (this.playStamina < RANGED_COST) return;
-    this.playAmmo -= 1;
+    if (arrow) this.playArrows -= 1;
+    else this.playAmmo -= 1;
     this.playStamina -= RANGED_COST;
     this.rangedCd = RANGED_CD;
     if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
     if (!this.projMat)
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
+    if (!this.arrowGeo) this.arrowGeo = new THREE.ConeGeometry(0.09, 0.62, 6);
+    if (!this.arrowMat)
+      this.arrowMat = new THREE.MeshStandardMaterial({
+        color: 0xd8b45a,
+        emissive: 0x332200,
+        emissiveIntensity: 0.4,
+        roughness: 0.55,
+      });
     const eye = this.playPos.clone();
     eye.y += PLAYER_EYE;
     // Aim from the muzzle (eye) toward the TRUE point under the crosshair so the
     // bolt converges on what the reticle covers — true in both first- and
     // third-person regardless of the over-the-shoulder camera offset.
     const dir = this.crosshairTarget().sub(eye).normalize();
-    const mesh = new THREE.Mesh(this.projGeo, this.projMat);
+    const mesh = new THREE.Mesh(
+      arrow ? this.arrowGeo : this.projGeo,
+      arrow ? this.arrowMat : this.projMat,
+    );
     mesh.position.copy(eye).addScaledVector(dir, 0.8);
     mesh.renderOrder = 998;
     this.scene.add(mesh);
     this.projectiles.push({
       mesh,
-      vel: dir.multiplyScalar(PROJ_SPEED),
-      life: 2.5,
+      // arrows launch slower and arc under gravity (see updateProjectiles)
+      vel: dir.multiplyScalar(arrow ? ARROW_SPEED : PROJ_SPEED),
+      life: arrow ? 4 : 2.5,
       // crafted ranged weapons carry their own damage; default to RANGED_DMG
       dmg: this.heldDamage != null && this.heldDamage > 0 ? this.heldDamage : RANGED_DMG,
+      kind: arrow ? "arrow" : "bolt",
     });
     // bow-draw/release pose on the avatar (falls back to a cast/swing if the
     // ranged clips aren't baked in); also kick the first-person view-model.
@@ -9981,6 +10162,12 @@ export class VoxelEngine {
     if (this.projectiles.length === 0) return;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      // arrows arc: gravity bends the flight path and the mesh tips to follow it
+      if (p.kind === "arrow") {
+        p.vel.y -= ARROW_GRAVITY * dt;
+        const next = this._sFwd.copy(p.vel).normalize();
+        p.mesh.quaternion.setFromUnitVectors(UP_AXIS, next);
+      }
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = false;
@@ -10033,9 +10220,14 @@ export class VoxelEngine {
           hit = true;
       }
       if (hit || p.life <= 0) {
-        // a bolt that struck terrain or a foe can be recovered; one that simply
-        // timed out mid-air (over water/lava/a void) is lost.
-        if (hit) this.dropBolt(p.mesh.position);
+        if (hit && p.kind === "fire") {
+          // fireball: detonate — AOE damage + a big flash at the impact point
+          this.explodeSpell(p.mesh.position, FIREBALL_DMG, FIREBALL_RADIUS);
+        } else if (hit) {
+          // a bolt/arrow that struck terrain or a foe can be recovered; one that
+          // simply timed out mid-air (over water/lava/a void) is lost.
+          this.dropBolt(p.mesh.position, p.kind);
+        }
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -10529,7 +10721,8 @@ export class VoxelEngine {
   /** Drop a recoverable bolt where a spent shot landed so the player can walk
    *  over it to restock. Shares one geo/material; capped + lifetimed so spent
    *  bolts don't pile up forever. */
-  private dropBolt(pos: THREE.Vector3) {
+  private dropBolt(pos: THREE.Vector3, kind: "bolt" | "arrow" | "fire" = "bolt") {
+    if (kind === "fire") return; // fireballs are spent, never recovered
     if (this.boltDrops.length >= BOLT_DROP_MAX) {
       const old = this.boltDrops.shift();
       if (old) this.scene.remove(old.mesh);
@@ -10542,14 +10735,25 @@ export class VoxelEngine {
         emissiveIntensity: 0.5,
         roughness: 0.6,
       });
+    if (!this.arrowGeo) this.arrowGeo = new THREE.ConeGeometry(0.09, 0.62, 6);
+    if (!this.arrowMat)
+      this.arrowMat = new THREE.MeshStandardMaterial({
+        color: 0xd8b45a,
+        emissive: 0x332200,
+        emissiveIntensity: 0.4,
+        roughness: 0.55,
+      });
     const groundY = this.surfaceY(Math.round(pos.x), Math.round(pos.z)) + 0.25;
-    const mesh = new THREE.Mesh(this.boltGeo, this.boltMat);
+    const mesh = new THREE.Mesh(
+      kind === "arrow" ? this.arrowGeo : this.boltGeo,
+      kind === "arrow" ? this.arrowMat : this.boltMat,
+    );
     // rest the bolt at the landing spot, just above the (clamped) ground
     mesh.position.set(pos.x, Math.max(pos.y, groundY), pos.z);
     mesh.rotation.set(Math.PI * 0.5, 0, Math.random() * Math.PI);
     mesh.renderOrder = 997;
     this.scene.add(mesh);
-    this.boltDrops.push({ mesh, life: BOLT_DROP_LIFE });
+    this.boltDrops.push({ mesh, life: BOLT_DROP_LIFE, kind });
   }
 
   /** Age out recoverable bolts and restock any the player walks over. Ticked in
@@ -10571,7 +10775,8 @@ export class VoxelEngine {
         dx * dx + dz * dz < BOLT_PICKUP_RANGE * BOLT_PICKUP_RANGE &&
         Math.abs(dy) < 2.2;
       if (near) {
-        this.playAmmo += 1;
+        if (d.kind === "arrow") this.playArrows += 1;
+        else this.playAmmo += 1;
         this.scene.remove(d.mesh);
         this.boltDrops.splice(i, 1);
         this.emitCombat(true);
@@ -10593,6 +10798,295 @@ export class VoxelEngine {
     for (const p of this.projectiles) this.scene.remove(p.mesh);
     this.projectiles = [];
     this.rangedCd = 0;
+  }
+
+  /* =====================================================
+     MAGE SPELLS (Play mode)
+  ===================================================== */
+
+  /** Cast a spell. Requires Play mode on foot, a held magic weapon, the spell
+   *  off cooldown, and enough mana. All spell input routes here from the
+   *  keybinding dispatch (never hardcoded keys). */
+  private castSpell(spell: SpellId) {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (!this.heldMagic) return;
+    const def = SPELL_DEFS[spell];
+    if (this.spellCds[spell] > 0) return;
+    if (this.playMana < def.cost) return;
+    // heal at full health is a no-op (don't waste the mana)
+    if (spell === "heal" && this.playHealth >= this.playMaxHealth) return;
+    this.playMana -= def.cost;
+    this.spellCds[spell] = def.cd;
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    const dir = this.crosshairTarget().sub(eye).normalize();
+    // one relayed action shape for every spell: origin + direction
+    let ox = this.playPos.x;
+    let oy = this.playPos.y;
+    let oz = this.playPos.z;
+    switch (spell) {
+      case "fireball": {
+        if (!this.fireMat)
+          this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
+        if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
+        const mesh = new THREE.Mesh(this.projGeo, this.fireMat);
+        mesh.scale.setScalar(1.9);
+        mesh.position.copy(eye).addScaledVector(dir, 0.9);
+        mesh.renderOrder = 998;
+        this.scene.add(mesh);
+        this.projectiles.push({
+          mesh,
+          vel: dir.clone().multiplyScalar(FIREBALL_SPEED),
+          life: 3,
+          dmg: FIREBALL_DMG,
+          kind: "fire",
+        });
+        ox = mesh.position.x;
+        oy = mesh.position.y;
+        oz = mesh.position.z;
+        break;
+      }
+      case "blizzard": {
+        // place the frozen zone where the crosshair points (range-clamped)
+        const target = this.crosshairTarget();
+        const ddx = target.x - this.playPos.x;
+        const ddz = target.z - this.playPos.z;
+        const dd = Math.hypot(ddx, ddz);
+        const s = dd > BLIZZARD_MAX_RANGE ? BLIZZARD_MAX_RANGE / dd : 1;
+        const zx = this.playPos.x + ddx * s;
+        const zz = this.playPos.z + ddz * s;
+        const zy = this.surfaceY(Math.round(zx), Math.round(zz));
+        this.spawnBlizzard(zx, zy, zz, false);
+        ox = zx;
+        oy = zy;
+        oz = zz;
+        break;
+      }
+      case "heal": {
+        this.playHealth = Math.min(this.playMaxHealth, this.playHealth + HEAL_AMOUNT);
+        this.spawnHitFx(this.playPos.x, this.playPos.y + 1.2, this.playPos.z, 0.5);
+        break;
+      }
+      case "barrier": {
+        this.barrierHp = BARRIER_ABSORB;
+        this.barrierT = BARRIER_DUR;
+        this.ensureBarrierMesh();
+        break;
+      }
+      case "push": {
+        this.doForcePush();
+        break;
+      }
+    }
+    // staff cast pose (MagicArea for ground/self spells, MagicCast for bolts)
+    this.playerAnimator?.playOnce(
+      spell === "fireball" || spell === "push"
+        ? ["MagicCast", "SwordAttack", "Punch"]
+        : ["MagicArea", "MagicCast", "Punch"],
+      { fit: 0.6, fade: 0.08 },
+    );
+    this.heldRecoilT = RECOIL_DUR;
+    // synth cast chime: rising sine sweep + a soft whoosh
+    this.ensureAudio();
+    this.tone(340, 0.22, { type: "sine", gain: 0.16, glideTo: 620 });
+    this.noise(0.16, { gain: 0.08, lpStart: 3200, lpEnd: 1200 });
+    // co-op: let other players see the cast (pose + visual effect)
+    if (this.coopActive)
+      this.onCoopAction?.({
+        kind: "spell",
+        spell,
+        ox,
+        oy,
+        oz,
+        dx: dir.x,
+        dy: dir.y,
+        dz: dir.z,
+      });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 16);
+    this.emitCombat(true);
+  }
+
+  /** Fireball detonation: flash + AOE damage to foes (and non-party players in
+   *  co-op) around the impact point. Peer clients relay foe damage to the host
+   *  (foe authority) exactly like projectile hits. */
+  private explodeSpell(pos: THREE.Vector3, dmg: number, radius: number) {
+    this.spawnHitFx(pos.x, pos.y, pos.z, 1);
+    this.playHitSfx(1);
+    const r2 = radius * radius;
+    for (let fi = 0; fi < this.foes.length; fi++) {
+      const f = this.foes[fi];
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - pos.x;
+      const dy = f.holder.position.y + 1.0 - pos.y;
+      const dz = f.holder.position.z - pos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2) continue;
+      // falloff: full damage at the epicenter, half at the blast edge
+      const fall = 1 - 0.5 * Math.sqrt(d2 / r2);
+      const dealt = Math.max(1, Math.round(dmg * fall));
+      if (this.coopIsPeer) this.onCoopHit?.({ i: fi, dmg: dealt });
+      else this.damageFoe(f, dealt);
+    }
+    // co-op PvP: the blast can also hit non-party players (attacker-authoritative)
+    if (this.coopActive) {
+      this.hitRemotePlayers(Math.round(dmg * 0.75), (x, y, z) => {
+        const dx = x - pos.x;
+        const dy = y + 1.0 - pos.y;
+        const dz = z - pos.z;
+        return dx * dx + dy * dy + dz * dz < r2;
+      });
+    }
+  }
+
+  /** Spawn a blizzard ground zone (frost disc). `visual` zones come from remote
+   *  casters and never damage — only render. */
+  private spawnBlizzard(x: number, y: number, z: number, visual: boolean) {
+    if (!this.blizzardGeo)
+      this.blizzardGeo = new THREE.CylinderGeometry(
+        BLIZZARD_RADIUS,
+        BLIZZARD_RADIUS,
+        0.25,
+        24,
+        1,
+        false,
+      );
+    if (!this.blizzardMat)
+      this.blizzardMat = new THREE.MeshBasicMaterial({
+        color: 0x9fdcff,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+      });
+    const mesh = new THREE.Mesh(this.blizzardGeo, this.blizzardMat);
+    mesh.position.set(x, y + 0.15, z);
+    mesh.renderOrder = 996;
+    this.scene.add(mesh);
+    this.blizzards.push({ mesh, x, y, z, t: BLIZZARD_DUR, acc: 0, visual });
+  }
+
+  /** Build (or rebuild) the translucent barrier bubble around the player. Owns
+   *  its geo/material — disposed in clearSpellFx, not shared with templates. */
+  private ensureBarrierMesh() {
+    if (this.barrierMesh) return;
+    const geo = new THREE.SphereGeometry(1.4, 18, 14);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x66aaff,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.barrierMesh = new THREE.Mesh(geo, mat);
+    this.barrierMesh.renderOrder = 999;
+    this.scene.add(this.barrierMesh);
+  }
+
+  /** Force push: shove every living foe in front of the caster away with heavy
+   *  knockback + light damage. Foe damage routes through the same host-authority
+   *  path as everything else. */
+  private doForcePush() {
+    const fx = -Math.sin(this.playYaw);
+    const fz = -Math.cos(this.playYaw);
+    const r2 = PUSH_RADIUS * PUSH_RADIUS;
+    for (let fi = 0; fi < this.foes.length; fi++) {
+      const f = this.foes[fi];
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - this.playPos.x;
+      const dz = f.holder.position.z - this.playPos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > r2 || d2 < 1e-4) continue;
+      const d = Math.sqrt(d2);
+      // only foes in the forward hemisphere (dot of normalized toFoe vs facing)
+      if ((dx / d) * fx + (dz / d) * fz < 0.25) continue;
+      if (this.coopIsPeer) {
+        this.onCoopHit?.({ i: fi, dmg: PUSH_DMG });
+      } else {
+        this.damageFoe(f, PUSH_DMG);
+        // stack a heavy shove on top of the hit's own knockback
+        f.kbX += (dx / d) * PUSH_FORCE;
+        f.kbZ += (dz / d) * PUSH_FORCE;
+      }
+      this.spawnHitFx(f.holder.position.x, f.holder.position.y + 1.0, f.holder.position.z, 0.4);
+    }
+  }
+
+  /** Per-frame magic upkeep: mana regen, spell cooldowns, the barrier bubble,
+   *  and blizzard zones (DoT + chill). MUST be ticked from BOTH the on-foot and
+   *  boat play paths (same invariant as updateProjectiles/updateBoltDrops). */
+  private updateMagic(dt: number) {
+    if (this.playMana < MANA_MAX)
+      this.playMana = Math.min(MANA_MAX, this.playMana + MANA_REGEN * dt);
+    for (const id of SPELL_IDS)
+      if (this.spellCds[id] > 0) this.spellCds[id] = Math.max(0, this.spellCds[id] - dt);
+    // barrier: follow the player, expire by time (or when absorbed out)
+    if (this.barrierHp > 0) {
+      this.barrierT -= dt;
+      if (this.barrierT <= 0) this.barrierHp = 0;
+    }
+    if (this.barrierMesh) {
+      if (this.barrierHp > 0) {
+        this.barrierMesh.visible = true;
+        this.barrierMesh.position.set(
+          this.playPos.x,
+          this.playPos.y + 0.95,
+          this.playPos.z,
+        );
+      } else {
+        this.barrierMesh.visible = false;
+      }
+    }
+    // blizzard zones: DoT on a 0.5s cadence + continuous chill while inside
+    if (this.blizzards.length) {
+      const r2 = BLIZZARD_RADIUS * BLIZZARD_RADIUS;
+      for (let i = this.blizzards.length - 1; i >= 0; i--) {
+        const b = this.blizzards[i];
+        b.t -= dt;
+        // slow shimmer so the zone reads as active
+        b.mesh.rotation.y += dt * 0.6;
+        if (b.t <= 0) {
+          this.scene.remove(b.mesh);
+          this.blizzards.splice(i, 1);
+          continue;
+        }
+        if (b.visual) continue; // remote caster owns the damage
+        b.acc += dt;
+        const tick = b.acc >= 0.5;
+        if (tick) b.acc -= 0.5;
+        for (let fi = 0; fi < this.foes.length; fi++) {
+          const f = this.foes[fi];
+          if (f.state === "dead") continue;
+          const dx = f.holder.position.x - b.x;
+          const dz = f.holder.position.z - b.z;
+          if (dx * dx + dz * dz > r2) continue;
+          if (Math.abs(f.holder.position.y - b.y) > 4) continue;
+          f.slowT = 0.6; // chilled while inside (and briefly after leaving)
+          if (tick) {
+            const dealt = Math.max(1, Math.round(BLIZZARD_DPS * 0.5));
+            if (this.coopIsPeer) this.onCoopHit?.({ i: fi, dmg: dealt });
+            else this.damageFoe(f, dealt);
+          }
+        }
+      }
+    }
+  }
+
+  /** Remove all live spell effects (blizzard zones + barrier) and reset mana /
+   *  cooldowns. Called on exit/respawn/dispose. */
+  private clearSpellFx(resetMana: boolean) {
+    for (const b of this.blizzards) this.scene.remove(b.mesh);
+    this.blizzards = [];
+    this.barrierHp = 0;
+    this.barrierT = 0;
+    if (this.barrierMesh) {
+      this.scene.remove(this.barrierMesh);
+      this.barrierMesh.geometry.dispose();
+      (this.barrierMesh.material as THREE.Material).dispose();
+      this.barrierMesh = null;
+    }
+    if (resetMana) {
+      this.playMana = MANA_MAX;
+      for (const id of SPELL_IDS) this.spellCds[id] = 0;
+    }
   }
 
   /** Pick + play the right attack one-shot for a foe (weapon style / boss AOE),
@@ -10729,6 +11223,19 @@ export class VoxelEngine {
 
   private damagePlayer(amount: number) {
     if (this.playDead || this.isPlayerInvuln()) return;
+    // an active barrier soaks the blow BEFORE armor; when it breaks the
+    // remainder spills through
+    if (this.barrierHp > 0) {
+      const absorbed = Math.min(this.barrierHp, amount);
+      this.barrierHp -= absorbed;
+      amount -= absorbed;
+      this.spawnHitFx(this.playPos.x, this.playPos.y + 1.2, this.playPos.z, 0.3);
+      if (amount <= 0) {
+        this.playHurtT = 0.15;
+        this.emitCombat(true);
+        return;
+      }
+    }
     // equipped armor mitigates the blow (shared pure curve with the React HUD)
     const dealt = reduceDamageByDefense(amount, this.playArmorDef);
     this.playHealth = Math.max(0, this.playHealth - dealt);
@@ -10774,6 +11281,8 @@ export class VoxelEngine {
     this.lockTarget = null;
     this.adsActive = false;
     this.clearProjectiles();
+    // death dispels active magic and refills mana for the next attempt
+    this.clearSpellFx(true);
     this.camDistCur = this.camDist;
     // recover the avatar from a clamped Death pose back to a standing Idle
     this.playerAnimator?.forceBase("Idle");
@@ -10881,7 +11390,25 @@ export class VoxelEngine {
       ads: this.adsActive,
       ranged: this.heldRanged,
       ammo: Math.floor(this.playAmmo),
-      rangedReady: this.rangedCd <= 0 && this.playAmmo >= 1,
+      arrows: Math.floor(this.playArrows),
+      ammoKind: this.heldAmmo,
+      rangedReady:
+        this.rangedCd <= 0 &&
+        (this.heldAmmo === "arrow" ? this.playArrows >= 1 : this.playAmmo >= 1),
+      magic: this.heldMagic,
+      mana: Math.floor(this.playMana),
+      maxMana: MANA_MAX,
+      barrier: Math.max(0, Math.round(this.barrierHp)),
+      spells: Object.fromEntries(
+        SPELL_IDS.map((id) => [
+          id,
+          {
+            ready:
+              this.spellCds[id] <= 0 && this.playMana >= SPELL_DEFS[id].cost,
+            cd: this.spellCds[id],
+          },
+        ]),
+      ) as Record<SpellId, { ready: boolean; cd: number }>,
       defense: this.playArmorDef,
       allies: this.allies.map((a) => ({
         name: a.name,
@@ -11156,6 +11683,17 @@ export class VoxelEngine {
     this.boltMat?.dispose();
     this.boltGeo = null;
     this.boltMat = null;
+    this.clearSpellFx(true);
+    this.arrowGeo?.dispose();
+    this.arrowMat?.dispose();
+    this.arrowGeo = null;
+    this.arrowMat = null;
+    this.blizzardGeo?.dispose();
+    this.blizzardMat?.dispose();
+    this.blizzardGeo = null;
+    this.blizzardMat = null;
+    this.fireMat?.dispose();
+    this.fireMat = null;
     for (const d of this.crossbowDisposables) d.dispose();
     this.crossbowDisposables = [];
     this.crossbowVM = null;

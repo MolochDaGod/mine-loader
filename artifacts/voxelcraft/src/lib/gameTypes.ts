@@ -37,6 +37,10 @@ export interface TrapSpec {
   explode?: boolean;
 }
 
+/** The consumable a ranged weapon fires: crossbows use bolts, bows use arrows.
+ *  Each kind is a real stackable inventory item — no passive regeneration. */
+export type AmmoKind = "bolt" | "arrow";
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -48,6 +52,12 @@ export interface InventoryItem {
   /** ranged weapon (bow/crossbow): drives the precise crosshair, fires
    *  projectiles on left-click, and consumes ammo instead of swinging melee */
   ranged?: boolean;
+  /** ranged weapon: which consumable it fires ("bolt" for crossbows, "arrow"
+   *  for bows). Defaults to "bolt" when absent so legacy saves keep working. */
+  ammo?: AmmoKind;
+  /** magic weapon (staff/wand): holding it enables the spell bar (fireball,
+   *  blizzard, heal, barrier, push) powered by mana */
+  magic?: boolean;
   /** broad category (for the crafting bench / loadout UI) */
   kind?: ItemKind;
   /** material tier (wood/stone/iron/gold/diamond/leather) for display + sort */

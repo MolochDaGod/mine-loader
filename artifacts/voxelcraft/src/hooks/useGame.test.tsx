@@ -127,7 +127,7 @@ describe("useGame container loot (atomic take)", () => {
         { id: "bolt", name: "Crossbow Bolt", emoji: "🏹", count: 8 },
         { id: "blueprint:sword_diamond", name: "Blueprint: Diamond Sword", emoji: "📜", count: 1 },
       ]);
-      expect(taken).toBe(8);
+      expect(taken).toEqual({ bolts: 8, arrows: 0 });
     });
 
     const saved = loadSave("Tester")!;

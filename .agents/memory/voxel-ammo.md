@@ -1,7 +1,24 @@
 ---
-name: Voxel crossbow ammo / bolt inventory
-description: How crossbow bolts tie the engine combat ammo to the React inventory (authority + sync rules)
+name: Voxel ranged ammo (bolts + arrows)
+description: How crossbow bolts and bow arrows tie the engine combat ammo to the React inventory (dual-pool authority + sync rules)
 ---
+
+# Ranged ammo = real inventory resource (TWO pools)
+
+There are now **two separate ammo pools**: crossbow **bolts** and bow **arrows**.
+Everything below applies to both, mirrored per pool:
+- Engine seeds via `setAmmo(bolts, arrows)` before `setMode("play")`; mirrors back via
+  `onCombat` (`s.ammo` = bolts, `s.arrows` = arrows) with `lastAmmoRef` + `lastArrowsRef`
+  in `Game.tsx` and `withBoltCount` / `withArrowCount`.
+- **Every path that rewrites the inventory wholesale (world-progress restore, loot,
+  container take-all) must resync BOTH refs** — a missed pool leaves a stale mirror
+  that clobbers the count on the next `onCombat` diff. Exactly this bug (restore path
+  updating only `lastAmmoRef`) was caught in review on the arrow rollout.
+- `takeContainerLoot` returns `{bolts, arrows}` so callers resync both in one transaction.
+- Which pool a weapon uses is held-item metadata (`ammo: "bolt" | "arrow"`) passed
+  through `setHeldItem` meta; HUD keys off `ammoKind`.
+- Arrows fly a gravity arc; bolts fly flat. Both drop as kind-aware recoverable pickups;
+  spell (fire) projectiles never drop.
 
 # Crossbow bolts = real inventory resource
 

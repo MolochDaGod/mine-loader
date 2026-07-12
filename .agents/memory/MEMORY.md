@@ -1,6 +1,7 @@
 - [Stale deps after merges](post-merge-stale-deps.md) — "Cannot find module …/.pnpm/<old-ver>…" after a lockfile-changing merge = running workflows hold pruned store paths; reinstall + restart, don't debug.
 - [Voxel underground realm](voxel-underground.md) — negative-Y world (bedrock floor, lava, dungeons, Y-pinned foes) plumbing rules + fluid/camera invariants.
-- [Voxel crossbow ammo](voxel-ammo.md) — bolts are real inventory; engine is play-time authority, seeded via setAmmo before setMode, mirrored back via onCombat; no passive regen.
+- [Voxel ranged ammo](voxel-ammo.md) — bolts AND arrows are separate real-inventory pools; engine is play-time authority; every wholesale inventory rewrite must resync BOTH mirror refs.
+- [Voxel mage abilities](voxel-magic.md) — mana + 5 spells; barrier-before-armor, dual update paths, visual-only remote zones, spell relay must exist in world-protocol zod or lobby drops it.
 - [Voxel audio + impact FX](voxel-audio-fx.md) — synth WebAudio (resume in enterPlay) + particle/flash FX; damageFoe is the single hit-reaction hook for all damage sources.
 - [Voxel world size & render distance](voxel-world-size.md) — world = finite CHUNK_SIZES[chunkIdx] square; +1 idx = 4× area; server world size set only at creation (wmeta carries only tod); VIEW_DIST is the one render knob.
 - [Voxelcraft build env](voxel-build-env.md) — out-of-Replit builds (Docker/VPS/clean clone) need BASE_PATH+PORT; bundled-asset imports must live in src/assets, never attached_assets.

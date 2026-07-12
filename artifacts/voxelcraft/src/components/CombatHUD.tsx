@@ -1,5 +1,15 @@
-import type { CombatState } from "@/lib/voxelEngine";
+import type { CombatState, SpellId } from "@/lib/voxelEngine";
 import { GameIcon } from "@/components/GameIcon";
+
+/** Spell-bar display order + presentation (keys shown are the defaults; the
+ *  actions themselves are rebindable in Controls, like F Parry / Q Dodge). */
+const SPELL_META: { id: SpellId; icon: string; name: string; key: string }[] = [
+  { id: "fireball", icon: "🔥", name: "Fireball", key: "Z" },
+  { id: "blizzard", icon: "❄️", name: "Blizzard", key: "X" },
+  { id: "heal", icon: "💚", name: "Heal", key: "H" },
+  { id: "barrier", icon: "🛡️", name: "Barrier", key: "B" },
+  { id: "push", icon: "💨", name: "Push", key: "G" },
+];
 
 /**
  * Play-mode combat overlay: stamina bar + parry/dodge readiness pips, the boss
@@ -16,6 +26,12 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
   const bossPct = combat.boss
     ? Math.max(0, Math.min(100, (combat.boss.hp / combat.boss.maxHp) * 100))
     : 0;
+  const manaPct = Math.max(
+    0,
+    Math.min(100, (combat.mana / Math.max(1, combat.maxMana)) * 100),
+  );
+  const usesArrows = combat.ammoKind === "arrow";
+  const shots = usesArrows ? combat.arrows : combat.ammo;
 
   const ROLE_META: Record<
     string,
@@ -138,26 +154,74 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
           {combat.ranged && (
             <span
               className={`rounded px-1.5 py-0.5 ${
-                combat.ammo <= 0
+                shots <= 0
                   ? "bg-red-600/90 text-white"
                   : combat.rangedReady
                     ? "bg-cyan-500/80 text-black"
                     : "bg-black/40 text-white/50"
               }`}
             >
-              {combat.ammo <= 0 ? (
-                "OUT OF BOLTS"
+              {shots <= 0 ? (
+                usesArrows ? "OUT OF ARROWS" : "OUT OF BOLTS"
               ) : (
                 <span className="flex items-center gap-1">
-                  <GameIcon name="projectile-launcher" fallback="➳" size={14} />
-                  {combat.ammo}
+                  <GameIcon
+                    name="projectile-launcher"
+                    fallback={usesArrows ? "🏹" : "➳"}
+                    size={14}
+                  />
+                  {shots}
                   {combat.rangedReady ? "" : " …"}
                 </span>
               )}
             </span>
           )}
+          {combat.barrier > 0 && (
+            <span className="flex items-center gap-1 rounded bg-indigo-500/80 px-1.5 py-0.5 text-white">
+              🔮 {Math.ceil(combat.barrier)}
+            </span>
+          )}
         </div>
       </div>
+
+      {/* mage kit — mana bar + spell bar, shown while a magic weapon is held */}
+      {combat.magic && (
+        <div className="pointer-events-none absolute bottom-40 left-1/2 z-20 w-full max-w-md -translate-x-1/2 px-4">
+          <div className="relative h-2 w-full overflow-hidden rounded-sm border-2 border-black/60 bg-black/50">
+            <div
+              className="h-full bg-gradient-to-r from-indigo-600 to-sky-400 transition-all duration-100"
+              style={{ width: `${manaPct}%` }}
+            />
+          </div>
+          <div className="mt-0.5 mb-1 font-mono text-[10px] font-bold text-white/80 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+            MANA {Math.floor(combat.mana)}/{combat.maxMana}
+          </div>
+          <div className="flex items-center justify-center gap-1.5">
+            {SPELL_META.map((s) => {
+              const st = combat.spells[s.id];
+              const onCd = (st?.cd ?? 0) > 0.05;
+              return (
+                <div
+                  key={s.id}
+                  className={`relative flex w-14 flex-col items-center rounded-sm border px-1 py-1 font-mono ${
+                    st?.ready
+                      ? "border-sky-300/70 bg-black/60"
+                      : "border-black/60 bg-black/50 opacity-60"
+                  }`}
+                >
+                  <span className="text-base leading-none">{s.icon}</span>
+                  <span className="mt-0.5 text-[9px] font-bold uppercase text-white/80">
+                    {onCd ? `${st!.cd.toFixed(1)}s` : s.name}
+                  </span>
+                  <span className="absolute -top-1.5 -right-1 rounded bg-black/80 px-1 text-[9px] font-black text-white/90">
+                    {s.key}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* death / respawn overlay */}
       {combat.dead && (

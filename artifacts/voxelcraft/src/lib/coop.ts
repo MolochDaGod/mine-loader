@@ -67,6 +67,16 @@ export type ActionMsg =
       dx: number;
       dy: number;
       dz: number;
+    }
+  | {
+      kind: "spell";
+      spell: "fireball" | "blizzard" | "heal" | "barrier" | "push";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
     };
 
 /** Peer→host hit report (mirrors the engine's CoopHit). */
