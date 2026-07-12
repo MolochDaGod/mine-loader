@@ -1122,6 +1122,18 @@ export class VoxelEngine {
   }[] = [];
   private reachFired = new Set<string>();
   private reachAcc = 0;
+  // Glowing beacons rendered at accepted, unfired reach-mission targets so the
+  // player can navigate to the spot (light beam + pulsing ground ring). Keyed
+  // by mission id; visible only in Play mode. Own their geometry/materials.
+  private reachMarkers = new Map<
+    string,
+    {
+      group: THREE.Group;
+      ring: THREE.Mesh;
+      beam: THREE.Mesh;
+      radius: number;
+    }
+  >();
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
@@ -4590,6 +4602,7 @@ export class VoxelEngine {
 
     if (this.mode === "play") {
       this.updatePlay(now);
+      if (this.reachMarkers.size) this.updateReachMarkers(now);
     } else {
       const orb = this.orb;
       if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive)
@@ -6505,6 +6518,9 @@ export class VoxelEngine {
     this.movement = resolveMovement(this.scene_?.custom);
     this.reachFired.clear();
     this.reachAcc = 0;
+    // rebuild beacons for all active targets (a new session refires) and show
+    // them — they're Play-mode-only visuals
+    this.syncReachMarkers();
     // start grounded with no canopy; a leftover open parachute must not carry over
     this.closeParachute();
     this.airborneT = 0;
@@ -6613,6 +6629,9 @@ export class VoxelEngine {
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     if (this.lockMarker) this.lockMarker.visible = false;
+    // reach beacons are Play-mode visuals — hide (not dispose) so re-entering
+    // Play shows them again without a rebuild
+    for (const m of this.reachMarkers.values()) m.group.visible = false;
     this.clearPlayerAvatar();
     this.clearFoes();
     this.clearAllies();
@@ -6795,6 +6814,7 @@ export class VoxelEngine {
             dy <= Math.max(6, t.radius)
           ) {
             this.reachFired.add(t.id);
+            this.removeReachMarker(t.id);
             this.onReachTarget?.(t.id);
           }
         }
@@ -7361,6 +7381,97 @@ export class VoxelEngine {
         z: t.z,
         radius: Math.min(64, Math.max(1, Number.isFinite(t.radius) ? t.radius : 3)),
       }));
+    this.syncReachMarkers();
+  }
+
+  /** Reconcile the glowing reach-mission beacons with the current targets:
+   *  every unfired target gets a light beam + pulsing ground ring at its spot;
+   *  fired/removed targets lose theirs. Shown only in Play mode (updated per
+   *  frame by updateReachMarkers). Markers own their geometry/materials. */
+  private syncReachMarkers() {
+    const want = new Set<string>();
+    for (const t of this.reachTargets) {
+      if (this.reachFired.has(t.id)) continue;
+      want.add(t.id);
+      let m = this.reachMarkers.get(t.id);
+      if (!m) {
+        const group = new THREE.Group();
+        const beamGeo = new THREE.CylinderGeometry(0.5, 0.5, 48, 12, 1, true);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0x4fd8ff,
+          transparent: true,
+          opacity: 0.3,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: false,
+        });
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.y = 24;
+        beam.renderOrder = 998;
+        beam.frustumCulled = false;
+        group.add(beam);
+        const ringGeo = new THREE.RingGeometry(0.72, 1, 40);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x4fd8ff,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: false,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.15;
+        ring.renderOrder = 999;
+        ring.frustumCulled = false;
+        group.add(ring);
+        m = { group, ring, beam, radius: t.radius };
+        this.scene.add(group);
+        this.reachMarkers.set(t.id, m);
+      }
+      m.radius = t.radius;
+      // anchor slightly below the target so the beam still reads when the
+      // objective floats a little above the terrain
+      m.group.position.set(t.x, t.y - 2, t.z);
+      m.group.visible = this.mode === "play";
+    }
+    for (const id of [...this.reachMarkers.keys()]) {
+      if (!want.has(id)) this.removeReachMarker(id);
+    }
+  }
+
+  /** Remove + dispose one reach beacon (mission fired or dropped). */
+  private removeReachMarker(id: string) {
+    const m = this.reachMarkers.get(id);
+    if (!m) return;
+    this.reachMarkers.delete(id);
+    this.scene.remove(m.group);
+    for (const mesh of [m.ring, m.beam]) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  }
+
+  private clearReachMarkers() {
+    for (const id of [...this.reachMarkers.keys()]) this.removeReachMarker(id);
+  }
+
+  /** Per-frame pulse for the reach beacons (Play mode only): the ground ring
+   *  breathes between ~70% and 100% of the mission radius while ring + beam
+   *  opacity throb in sync, so the beacon reads as "go here" from afar. */
+  private updateReachMarkers(now: number) {
+    const pulse = 0.5 + 0.5 * Math.sin(now / 1000 * 3);
+    for (const m of this.reachMarkers.values()) {
+      m.group.visible = true;
+      const rs = m.radius * (0.7 + 0.3 * pulse);
+      m.ring.scale.set(rs, rs, 1);
+      (m.ring.material as THREE.MeshBasicMaterial).opacity =
+        0.3 + 0.35 * pulse;
+      (m.beam.material as THREE.MeshBasicMaterial).opacity =
+        0.2 + 0.2 * pulse;
+    }
   }
 
   /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
@@ -10032,6 +10143,7 @@ export class VoxelEngine {
       (this.lockMarker.material as THREE.Material).dispose();
       this.lockMarker = null;
     }
+    this.clearReachMarkers();
     this.clearProjectiles();
     this.clearCoopProjectiles();
     this.projGeo?.dispose();
