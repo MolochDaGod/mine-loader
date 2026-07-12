@@ -78,6 +78,16 @@ export type ActionMsg =
       dx: number;
       dy: number;
       dz: number;
+    }
+  | {
+      kind: "throw";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      explode: boolean;
     };
 
 /** Opaque authored-scene blob (full SceneDoc; normalised on the client). */
@@ -234,6 +244,18 @@ const actionMsg = z.discriminatedUnion("kind", [
     dx: finite,
     dy: finite,
     dz: finite,
+  }),
+  // thrown items (bombs) relay origin + launch direction; the relay MUST know
+  // this shape or it strips the message (same invariant as PeerTransform)
+  z.object({
+    kind: z.literal("throw"),
+    ox: finite,
+    oy: finite,
+    oz: finite,
+    dx: finite,
+    dy: finite,
+    dz: finite,
+    explode: z.boolean(),
   }),
 ]);
 

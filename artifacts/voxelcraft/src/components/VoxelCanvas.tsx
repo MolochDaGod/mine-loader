@@ -38,6 +38,7 @@ interface Props {
   onLoot?: (loot: LootStack[]) => void;
   onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   onTrapPlaced?: (itemId: string) => void;
+  onItemUsed?: (itemId: string) => void;
   onOpenForge?: () => void;
   onFoeKilled?: (kill: {
     name: string;
@@ -80,6 +81,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onLoot,
     onOpenContainer,
     onTrapPlaced,
+    onItemUsed,
     onOpenForge,
     onFoeKilled,
     onReachTarget,
@@ -125,6 +127,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onLoot = onLoot;
     engine.onOpenContainer = onOpenContainer;
     engine.onTrapPlaced = onTrapPlaced;
+    engine.onItemUsed = onItemUsed;
     engine.onOpenForge = onOpenForge;
     engine.onFoeKilled = onFoeKilled;
     engine.onReachTarget = onReachTarget;

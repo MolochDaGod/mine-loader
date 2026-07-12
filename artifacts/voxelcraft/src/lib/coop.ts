@@ -77,6 +77,16 @@ export type ActionMsg =
       dx: number;
       dy: number;
       dz: number;
+    }
+  | {
+      kind: "throw";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      explode: boolean;
     };
 
 /** Peer→host hit report (mirrors the engine's CoopHit). */

@@ -138,6 +138,10 @@ const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
 const EQUIP_DUR = 0.26; // first-person equip dip length when the held item changes (s)
 const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
+/* ---- held consumables & throwables (resolved by heldItemState) ---- */
+const CONSUME_DUR = 1.0; // eat/drink raise-to-face length; effect lands at the end (s)
+const THROW_CD = 0.7; // min seconds between throws
+const THROW_SPEED = 17; // thrown-item launch speed (lobbed; gravity arcs it)
 /* ---- bows (arrow ammo) ---- */
 const ARROW_SPEED = 34; // arrow launch speed (slower than bolts; gravity arcs the shot)
 const ARROW_GRAVITY = 22; // downward acceleration on arrows in flight (units/s²)
@@ -448,6 +452,18 @@ export type CoopAction =
       dx: number;
       dy: number;
       dz: number;
+    }
+  | {
+      // a thrown item (bomb) — origin + launch direction; visual-only for
+      // everyone but the thrower (damage stays attacker/host-authoritative)
+      kind: "throw";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      explode: boolean;
     };
 
 /** Peer→host report: the peer landed `dmg` on foe index `i`. The host (foe
@@ -1537,6 +1553,21 @@ export class VoxelEngine {
   private heldTrap: TrapSpec | null = null;
   private heldTrapItemId: string | null = null;
   private heldTrapCount = 0;
+  // held consumable (food/potion): what one use restores. Left-click starts a
+  // short raise-to-face sip/bite; the effect applies when the timer completes.
+  private heldConsume: { heal: number; mana: number } | null = null;
+  // held throwable (bomb): impact damage + optional AOE detonation.
+  private heldThrow: { damage: number; radius: number; explode?: boolean } | null =
+    null;
+  // the inventory id + count backing the held consumable/throwable — using one
+  // fires onItemUsed(itemId) so React removes it from the inventory (the same
+  // contract as onTrapPlaced).
+  private heldUseItemId: string | null = null;
+  private heldUseCount = 0;
+  // seconds left in the eat/drink raise (0 = idle); effect applies at 0
+  private consumeT = 0;
+  // throw rate-limit countdown (seconds)
+  private throwCd = 0;
 
   /* ---------- camera view + player avatar (Play mode) ---------- */
   // "first" = classic FPS eye camera + held view-model; "third" = orbit-behind
@@ -1650,8 +1681,11 @@ export class VoxelEngine {
     life: number;
     dmg: number;
     /** what was fired: bolts fly flat, arrows arc under gravity and drop as
-     *  recoverable arrows, fireballs explode on impact */
-    kind: "bolt" | "arrow" | "fire";
+     *  recoverable arrows, fireballs explode on impact, thrown items (bombs)
+     *  arc and detonate/damage on impact */
+    kind: "bolt" | "arrow" | "fire" | "thrown";
+    /** thrown-only: AOE blast radius on impact (0/absent = direct hit only) */
+    aoe?: number;
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
@@ -1674,6 +1708,9 @@ export class VoxelEngine {
     mesh: THREE.Mesh;
     vel: THREE.Vector3;
     life: number;
+    /** thrown items arc under gravity; a flagged one flashes on impact */
+    gravity?: boolean;
+    flash?: boolean;
   }[] = [];
   // recoverable bolts dropped where spent shots land; walking over one restocks
   // a bolt. Meshes share one geo/material (detach only, never dispose per-drop).
@@ -1683,6 +1720,12 @@ export class VoxelEngine {
   // procedural crossbow view-model (built once, reused) + its disposables.
   private crossbowVM: THREE.Group | null = null;
   private crossbowDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  // procedural round-bomb view-model (throwables with no catalog model) + the
+  // shared geo/material its thrown projectiles reuse (detach-only per shot).
+  private bombVM: THREE.Group | null = null;
+  private bombDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  private bombGeo: THREE.SphereGeometry | null = null;
+  private bombMat: THREE.MeshStandardMaterial | null = null;
   // first-person right arm/hand (our own procedural voxel look) that holds the
   // tool. A persistent child of heldHolder so it bobs/swings with the tool; the
   // tool lives in a separate heldToolHolder that setHeldItem swaps without ever
@@ -1791,6 +1834,9 @@ export class VoxelEngine {
   onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   /** A placeable trap was placed in Play mode — React removes one from inventory. */
   onTrapPlaced?: (itemId: string) => void;
+  /** A held consumable/throwable was used (eaten/drunk/thrown) in Play mode —
+   *  React removes one from the inventory (same contract as onTrapPlaced). */
+  onItemUsed?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
   /** A foe died in Play mode — React advances kill-mission progress. customId
@@ -5425,6 +5471,13 @@ export class VoxelEngine {
       trap?: TrapSpec | null;
       trapItemId?: string | null;
       trapCount?: number;
+      /** consumable: what one use restores (left-click eats/drinks) */
+      consume?: { heal: number; mana: number } | null;
+      /** throwable: impact damage + optional AOE (left-click throws) */
+      throwSpec?: { damage: number; radius: number; explode?: boolean } | null;
+      /** inventory id + count backing a consumable/throwable stack */
+      useItemId?: string | null;
+      useCount?: number;
     },
   ) {
     // Always refresh the gameplay metadata (count/damage can change without the
@@ -5433,8 +5486,17 @@ export class VoxelEngine {
     this.heldTrap = meta?.trap ?? null;
     this.heldTrapItemId = meta?.trapItemId ?? null;
     this.heldTrapCount = meta?.trapCount ?? 0;
-    if (modelKey === this.heldKey) return;
-    this.heldKey = modelKey;
+    this.heldConsume = meta?.consume ?? null;
+    this.heldThrow = meta?.throwSpec ?? null;
+    this.heldUseItemId = meta?.useItemId ?? null;
+    this.heldUseCount = meta?.useCount ?? 0;
+    // A modeled throwable would use its catalog mesh; the bomb has none, so it
+    // gets a distinct visual key that builds a procedural view-model below.
+    const visKey = modelKey ?? (this.heldThrow ? "__bomb__" : null);
+    if (visKey === this.heldKey) return;
+    this.heldKey = visKey;
+    // an item swap mid-sip cancels the eat/drink (the effect never applied)
+    this.consumeT = 0;
     // mirror the held item onto the third-person avatar's hand
     if (this.playerAvatar)
       this.applyEquipmentTo(this.playerAvatar, this.localEquip, modelKey);
@@ -5445,21 +5507,27 @@ export class VoxelEngine {
     this.heldEquipT = EQUIP_DUR;
     const token = ++this.heldToken;
     if (this.heldToolHolder) this.heldToolHolder.clear();
-    if (!modelKey) return;
+    if (!visKey) return;
     // Ranged weapon has no asset file — build its view-model procedurally.
-    if (modelKey === "crossbow") {
+    if (visKey === "crossbow") {
       if (this.heldToolHolder)
         this.heldToolHolder.add(this.buildCrossbowViewModel());
       return;
     }
-    const def = findModelDef(modelKey);
+    // modelless throwable (bomb): procedural round-bomb view-model
+    if (visKey === "__bomb__") {
+      if (this.heldToolHolder)
+        this.heldToolHolder.add(this.buildBombViewModel());
+      return;
+    }
+    const def = findModelDef(visKey);
     if (!def) return;
     void getTemplate(def).then((tmpl) => {
       if (
         this.disposed ||
         !tmpl ||
         !this.heldToolHolder ||
-        this.heldKey !== modelKey
+        this.heldKey !== visKey
       )
         return;
       // a newer setHeldItem ran while this template was loading — bail
@@ -5471,7 +5539,7 @@ export class VoxelEngine {
       // heldHolder space) and apply only a small per-family grip tilt + scale —
       // the big lower-right angling already comes from the rest pose on
       // heldHolder, so we must NOT re-apply it here or the tool double-rotates.
-      const grip = this.heldGripFor(modelKey);
+      const grip = this.heldGripFor(visKey);
       inst.holder.scale.multiplyScalar(grip.scale);
       inst.holder.rotation.set(
         THREE.MathUtils.degToRad(grip.rot[0]),
@@ -5525,6 +5593,12 @@ export class VoxelEngine {
       return { pos: [0.16, -0.15, -0.18], rot: [2, 14, 4], scale: 0.34 };
     if (key === "runed_staff")
       return { pos: [0.16, -0.15, -0.18], rot: [-4, 0, 4], scale: 0.34 };
+    // food in the fist — small, tipped back toward the face so it reads as edible
+    if (key.startsWith("food_"))
+      return { pos: [0.19, -0.17, -0.14], rot: [-8, 10, 4], scale: 0.5 };
+    // potion flasks — upright little bottle pinched in the fingers
+    if (key.startsWith("potion_") || key === "dungeon_potion")
+      return { pos: [0.19, -0.17, -0.14], rot: [-4, 6, 4], scale: 0.44 };
     // generic fallback for any other tool
     return { pos, rot: [-10, 4, 8], scale: 0.42 };
   }
@@ -5623,6 +5697,53 @@ export class VoxelEngine {
       0,
     );
     this.crossbowVM = g;
+    return g;
+  }
+
+  /** Build (once, then cache) the procedural round-bomb first-person view-model
+   *  for modelless throwables: a dark cast-iron sphere with a short fuse.
+   *  Geometries/materials are tracked for disposal (same as the crossbow). */
+  private buildBombViewModel(): THREE.Group {
+    if (this.bombVM) return this.bombVM;
+    const g = new THREE.Group();
+    const iron = new THREE.MeshStandardMaterial({
+      color: 0x23262b,
+      roughness: 0.55,
+      metalness: 0.3,
+    });
+    const fuse = new THREE.MeshStandardMaterial({
+      color: 0xc9a15a,
+      roughness: 0.9,
+    });
+    const spark = new THREE.MeshStandardMaterial({
+      color: 0xffaa33,
+      emissive: 0xff6600,
+      emissiveIntensity: 0.9,
+      roughness: 0.6,
+    });
+    this.bombDisposables = [iron, fuse, spark];
+    const add = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      this.bombDisposables.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // the bomb body, resting in the fist
+    add(new THREE.SphereGeometry(0.13, 12, 10), iron, 0, 0.06, 0);
+    // a stubby fuse poking out the top, tipped by a glowing ember
+    const f = add(new THREE.CylinderGeometry(0.016, 0.016, 0.1, 6), fuse, 0.02, 0.21, 0);
+    f.rotation.set(0, 0, THREE.MathUtils.degToRad(-14));
+    add(new THREE.SphereGeometry(0.024, 6, 6), spark, 0.033, 0.26, 0);
+    // seat it into the hand block like the other held items
+    g.position.set(0.19, -0.18, -0.13);
+    this.bombVM = g;
     return g;
   }
 
@@ -7613,6 +7734,9 @@ export class VoxelEngine {
     this.lavaDmgAcc = 0;
     this.dungeonSpikeAcc = 0;
     this.heldRecoilT = 0;
+    // no mid-sip or throw cooldown may leak across play sessions
+    this.consumeT = 0;
+    this.throwCd = 0;
     this.setupMovers();
     // Path movers and patrolling NPCs reposition authored nodes during play, so
     // the authored objects must be rebuilt on exit to return to their pose.
@@ -7779,6 +7903,8 @@ export class VoxelEngine {
   // weapon / while aiming, otherwise melee swing.
   private doAttackInput() {
     if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
+    else if (this.heldThrow) this.throwHeldItem();
+    else if (this.heldConsume) this.consumeHeldItem();
     else if (this.heldRanged || this.adsActive) this.fireProjectile();
     else this.performAttack();
   }
@@ -8145,21 +8271,28 @@ export class VoxelEngine {
           this.heldRecoilT > 0
             ? Math.sin((this.heldRecoilT / RECOIL_DUR) * Math.PI)
             : 0;
+        // eat/drink: raise the item up toward the face and back down over
+        // CONSUME_DUR (a smooth 0→1→0 sine over the whole sip)
+        const use =
+          this.consumeT > 0
+            ? Math.sin(((CONSUME_DUR - this.consumeT) / CONSUME_DUR) * Math.PI)
+            : 0;
         this.heldHolder.rotation.set(
-          baseRX - guard * 0.5 - kick * 0.35 + breatheR,
-          baseRY + guard * 0.4,
+          baseRX - guard * 0.5 - kick * 0.35 + breatheR + use * 0.85,
+          baseRY + guard * 0.4 + use * 0.3,
           baseRZ,
         );
         this.heldHolder.position.set(
-          baseX + bobX - guard * 0.12,
-          baseY + bobY + breatheY + guard * 0.12 - kick * 0.04 - equip * 0.45,
-          baseZ + kick * 0.1,
+          baseX + bobX - guard * 0.12 - use * 0.14,
+          baseY + bobY + breatheY + guard * 0.12 - kick * 0.04 - equip * 0.45 + use * 0.16,
+          baseZ + kick * 0.1 + use * 0.22,
         );
       }
     }
     this.updateFoes(dt);
     this.updateAllies(dt);
     this.updateProjectiles(dt);
+    this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateBoltDrops(dt);
     this.updateMagic(dt);
@@ -8405,6 +8538,7 @@ export class VoxelEngine {
     this.updateFoes(dt);
     this.updateAllies(dt);
     this.updateProjectiles(dt);
+    this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateBoltDrops(dt);
     this.updateMagic(dt);
@@ -9327,6 +9461,16 @@ export class VoxelEngine {
       }
       return;
     }
+    if (a.kind === "throw") {
+      // overhand pose + a visual lobbed bomb; only the thrower's client deals
+      // damage (foe hits relay to the host; PvP is attacker-authoritative)
+      r?.animator?.playOnce(["Punch", "SwordAttack"], {
+        fit: 0.45,
+        fade: 0.08,
+      });
+      this.spawnVisualProjectile(a.ox, a.oy, a.oz, a.dx, a.dy, a.dz, "thrown", a.explode);
+      return;
+    }
     // shoot: bow pose on the avatar + a purely visual bolt that everyone sees
     r?.animator?.playOnce(["BowDraw", "MagicCast", "SwordAttack", "Punch"], {
       fit: 0.5,
@@ -9344,19 +9488,34 @@ export class VoxelEngine {
     dx: number,
     dy: number,
     dz: number,
-    kind: "bolt" | "fire" = "bolt",
+    kind: "bolt" | "fire" | "thrown" = "bolt",
+    flash = false,
   ): void {
     if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
     if (!this.projMat)
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
     if (kind === "fire" && !this.fireMat)
       this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
+    if (kind === "thrown") {
+      // thrown bombs reuse the local bomb geo/material (dark iron sphere)
+      if (!this.bombGeo) this.bombGeo = new THREE.SphereGeometry(0.2, 10, 8);
+      if (!this.bombMat)
+        this.bombMat = new THREE.MeshStandardMaterial({
+          color: 0x23262b,
+          roughness: 0.55,
+          metalness: 0.3,
+        });
+    }
     const dir = new THREE.Vector3(dx, dy, dz);
     if (dir.lengthSq() < 1e-6) return;
     dir.normalize();
     const mesh = new THREE.Mesh(
-      this.projGeo,
-      kind === "fire" ? this.fireMat! : this.projMat,
+      kind === "thrown" ? this.bombGeo! : this.projGeo,
+      kind === "thrown"
+        ? this.bombMat!
+        : kind === "fire"
+          ? this.fireMat!
+          : this.projMat,
     );
     if (kind === "fire") mesh.scale.setScalar(1.9);
     mesh.position.set(ox, oy, oz);
@@ -9364,8 +9523,16 @@ export class VoxelEngine {
     this.scene.add(mesh);
     this.coopProjectiles.push({
       mesh,
-      vel: dir.multiplyScalar(kind === "fire" ? FIREBALL_SPEED : PROJ_SPEED),
-      life: kind === "fire" ? 3 : 2.5,
+      vel: dir.multiplyScalar(
+        kind === "fire"
+          ? FIREBALL_SPEED
+          : kind === "thrown"
+            ? THROW_SPEED
+            : PROJ_SPEED,
+      ),
+      life: kind === "fire" ? 3 : kind === "thrown" ? 4 : 2.5,
+      gravity: kind === "thrown",
+      flash: kind === "thrown" && flash,
     });
   }
 
@@ -9375,6 +9542,7 @@ export class VoxelEngine {
     if (this.coopProjectiles.length === 0) return;
     for (let i = this.coopProjectiles.length - 1; i >= 0; i--) {
       const p = this.coopProjectiles[i];
+      if (p.gravity) p.vel.y -= ARROW_GRAVITY * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = p.life <= 0;
@@ -9386,6 +9554,15 @@ export class VoxelEngine {
           hit = true;
       }
       if (hit) {
+        // a remote bomb flashes where it lands (visual only — the thrower's
+        // client owns all damage)
+        if (p.flash)
+          this.spawnHitFx(
+            p.mesh.position.x,
+            p.mesh.position.y,
+            p.mesh.position.z,
+            1.1,
+          );
         this.scene.remove(p.mesh);
         this.coopProjectiles.splice(i, 1);
       }
@@ -10155,6 +10332,114 @@ export class VoxelEngine {
     this.emitCombat(true);
   }
 
+  /** Left-click with a throwable held: lob it toward the crosshair point. The
+   *  thrown item rides the shared projectile machinery (arrow-style gravity
+   *  arc); on impact it deals direct damage or detonates (AOE) per its spec.
+   *  Decrements the stack via onItemUsed — same contract as placing a trap. */
+  private throwHeldItem() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    const spec = this.heldThrow;
+    if (!spec || this.heldUseCount < 1 || this.throwCd > 0) return;
+    this.throwCd = THROW_CD;
+    this.heldUseCount -= 1;
+    if (this.heldUseItemId) this.onItemUsed?.(this.heldUseItemId);
+    if (!this.bombGeo) this.bombGeo = new THREE.SphereGeometry(0.2, 10, 8);
+    if (!this.bombMat)
+      this.bombMat = new THREE.MeshStandardMaterial({
+        color: 0x23262b,
+        roughness: 0.55,
+        metalness: 0.3,
+      });
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    // true-aim: from the eye toward the real point under the crosshair, with a
+    // small upward loft so the bomb lobs like a grenade instead of a bullet
+    const dir = this.crosshairTarget().sub(eye).normalize();
+    dir.y += 0.16;
+    dir.normalize();
+    const mesh = new THREE.Mesh(this.bombGeo, this.bombMat);
+    mesh.position.copy(eye).addScaledVector(dir, 0.7);
+    mesh.renderOrder = 998;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      vel: dir.clone().multiplyScalar(THROW_SPEED),
+      life: 4,
+      dmg: spec.damage,
+      kind: "thrown",
+      aoe: spec.explode ? spec.radius : 0,
+    });
+    // overhand throw pose + first-person kick
+    this.playerAnimator?.playOnce(["Punch", "SwordAttack"], {
+      fit: 0.45,
+      fade: 0.08,
+    });
+    this.heldRecoilT = RECOIL_DUR;
+    this.ensureAudio();
+    this.noise(0.12, { gain: 0.07, lpStart: 2600, lpEnd: 900 });
+    // co-op: everyone sees the lobbed bomb (visual-only on their side)
+    if (this.coopActive)
+      this.onCoopAction?.({
+        kind: "throw",
+        ox: mesh.position.x,
+        oy: mesh.position.y,
+        oz: mesh.position.z,
+        dx: dir.x,
+        dy: dir.y,
+        dz: dir.z,
+        explode: !!spec.explode,
+      });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 16);
+    this.emitCombat(true);
+  }
+
+  /** Left-click with a consumable held: start the raise-to-face eat/drink.
+   *  Gated so a bite is never wasted — needs a missing stat it can restore.
+   *  The effect lands when the timer completes (updateConsume). */
+  private consumeHeldItem() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    const c = this.heldConsume;
+    if (!c || this.heldUseCount < 1 || this.consumeT > 0) return;
+    const needHp = c.heal > 0 && this.playHealth < this.playMaxHealth;
+    const needMana = c.mana > 0 && this.playMana < MANA_MAX;
+    if (!needHp && !needMana) return; // full — don't waste the item
+    this.consumeT = CONSUME_DUR;
+    // third-person: a raise/drink gesture on the avatar
+    this.playerAnimator?.playOnce(["MagicArea", "Punch"], {
+      fit: CONSUME_DUR,
+      fade: 0.1,
+    });
+    this.ensureAudio();
+    this.noise(0.1, { gain: 0.05, lpStart: 1800, lpEnd: 700 });
+  }
+
+  /** Tick the eat/drink timer + the throw cooldown. Applies the consumable's
+   *  effect when the raise completes and decrements the stack via onItemUsed.
+   *  Called from BOTH the on-foot and boat play paths (invariant §2). */
+  private updateConsume(dt: number) {
+    if (this.throwCd > 0) this.throwCd = Math.max(0, this.throwCd - dt);
+    if (this.consumeT <= 0) return;
+    // dying mid-bite cancels the consumption (nothing applied, nothing spent)
+    if (this.playDead) {
+      this.consumeT = 0;
+      return;
+    }
+    this.consumeT -= dt;
+    if (this.consumeT > 0) return;
+    this.consumeT = 0;
+    const c = this.heldConsume;
+    if (!c || this.heldUseCount < 1) return;
+    if (c.heal > 0)
+      this.playHealth = Math.min(this.playMaxHealth, this.playHealth + c.heal);
+    if (c.mana > 0) this.playMana = Math.min(MANA_MAX, this.playMana + c.mana);
+    this.spawnHitFx(this.playPos.x, this.playPos.y + 1.2, this.playPos.z, 0.5);
+    this.ensureAudio();
+    this.tone(520, 0.16, { type: "sine", gain: 0.1, glideTo: 760 });
+    this.heldUseCount -= 1;
+    if (this.heldUseItemId) this.onItemUsed?.(this.heldUseItemId);
+    this.emitCombat(true);
+  }
+
   /** Advance live projectiles: move, test foe/terrain hits, expire by lifetime.
    *  Meshes share cached geo/material — detach only, never dispose per-shot. */
   private updateProjectiles(dt: number) {
@@ -10162,15 +10447,22 @@ export class VoxelEngine {
     if (this.projectiles.length === 0) return;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      // arrows arc: gravity bends the flight path and the mesh tips to follow it
-      if (p.kind === "arrow") {
+      // arrows/thrown arc: gravity bends the flight path; arrows also tip
+      // their mesh to follow it (thrown bombs are round — no need)
+      if (p.kind === "arrow" || p.kind === "thrown") {
         p.vel.y -= ARROW_GRAVITY * dt;
-        const next = this._sFwd.copy(p.vel).normalize();
-        p.mesh.quaternion.setFromUnitVectors(UP_AXIS, next);
+        if (p.kind === "arrow") {
+          const next = this._sFwd.copy(p.vel).normalize();
+          p.mesh.quaternion.setFromUnitVectors(UP_AXIS, next);
+        }
       }
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = false;
+      // Explosive throwables deal ALL their damage through the blast
+      // (explodeSpell below) — body contact only triggers detonation, never a
+      // direct hit, or the contacted target would take double damage.
+      const explosive = p.kind === "thrown" && (p.aoe ?? 0) > 0;
       for (let fi = 0; fi < this.foes.length; fi++) {
         const f = this.foes[fi];
         if (f.state === "dead") continue;
@@ -10179,6 +10471,10 @@ export class VoxelEngine {
         const dz = f.holder.position.z - p.mesh.position.z;
         const r = f.isBoss ? 2.4 : 1.1;
         if (dx * dx + dy * dy + dz * dz < r * r) {
+          if (explosive) {
+            hit = true;
+            break;
+          }
           if (this.coopIsPeer) {
             // peers report the hit to the host (foe authority) instead of
             // applying damage; spark + sound stay local for instant feedback.
@@ -10201,15 +10497,35 @@ export class VoxelEngine {
       // shooter's client is authoritative for its own shots — it relays the hit
       // to the victim (party friendlies are filtered out inside hitRemotePlayers).
       if (!hit && this.coopActive) {
-        const pvpHit = this.hitRemotePlayers(p.dmg, (x, y, z) => {
-          const dx = x - p.mesh.position.x;
-          const dy = y + 1.0 - p.mesh.position.y;
-          const dz = z - p.mesh.position.z;
-          return dx * dx + dy * dy + dz * dz < 1.1 * 1.1;
-        });
-        if (pvpHit) {
-          this.playHitSfx(Math.min(1, p.dmg / 30));
-          hit = true;
+        if (explosive) {
+          // body contact only detonates — the blast (explodeSpell) is the
+          // single damage path for explosive throwables, PvP included. Any
+          // embodied living body (friend or foe) triggers the fuse.
+          for (const [id, s] of this.remoteStates) {
+            if (!s.embodied || s.dead) continue;
+            const r = this.remoteAvatars.get(id);
+            const x = r ? r.holder.position.x : s.x;
+            const y = r ? r.holder.position.y : s.y;
+            const z = r ? r.holder.position.z : s.z;
+            const dx = x - p.mesh.position.x;
+            const dy = y + 1.0 - p.mesh.position.y;
+            const dz = z - p.mesh.position.z;
+            if (dx * dx + dy * dy + dz * dz < 1.1 * 1.1) {
+              hit = true;
+              break;
+            }
+          }
+        } else {
+          const pvpHit = this.hitRemotePlayers(p.dmg, (x, y, z) => {
+            const dx = x - p.mesh.position.x;
+            const dy = y + 1.0 - p.mesh.position.y;
+            const dz = z - p.mesh.position.z;
+            return dx * dx + dy * dy + dz * dz < 1.1 * 1.1;
+          });
+          if (pvpHit) {
+            this.playHitSfx(Math.min(1, p.dmg / 30));
+            hit = true;
+          }
         }
       }
       if (!hit) {
@@ -10223,6 +10539,11 @@ export class VoxelEngine {
         if (hit && p.kind === "fire") {
           // fireball: detonate — AOE damage + a big flash at the impact point
           this.explodeSpell(p.mesh.position, FIREBALL_DMG, FIREBALL_RADIUS);
+        } else if (p.kind === "thrown") {
+          // explosive throwables detonate on ANY end (impact or fuse-out);
+          // direct-hit-only throwables just spend themselves on impact
+          if (p.aoe && p.aoe > 0)
+            this.explodeSpell(p.mesh.position, p.dmg, p.aoe);
         } else if (hit) {
           // a bolt/arrow that struck terrain or a foe can be recovered; one that
           // simply timed out mid-air (over water/lava/a void) is lost.
@@ -11697,6 +12018,13 @@ export class VoxelEngine {
     for (const d of this.crossbowDisposables) d.dispose();
     this.crossbowDisposables = [];
     this.crossbowVM = null;
+    for (const d of this.bombDisposables) d.dispose();
+    this.bombDisposables = [];
+    this.bombVM = null;
+    this.bombGeo?.dispose();
+    this.bombGeo = null;
+    this.bombMat?.dispose();
+    this.bombMat = null;
     for (const d of this.armDisposables) d.dispose();
     this.armDisposables = [];
     this.heldArm = null;

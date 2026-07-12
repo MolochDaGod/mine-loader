@@ -38,6 +38,7 @@ import {
   ARROW_ITEM_ID,
   type LootStack,
 } from "@/lib/items";
+import { resolveHeldItem } from "@/lib/heldItemState";
 import { Crosshair } from "@/components/Crosshair";
 import {
   CROSSHAIR_HEX,
@@ -557,20 +558,26 @@ export default function Game() {
   }, [account, navigate]);
 
   // Show the selected hotbar item in the player's hand during Play mode; clear
-  // it in any other mode.
+  // it in any other mode. resolveHeldItem is the single source of truth for
+  // what any item looks like in hand and what the primary action does.
   useEffect(() => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
     if (mode === "play") {
-      const item = inventory[heldSlot];
-      eng.setHeldItem(item?.model ?? null, {
-        damage: item?.damage,
-        ranged: item?.ranged,
-        ammo: item?.ammo,
-        magic: item?.magic,
-        trap: item?.trap ?? null,
-        trapItemId: item?.trap ? item.id : null,
-        trapCount: item?.trap ? item.count : 0,
+      const held = resolveHeldItem(inventory[heldSlot]);
+      eng.setHeldItem(held.modelKey, {
+        damage: held.damage ?? undefined,
+        ranged: held.ranged,
+        ammo: held.ammo,
+        magic: held.magic,
+        trap: held.trap,
+        trapItemId: held.trap ? held.itemId : null,
+        trapCount: held.trap ? held.count : 0,
+        consume: held.consume,
+        throwSpec: held.throwSpec,
+        useItemId:
+          held.consume || held.throwSpec ? held.itemId : null,
+        useCount: held.consume || held.throwSpec ? held.count : 0,
       });
     } else {
       eng.setHeldItem(null);
@@ -595,6 +602,12 @@ export default function Game() {
 
   // A crafted trap was placed in the world — consume one from the inventory.
   const onTrapPlaced = (itemId: string) => {
+    setInventory((inv) => removeItem(inv, itemId, 1));
+  };
+
+  // A held consumable/throwable was used (eaten, drunk, or thrown) — consume
+  // one from the inventory (same contract as onTrapPlaced).
+  const onItemUsed = (itemId: string) => {
     setInventory((inv) => removeItem(inv, itemId, 1));
   };
 
@@ -775,6 +788,7 @@ export default function Game() {
         onLoot={onLoot}
         onOpenContainer={onOpenContainer}
         onTrapPlaced={onTrapPlaced}
+        onItemUsed={onItemUsed}
         onOpenForge={() => {
           setBenchFromForge(true);
           setBenchOpen(true);

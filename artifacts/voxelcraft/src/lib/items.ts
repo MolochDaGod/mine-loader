@@ -440,6 +440,11 @@ const DUNGEON_LOOT: LootDef[] = [
   { id: "diamond", name: "Diamond", emoji: "💎", min: 1, max: 3 },
   { id: "gold_ingot", name: "Gold Ingot", emoji: "🥇", min: 2, max: 5 },
   { id: "gunpowder", name: "Gunpowder", emoji: "💥", min: 2, max: 6 },
+  // usable consumables/throwables — resolved to hand meshes + behaviors by
+  // the held-item state manager (heldItemState.ts) purely by id
+  { id: "health_potion", name: "Health Potion", emoji: "🧪", min: 1, max: 2 },
+  { id: "mana_potion", name: "Mana Potion", emoji: "🔮", min: 1, max: 2 },
+  { id: "bomb", name: "Throwing Bomb", emoji: "💣", min: 1, max: 2 },
 ];
 
 // Blueprint drops teach a locked grid-crafting recipe instead of stacking in

@@ -1,0 +1,140 @@
+/* =====================================================
+   HELD-ITEM STATE MANAGER
+   The single source of truth for "what is in the player's hand and what does
+   it do". Game.tsx resolves the selected hotbar item through resolveHeldItem()
+   and hands the result to the engine — no ad-hoc per-field plumbing, and every
+   usable item (tool, weapon, throwable, consumable, block, trap) gets the
+   right hand mesh in first person AND on the third-person rig.
+
+   Pure data + pure functions: no engine, no React, fully unit-testable.
+===================================================== */
+
+import type { AmmoKind, InventoryItem, TrapSpec } from "./gameTypes";
+
+/** What the primary action does while this item is held. */
+export type HeldBehavior =
+  | "none" // bare hand / inert material — melee punch
+  | "melee" // swing the held weapon/tool
+  | "ranged" // fire a projectile (crossbow/bow)
+  | "magic" // melee + unlocks the spell bar
+  | "trap" // place a trap charge on the ground
+  | "throw" // hurl the held item as an arcing projectile
+  | "consume"; // eat/drink the held item
+
+/** Thrown-item flight/impact behavior (pure data, engine reads it). */
+export interface ThrowSpec {
+  /** impact damage (direct hit, or AOE center for explosives) */
+  damage: number;
+  /** AOE radius for explosives (world units); 0 = direct-hit only */
+  radius: number;
+  /** detonate on impact with an AOE blast + FX */
+  explode?: boolean;
+}
+
+/** Consuming restores health and/or mana (both clamped by the engine). */
+export interface ConsumeSpec {
+  heal: number;
+  mana: number;
+}
+
+/** The fully-resolved held-item state the engine consumes. */
+export interface HeldItemState {
+  /** modelLibrary key for the hand mesh (null = bare fist) */
+  modelKey: string | null;
+  behavior: HeldBehavior;
+  /** the inventory item id backing this state (for use/decrement callbacks) */
+  itemId: string | null;
+  /** stack count (throw/consume/trap gate on it) */
+  count: number;
+  damage: number | null;
+  ranged: boolean;
+  ammo: AmmoKind;
+  magic: boolean;
+  trap: TrapSpec | null;
+  consume: ConsumeSpec | null;
+  throwSpec: ThrowSpec | null;
+}
+
+export const EMPTY_HELD: HeldItemState = {
+  modelKey: null,
+  behavior: "none",
+  itemId: null,
+  count: 0,
+  damage: null,
+  ranged: false,
+  ammo: "bolt",
+  magic: false,
+  trap: null,
+  consume: null,
+  throwSpec: null,
+};
+
+/* ---------- smart-mesh tables (id → hand model) ----------
+   Items with no explicit `model` field still get the right mesh in hand.
+   Every key here MUST exist in the asset catalog (unit-tested). */
+
+/** Plain items that gain a hand mesh by id. The bomb is intentionally absent:
+ *  it has no catalog model, so the engine builds a procedural round-bomb
+ *  view-model for it (same pattern as the crossbow). */
+export const SMART_HELD_MODEL: Record<string, string> = {
+  apple: "food_apple",
+  bread: "food_bread_loaf",
+  health_potion: "potion_red",
+  mana_potion: "potion_blue",
+};
+
+/** Consumables by id: heal/mana restored on use. Food heals a little;
+ *  potions restore a lot. Kept here (not on the item) so chest loot and
+ *  legacy saves become usable without data migration. */
+export const SMART_CONSUME: Record<string, ConsumeSpec> = {
+  apple: { heal: 15, mana: 0 },
+  bread: { heal: 25, mana: 0 },
+  health_potion: { heal: 60, mana: 0 },
+  mana_potion: { heal: 0, mana: 60 },
+};
+
+/** Throwables by id. The thrown projectile reuses the held hand mesh. */
+export const SMART_THROW: Record<string, ThrowSpec> = {
+  bomb: { damage: 45, radius: 3.2, explode: true },
+};
+
+/** Resolve an inventory item (the selected hotbar slot) into the full held
+ *  state. Undefined/empty slots resolve to the bare fist. */
+export function resolveHeldItem(
+  item: InventoryItem | undefined | null,
+): HeldItemState {
+  if (!item || item.count < 1) return EMPTY_HELD;
+
+  const modelKey = item.model ?? SMART_HELD_MODEL[item.id] ?? null;
+  const consume = SMART_CONSUME[item.id] ?? null;
+  const throwSpec = SMART_THROW[item.id] ?? null;
+  const trap = item.trap ?? null;
+
+  const behavior: HeldBehavior = trap
+    ? "trap"
+    : throwSpec
+      ? "throw"
+      : consume
+        ? "consume"
+        : item.magic
+          ? "magic"
+          : item.ranged || item.id === "crossbow"
+            ? "ranged"
+            : typeof item.damage === "number" || modelKey
+              ? "melee"
+              : "none";
+
+  return {
+    modelKey,
+    behavior,
+    itemId: item.id,
+    count: item.count,
+    damage: typeof item.damage === "number" ? item.damage : null,
+    ranged: behavior === "ranged",
+    ammo: item.ammo === "arrow" ? "arrow" : "bolt",
+    magic: item.magic ?? false,
+    trap,
+    consume,
+    throwSpec,
+  };
+}

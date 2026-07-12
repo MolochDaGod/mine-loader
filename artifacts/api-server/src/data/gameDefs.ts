@@ -440,10 +440,44 @@ const CATEGORIES: RawCategory[] = [
         id: "food",
         name: "Food (Bread / Apple)",
         icon: "🍞",
-        summary: "Consumables tied to the hunger system.",
-        details: "Edible items that restore the hunger bar; found in chests and the starting inventory.",
-        properties: [{ label: "Examples", value: "Bread, Apple" }],
+        summary: "Edible consumables that restore health when eaten.",
+        details:
+          "Hold a food item and use the attack input to eat it: the item raises to the player's face over a one-second sip, then restores health and consumes one from the stack. Eating is skipped at full health so food is never wasted. Found in chests and the starting inventory.",
+        properties: [
+          { label: "Apple", value: "+15 health" },
+          { label: "Bread", value: "+25 health" },
+          { label: "Use time", value: "1 second" },
+        ],
         tags: ["food", "consumable"],
+      },
+      {
+        id: "potions",
+        name: "Potions (Health / Mana)",
+        icon: "🧪",
+        summary: "Drinkable flasks that restore a large chunk of health or mana.",
+        details:
+          "Potions drink like food (hold, then use the attack input for a one-second sip) but restore far more: the red Health Potion heals 60, the blue Mana Potion restores 60 mana for spellcasting. Drinking is skipped when the matching stat is already full. Found as dungeon chest loot.",
+        properties: [
+          { label: "Health Potion", value: "+60 health" },
+          { label: "Mana Potion", value: "+60 mana" },
+          { label: "Source", value: "Dungeon chest loot" },
+        ],
+        tags: ["potion", "consumable"],
+      },
+      {
+        id: "throwables",
+        name: "Throwables (Bomb)",
+        icon: "💣",
+        summary: "Arcing thrown explosives with area-of-effect damage.",
+        details:
+          "Hold a bomb and use the attack input to hurl it: it flies in a gravity arc, then detonates on impact (or after its fuse runs out) with an explosive blast that damages every foe in the radius. Each throw consumes one bomb from the stack, with a short cooldown between throws. In co-op, thrown bombs are relayed so other players see the throw and the blast.",
+        properties: [
+          { label: "Bomb damage", value: "45 (blast center)" },
+          { label: "Blast radius", value: "3.2 blocks" },
+          { label: "Throw cooldown", value: "0.7 s" },
+          { label: "Source", value: "Dungeon chest loot" },
+        ],
+        tags: ["throwable", "explosive", "combat"],
       },
       {
         id: "placeable-blocks",
