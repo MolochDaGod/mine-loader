@@ -37,6 +37,19 @@ meshes and no per-item nodes — there's no clean way to slice them into individ
 variants. Each onboards as ONE placeable model (e.g. spear-pack → a decorative
 weapon-rack display, not a held weapon).
 
+**Rigged prop GLBs animate via instantiate().** `instantiate()` already returns
+`mixer` + `actions` for any GLB with baked clips (e.g. the chest's lid-open clip)
+— capture them at spawn time, play `LoopOnce` + `clampWhenFinished` for one-shot
+"stay in end pose" effects, and tick the mixer in the main `animate()` loop.
+Never dispose the clone (detach-only) — templates are shared.
+**How to apply:** any future animated prop (doors, levers, traps) follows the
+chest pattern; check first that the clip exists, keep a non-animated fallback.
+
+**Repointing an existing catalog key upgrades every spawn path at once.** When a
+better model arrives for an already-wired key (e.g. chest FBX → rigged GLB),
+change the key's `file` in the catalog instead of adding a new key — procedural
+spawns, dungeon kits, editor palette, and saves all pick it up for free.
+
 **No wearable/cosmetic system.** Hats/capes have no character wear-slot; they're
 onboarded as decorative editor-placeable PROPS (dir `cosmetics/`). A real wear system
 (attach mesh to the shared `box_hero` rig's head/back bone) would be a separate feature.

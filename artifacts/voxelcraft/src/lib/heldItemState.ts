@@ -73,10 +73,11 @@ export const EMPTY_HELD: HeldItemState = {
    Items with no explicit `model` field still get the right mesh in hand.
    Every key here MUST exist in the asset catalog (unit-tested). */
 
-/** Plain items that gain a hand mesh by id. The bomb is intentionally absent:
- *  it has no catalog model, so the engine builds a procedural round-bomb
- *  view-model for it (same pattern as the crossbow). */
+/** Plain items that gain a hand mesh by id. The bomb maps to the onboarded
+ *  TNT crate model (held + thrown visuals); if that template ever failed to
+ *  load the engine still falls back to its procedural round-bomb view-model. */
 export const SMART_HELD_MODEL: Record<string, string> = {
+  bomb: "tnt",
   apple: "food_apple",
   bread: "food_bread_loaf",
   health_potion: "potion_red",

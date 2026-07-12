@@ -1477,8 +1477,18 @@ export class VoxelEngine {
   private boats: THREE.Object3D[] = [];
   // openable world chests (villages + dungeon rooms). Walking up to one in Play
   // mode and pressing E grants loot once; `dungeon` chests roll richer loot.
-  private chests: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }[] =
-    [];
+  // The GLB chest carries a rigged lid-open clip — when present we play it on
+  // open (mixer ticked via chestAnims); otherwise fall back to the tilt cue.
+  private chests: {
+    holder: THREE.Object3D;
+    dungeon: boolean;
+    opened: boolean;
+    mixer?: THREE.AnimationMixer | null;
+    open?: THREE.AnimationAction | null;
+  }[] = [];
+  // mixers of chests whose lid-open clip is playing (short one-shots; ticked in
+  // animate, cleared whenever the chest list resets)
+  private chestAnims: THREE.AnimationMixer[] = [];
   // blacksmith forges/anvils (villages). Walking up to one in Play mode and
   // pressing E opens the React crafting/forge UI to craft RPG weapons.
   private forges: THREE.Object3D[] = [];
@@ -1676,7 +1686,8 @@ export class VoxelEngine {
   // view-model after each shot (seconds).
   private heldRecoilT = 0;
   private projectiles: {
-    mesh: THREE.Mesh;
+    /** sphere Mesh for bolts/arrows/fire; a cloned TNT model Group for thrown */
+    mesh: THREE.Object3D;
     vel: THREE.Vector3;
     life: number;
     dmg: number;
@@ -1705,7 +1716,7 @@ export class VoxelEngine {
   // (the shooter's own client + the host own the real hit/damage). Share the
   // projGeo/projMat (detach only, never dispose per-shot).
   private coopProjectiles: {
-    mesh: THREE.Mesh;
+    mesh: THREE.Object3D;
     vel: THREE.Vector3;
     life: number;
     /** thrown items arc under gravity; a flagged one flashes on impact */
@@ -1724,6 +1735,9 @@ export class VoxelEngine {
   // shared geo/material its thrown projectiles reuse (detach-only per shot).
   private bombVM: THREE.Group | null = null;
   private bombDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  // cached TNT model template for thrown bombs (preloaded on enterPlay; falls
+  // back to the procedural iron sphere until it resolves)
+  private tntTmpl: Parameters<typeof instantiate>[1] | null = null;
   private bombGeo: THREE.SphereGeometry | null = null;
   private bombMat: THREE.MeshStandardMaterial | null = null;
   // first-person right arm/hand (our own procedural voxel look) that holds the
@@ -4026,6 +4040,7 @@ export class VoxelEngine {
     this.foeAnim.clear();
     this.boats = [];
     this.chests = [];
+    this.chestAnims = [];
     this.forges = [];
     this.mountedBoat = null;
     // entityGroup.clear() below detaches the canopy too — drop our reference and
@@ -4214,6 +4229,8 @@ export class VoxelEngine {
           holder: inst.holder,
           dungeon: true,
           opened: false,
+          mixer: inst.mixer ?? null,
+          open: Object.values(inst.actions ?? {})[0] ?? null,
         });
       } else {
         // static decor: freeze the matrix (perf), like the procedural path
@@ -4407,6 +4424,8 @@ export class VoxelEngine {
           holder: inst.holder,
           dungeon: key === "dungeon_chest",
           opened: false,
+          mixer: inst.mixer ?? null,
+          open: Object.values(inst.actions ?? {})[0] ?? null,
         });
       // forge + anvil are usable blacksmith stations in Play mode (press E)
       if (key === "forge" || key === "anvil") this.forges.push(inst.holder);
@@ -5264,6 +5283,10 @@ export class VoxelEngine {
       }
     }
 
+    // opened chests: tick their lid-open mixers (few, short one-shot clips;
+    // clampWhenFinished keeps the lid open once the clip ends)
+    for (const m of this.chestAnims) m.update(dt);
+
     // animated wildlife: tick mixers + a simple idle/walk wander state machine
     if (this.critters.length) {
       for (let i = 0; i < this.critters.length; i++) {
@@ -5490,8 +5513,9 @@ export class VoxelEngine {
     this.heldThrow = meta?.throwSpec ?? null;
     this.heldUseItemId = meta?.useItemId ?? null;
     this.heldUseCount = meta?.useCount ?? 0;
-    // A modeled throwable would use its catalog mesh; the bomb has none, so it
-    // gets a distinct visual key that builds a procedural view-model below.
+    // The bomb now maps to the TNT catalog model via SMART_HELD_MODEL; the
+    // "__bomb__" sentinel remains as the fallback for any future modelless
+    // throwable (builds the procedural round-bomb view-model below).
     const visKey = modelKey ?? (this.heldThrow ? "__bomb__" : null);
     if (visKey === this.heldKey) return;
     this.heldKey = visKey;
@@ -5596,6 +5620,9 @@ export class VoxelEngine {
     // food in the fist — small, tipped back toward the face so it reads as edible
     if (key.startsWith("food_"))
       return { pos: [0.19, -0.17, -0.14], rot: [-8, 10, 4], scale: 0.5 };
+    // TNT crate held as a bomb — small cube resting in the palm
+    if (key === "tnt")
+      return { pos: [0.19, -0.16, -0.14], rot: [0, 18, 0], scale: 0.26 };
     // potion flasks — upright little bottle pinched in the fingers
     if (key.startsWith("potion_") || key === "dungeon_potion")
       return { pos: [0.19, -0.17, -0.14], rot: [-4, 6, 4], scale: 0.44 };
@@ -5745,6 +5772,32 @@ export class VoxelEngine {
     g.position.set(0.19, -0.18, -0.13);
     this.bombVM = g;
     return g;
+  }
+
+  /** Build the world mesh for a thrown bomb: a small clone of the TNT crate
+   *  model when its template is loaded (detach-only on expiry — never dispose
+   *  the shared template), else the procedural iron sphere. */
+  private makeThrownMesh(): THREE.Object3D {
+    const def = findModelDef("tnt");
+    if (def && this.tntTmpl) {
+      const inst = instantiate(def, this.tntTmpl);
+      inst.holder.scale.multiplyScalar(0.45);
+      return inst.holder;
+    }
+    // template not ready (or missing) — kick off the load for next time and
+    // fall back to the shared sphere
+    if (def && !this.tntTmpl)
+      void getTemplate(def).then((t) => {
+        if (!this.disposed && t) this.tntTmpl = t;
+      });
+    if (!this.bombGeo) this.bombGeo = new THREE.SphereGeometry(0.2, 10, 8);
+    if (!this.bombMat)
+      this.bombMat = new THREE.MeshStandardMaterial({
+        color: 0x23262b,
+        roughness: 0.55,
+        metalness: 0.3,
+      });
+    return new THREE.Mesh(this.bombGeo, this.bombMat);
   }
 
   /* ---------- block type registry ---------- */
@@ -7719,6 +7772,15 @@ export class VoxelEngine {
     // never start a Play session paused — a stale forge-bench pause from a prior
     // session must not lock the player out of input/sim.
     this.playPaused = false;
+    // preload the TNT template so the first bomb throw (local or a co-op
+    // relay) uses the real model instead of the fallback sphere
+    if (!this.tntTmpl) {
+      const tntDef = findModelDef("tnt");
+      if (tntDef)
+        void getTemplate(tntDef).then((t) => {
+          if (!this.disposed && t) this.tntTmpl = t;
+        });
+    }
     // Creator: apply the scene's active movement preset (defaults when none)
     // and reset per-session reach-mission state.
     this.movement = resolveMovement(this.scene_?.custom);
@@ -8398,11 +8460,22 @@ export class VoxelEngine {
     holder: THREE.Object3D;
     dungeon: boolean;
     opened: boolean;
+    mixer?: THREE.AnimationMixer | null;
+    open?: THREE.AnimationAction | null;
   }) {
     if (c.opened) return;
     c.opened = true;
-    // visual cue: tilt the chest open and settle it slightly
-    c.holder.rotation.x = -0.18;
+    // visual cue: the GLB chest plays its rigged lid-open clip (held on the
+    // last frame so it stays open); modelless chests fall back to the tilt.
+    if (c.open && c.mixer) {
+      c.open.reset();
+      c.open.setLoop(THREE.LoopOnce, 1);
+      c.open.clampWhenFinished = true;
+      c.open.play();
+      this.chestAnims.push(c.mixer);
+    } else {
+      c.holder.rotation.x = -0.18;
+    }
     const loot = this.filterLoot(rollChestLoot(c.dungeon));
     // pause + release pointer lock like the forge so the container window is
     // clickable; React resumes via setPlayPaused(false) when it closes.
@@ -9496,27 +9569,17 @@ export class VoxelEngine {
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
     if (kind === "fire" && !this.fireMat)
       this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
-    if (kind === "thrown") {
-      // thrown bombs reuse the local bomb geo/material (dark iron sphere)
-      if (!this.bombGeo) this.bombGeo = new THREE.SphereGeometry(0.2, 10, 8);
-      if (!this.bombMat)
-        this.bombMat = new THREE.MeshStandardMaterial({
-          color: 0x23262b,
-          roughness: 0.55,
-          metalness: 0.3,
-        });
-    }
     const dir = new THREE.Vector3(dx, dy, dz);
     if (dir.lengthSq() < 1e-6) return;
     dir.normalize();
-    const mesh = new THREE.Mesh(
-      kind === "thrown" ? this.bombGeo! : this.projGeo,
+    // thrown bombs use the same TNT-model-or-sphere mesh as local throws
+    const mesh: THREE.Object3D =
       kind === "thrown"
-        ? this.bombMat!
-        : kind === "fire"
-          ? this.fireMat!
-          : this.projMat,
-    );
+        ? this.makeThrownMesh()
+        : new THREE.Mesh(
+            this.projGeo,
+            kind === "fire" ? this.fireMat! : this.projMat,
+          );
     if (kind === "fire") mesh.scale.setScalar(1.9);
     mesh.position.set(ox, oy, oz);
     mesh.renderOrder = 998;
@@ -10343,13 +10406,6 @@ export class VoxelEngine {
     this.throwCd = THROW_CD;
     this.heldUseCount -= 1;
     if (this.heldUseItemId) this.onItemUsed?.(this.heldUseItemId);
-    if (!this.bombGeo) this.bombGeo = new THREE.SphereGeometry(0.2, 10, 8);
-    if (!this.bombMat)
-      this.bombMat = new THREE.MeshStandardMaterial({
-        color: 0x23262b,
-        roughness: 0.55,
-        metalness: 0.3,
-      });
     const eye = this.playPos.clone();
     eye.y += PLAYER_EYE;
     // true-aim: from the eye toward the real point under the crosshair, with a
@@ -10357,7 +10413,7 @@ export class VoxelEngine {
     const dir = this.crosshairTarget().sub(eye).normalize();
     dir.y += 0.16;
     dir.normalize();
-    const mesh = new THREE.Mesh(this.bombGeo, this.bombMat);
+    const mesh = this.makeThrownMesh();
     mesh.position.copy(eye).addScaledVector(dir, 0.7);
     mesh.renderOrder = 998;
     this.scene.add(mesh);

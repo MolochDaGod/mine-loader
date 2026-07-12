@@ -88,6 +88,15 @@ const MANIFEST = [
   { src: "minecraft_cape_1781565923788.glb", out: "cosmetics/cape.glb", tex: 256 },
   { src: "minecraft_hats_mini-pack_4_1781565923789.glb", out: "cosmetics/hats_pack_4.glb", tex: 256 },
   { src: "minecraft_hats_mini-pack_5_1781565923790.glb", out: "cosmetics/hats_pack_5.glb", tex: 256 },
+
+  // ---- FUNCTIONAL + DECOR (chest replaces the in-world chest visual; TNT is the
+  // bomb's held/thrown model; rail + merged block packs are editor decor) ----
+  { src: "minecraft_chest_1783875332711.glb", out: "props/mc_chest.glb", tex: 256 },
+  { src: "tnt_1783875344400.glb", out: "props/tnt.glb", tex: 256 },
+  { src: "rail_minecraft_1783875335513.glb", out: "props/rail.glb", tex: 256 },
+  { src: "minecraft_blocks_pack__low_poly_1783875329348.glb", out: "props/blocks_pack_ores.glb", tex: 512 },
+  { src: "minecraft_blocks_collection_1783875338281.glb", out: "props/blocks_collection.glb", tex: 256 },
+  { src: "minecraft-style_game-ready_blocks_pack_(1)_1783875349369.glb", out: "props/blocks_pack_2.glb", tex: 512 },
 ];
 
 const io = new NodeIO()

@@ -115,7 +115,9 @@ export const PROPS: ModelDef[] = [
   { key: "rock4", kind: "prop", format: "fbx", dir: "props", file: "Rock_4.fbx", targetHeight: 3 },
   { key: "building", kind: "prop", format: "fbx", dir: "props", file: "Building_1.fbx", targetHeight: 7, structure: { footprint: { w: 7, d: 7 }, door: { side: "-z", offset: 0 } } },
   { key: "bridge", kind: "prop", format: "fbx", dir: "props", file: "Bridge_2.fbx", targetHeight: 3 },
-  { key: "chest", kind: "prop", format: "fbx", dir: "props", file: "Chest.fbx", targetHeight: 1.4 },
+  // classic Minecraft-style chest GLB (rigged lid; replaces the old Chest.fbx
+  // visual — same key so villages/dungeons/editor scenes keep working)
+  { key: "chest", kind: "prop", format: "glb", dir: "props", file: "mc_chest.glb", targetHeight: 1.4 },
   { key: "lantern", kind: "prop", format: "fbx", dir: "props", file: "Lantern_1.fbx", targetHeight: 2.2 },
   { key: "boat", kind: "prop", format: "fbx", dir: "props", file: "Boat.fbx", targetHeight: 4 },
   { key: "rowboat", kind: "prop", format: "fbx", dir: "props", file: "Rowboat.fbx", targetHeight: 1.6 },
@@ -179,6 +181,14 @@ export const PROPS: ModelDef[] = [
   { key: "kit_wall_door", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_door.glb", targetHeight: 3 },
   { key: "kit_wall_window", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_window.glb", targetHeight: 3 },
   { key: "kit_roof", kind: "prop", format: "glb", dir: "kit", file: "kit_roof.glb", targetHeight: 1.78 },
+  // TNT crate — doubles as the bomb's held/thrown view-model (SMART_HELD_MODEL)
+  { key: "tnt", kind: "prop", format: "glb", dir: "props", file: "tnt.glb", targetHeight: 1 },
+  // flat minecart rail tile (1.6:0.2 W:H — targetHeight 0.25 ≈ a 2-block tile)
+  { key: "rail", kind: "prop", format: "glb", dir: "props", file: "rail.glb", targetHeight: 0.25 },
+  // merged Sketchfab block packs — each onboards as ONE decorative display
+  { key: "blocks_pack_ores", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_ores.glb", targetHeight: 2 },
+  { key: "blocks_collection", kind: "prop", format: "glb", dir: "props", file: "blocks_collection.glb", targetHeight: 2 },
+  { key: "blocks_pack_2", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_2.glb", targetHeight: 1 },
   // decorative weapon-rack display (merged spear pack, not a held weapon)
   { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2 },
   { key: "dungeon_potion", kind: "prop", format: "glb", dir: "props", file: "dungeon_potion.glb", targetHeight: 0.6 },

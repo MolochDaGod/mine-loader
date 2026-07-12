@@ -80,8 +80,8 @@ describe("resolveHeldItem — the held-item state manager", () => {
     expect(s.behavior).toBe("throw");
     expect(s.throwSpec).toEqual(SMART_THROW.bomb);
     expect(s.count).toBe(3);
-    // no catalog model — the engine builds the procedural bomb view-model
-    expect(s.modelKey).toBeNull();
+    // the bomb holds the onboarded TNT crate model
+    expect(s.modelKey).toBe("tnt");
   });
 
   it("inert materials stay bare-fist", () => {

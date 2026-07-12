@@ -119,12 +119,13 @@ const CATEGORIES: RawCategory[] = [
         icon: "🏗️",
         summary: "A growing library of premium GLB builds, stations, and decor you place from the editor.",
         details:
-          "Beyond the procedural scatter, the editor's prop palette carries a curated set of meshopt-compressed GLB models that you drop in by hand. Hero structures are full landmark builds (Forest Villa, Wood Shop & Mill, Pyramid, Survival House, Taiga House, a multi-house cluster, a Water Taiga Village, a block-assets set, and an Australia-edition model set). Crafting stations include a Medieval Blast Furnace plus a second animated-texture furnace version, an Antique Loom, a Dwarven Steampunk Minecart, a Campfire, and a Torch. Decor adds a spear-rack display, a dungeon potion, and a cosmetic set (Pirate Hat, Cape, and two hat mini-packs) — the cosmetics are placeable decor today since there is no character wear-slot system yet. The Voxel Store medieval packs add ~100 more: whole buildings (inn, church, cathedral, windmill, farm house, wizard tower, palace walls & towers), village clutter (market stalls, carts, wells, lampposts, fences, barrels, crates), farm gear, and wizard/cathedral set-dressing.",
+          "Beyond the procedural scatter, the editor's prop palette carries a curated set of meshopt-compressed GLB models that you drop in by hand. Hero structures are full landmark builds (Forest Villa, Wood Shop & Mill, Pyramid, Survival House, Taiga House, a multi-house cluster, a Water Taiga Village, a block-assets set, and an Australia-edition model set). Crafting stations include a Medieval Blast Furnace plus a second animated-texture furnace version, an Antique Loom, a Dwarven Steampunk Minecart, a Campfire, and a Torch. Decor adds a spear-rack display, a dungeon potion, and a cosmetic set (Pirate Hat, Cape, and two hat mini-packs) — the cosmetics are placeable decor today since there is no character wear-slot system yet. The Voxel Store medieval packs add ~100 more: whole buildings (inn, church, cathedral, windmill, farm house, wizard tower, palace walls & towers), village clutter (market stalls, carts, wells, lampposts, fences, barrels, crates), farm gear, and wizard/cathedral set-dressing. A Minecraft-style pack rounds it out with an animated treasure chest (its rigged lid actually opens when looted), a TNT crate, a rail segment, an ore-block sampler, and two decorative block collections.",
         properties: [
           { label: "Hero builds", value: "Forest Villa, Wood Shop, Pyramid, Survival/Taiga House, Houses, Water Taiga Village, Australia set" },
           { label: "Stations", value: "Blast Furnace (×2: medieval + animated), Loom, Minecart, Campfire, Torch" },
           { label: "Decor / cosmetics", value: "Spear rack, Dungeon Potion, Pirate Hat, Cape, Hat packs 4 & 5" },
           { label: "Voxel Store packs", value: "Village, Knights, Farm, Palace, Cathedral, Wizards, Rangers — buildings, clutter & set-dressing" },
+          { label: "Minecraft pack", value: "Animated Chest, TNT crate, Rail, Ore sampler, 2 block collections" },
           { label: "Placement", value: "Editor prop palette (hand-placed, not auto-scattered)" },
         ],
         tags: ["structures", "stations", "props", "cosmetics", "editor", "voxel-store"],
@@ -470,7 +471,7 @@ const CATEGORIES: RawCategory[] = [
         icon: "💣",
         summary: "Arcing thrown explosives with area-of-effect damage.",
         details:
-          "Hold a bomb and use the attack input to hurl it: it flies in a gravity arc, then detonates on impact (or after its fuse runs out) with an explosive blast that damages every foe in the radius. Each throw consumes one bomb from the stack, with a short cooldown between throws. In co-op, thrown bombs are relayed so other players see the throw and the blast.",
+          "Hold a bomb and use the attack input to hurl it: it flies in a gravity arc, then detonates on impact (or after its fuse runs out) with an explosive blast that damages every foe in the radius. The bomb shows as a small TNT crate — both in your hand and tumbling through the air. Each throw consumes one bomb from the stack, with a short cooldown between throws. In co-op, thrown bombs are relayed so other players see the same TNT throw and the blast.",
         properties: [
           { label: "Bomb damage", value: "45 (blast center)" },
           { label: "Blast radius", value: "3.2 blocks" },
@@ -647,7 +648,7 @@ const CATEGORIES: RawCategory[] = [
         icon: "📦",
         summary: "Opening a chest shows a loot window — take items one by one or all at once.",
         details:
-          "Chests open a container window listing their loot as icon slots. Click a slot to take that stack or use Take All; blueprint items are highlighted and labeled 'Learn' — clicking one teaches its recipe directly. Dungeon chests (💰) are distinguished from standard chests (📦).",
+          "Chests open a container window listing their loot as icon slots. Click a slot to take that stack or use Take All; blueprint items are highlighted and labeled 'Learn' — clicking one teaches its recipe directly. Dungeon chests (💰) are distinguished from standard chests (📦). In the world, the chest model plays its rigged lid-open animation the moment you loot it, so opened chests stay visibly open.",
         properties: [
           { label: "Interact", value: "E (within 2.6 units)" },
           { label: "Actions", value: "Take per-stack or Take All" },
