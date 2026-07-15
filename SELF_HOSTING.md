@@ -3,6 +3,8 @@
 This runs the whole game on a single Linux server you control — no Replit
 deployment involved. The Replit setup is untouched; everything here is additive.
 
+> **Grudge fleet (Vercel + Railway + Cloudflare):** see **[docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md)** — preferred production path for `mine.grudge-studio.com`.
+
 ## What runs
 
 | Piece | What it is |

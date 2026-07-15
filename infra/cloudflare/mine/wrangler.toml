@@ -1,0 +1,20 @@
+# Edge proxy: mine.grudge-studio.com → mine-loader Vercel SPA
+#
+# Browser sees mine.grudge-studio.com (stable fleet origin).
+# Vercel hosts the static game; /api/* is rewritten by vercel.json → Railway.
+#
+# Deploy:  cd infra/cloudflare/mine && npx wrangler deploy
+# Requires: Cloudflare account with grudge-studio.com zone + wrangler login
+
+name = "mine-loader-edge"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[routes]]
+pattern = "mine.grudge-studio.com"
+custom_domain = true
+
+# Optional alternate (uncomment after DNS):
+# [[routes]]
+# pattern = "voxel.grudge-studio.com"
+# custom_domain = true

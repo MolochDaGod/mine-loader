@@ -1,0 +1,246 @@
+# Mine-Loader fleet deploy (no Replit)
+
+Canonical self-host still works via Docker Compose — see [SELF_HOSTING.md](../SELF_HOSTING.md).  
+This doc is the **Grudge Studio fleet** path:
+
+| Layer | Host | Role |
+|-------|------|------|
+| **Static SPA** | **Vercel** | `artifacts/voxelcraft` → `mine-loader.vercel.app` |
+| **API + world WS** | **Railway** | `@workspace/api-server` + **Postgres** (1 replica) |
+| **Edge domain** | **Cloudflare Worker** | `mine.grudge-studio.com` → Vercel |
+| **Optional assets** | **R2** | `OBJECT_STORAGE_PUBLIC_URL` for block icons |
+
+**Do not use Replit Publish** for production. Local source of truth:  
+`D:\GitHub\minegrudge\Mine-Loader` (also mirrored under `F:\GitHub\voxgrudge\Mine-Loader`).
+
+---
+
+## Architecture
+
+```
+Browser
+  └─ https://mine.grudge-studio.com          (Cloudflare Worker)
+        └─ https://mine-loader.vercel.app    (static game)
+              ├─ /assets/*  static files
+              └─ /api/*  ──rewrite──►  Railway API (world + REST + WS)
+                                           └─ Railway Postgres
+```
+
+Same pattern as `open.grudge-studio.com` → gameopen.
+
+**Critical:** run **exactly one** API replica — the world is authoritative **in memory** and flushes to Postgres.
+
+---
+
+## 0. Package a local release zip (optional)
+
+```bash
+cd D:\GitHub\minegrudge\Mine-Loader
+node scripts/package-local-release.mjs
+# → dist-release/mine-loader-YYYYMMDD.zip
+```
+
+Extract on any machine and continue from step 1.
+
+---
+
+## 1. GitHub (source of truth off Replit)
+
+```bash
+cd D:\GitHub\minegrudge\Mine-Loader
+# One-time: create private repo + push (requires gh auth)
+gh repo create MolochDaGod/mine-loader --private --source=. --remote=github --push
+# or if repo exists:
+git remote add github https://github.com/MolochDaGod/mine-loader.git
+git push -u github main
+```
+
+Keep Replit remotes if you want, but **deploy only from `github`**.
+
+---
+
+## 2. Railway — API + Postgres
+
+1. [railway.app](https://railway.app) → **New project** → **Deploy from GitHub** → `MolochDaGod/mine-loader`
+2. **Add Postgres** plugin (injects `DATABASE_URL`)
+3. Service settings:
+   - **Dockerfile path:** `Dockerfile.api`  
+     (or monorepo `Dockerfile` with target **`api`**)
+   - **Start command:** `node --enable-source-maps dist/index.mjs` (default in image)
+4. Variables:
+
+| Name | Value |
+|------|--------|
+| `PORT` | `8080` |
+| `NODE_ENV` | `production` |
+| `DATABASE_URL` | *(from Postgres)* |
+| `LOG_LEVEL` | `info` |
+| `GRUDGE_API_BASE` | `https://id.grudge-studio.com` |
+| `OBJECT_STORAGE_PUBLIC_URL` | optional R2 public base |
+
+5. **Replicas: 1** only  
+6. Generate public domain, e.g. `mine-loader-api-production.up.railway.app`  
+7. Smoke:
+
+```bash
+curl https://<railway-host>/api/healthz
+curl "https://<railway-host>/api/blocks?limit=1"
+```
+
+### Schema migrate (first boot)
+
+If blocks are empty, run once against the Railway DB:
+
+```bash
+# Local with Railway CLI linked:
+railway run pnpm --filter @workspace/db run push-force
+```
+
+Or temporary one-off service: same image, command  
+`pnpm --filter @workspace/db run push-force` with `DATABASE_URL` set.
+
+The API also **self-seeds** the block catalog on boot when tables exist.
+
+---
+
+## 3. Vercel — static client
+
+1. Import `MolochDaGod/mine-loader` in Vercel  
+2. **Root directory:** monorepo root (`.`)  
+3. Uses root **`vercel.json`**:
+   - Build: `node scripts/vercel-build.mjs`
+   - Output: `artifacts/voxelcraft/dist/public`
+   - Install: `pnpm install --frozen-lockfile`
+4. **Update rewrite** in `vercel.json` to your Railway host:
+
+```json
+{
+  "source": "/api/:path*",
+  "destination": "https://YOUR-RAILWAY-HOST/api/:path*"
+}
+```
+
+5. Deploy:
+
+```bash
+# CLI (from repo root, after railway host is known)
+npx vercel link
+npx vercel --prod
+```
+
+6. Smoke:
+
+```bash
+curl -I https://mine-loader.vercel.app/
+curl https://mine-loader.vercel.app/api/healthz
+curl "https://mine-loader.vercel.app/api/blocks?limit=1"
+```
+
+Hash routes: `/#/defs`, `/#/play`, `/#/lobby` — also path redirects in `main.tsx`.
+
+---
+
+## 4. Cloudflare — `mine.grudge-studio.com`
+
+```bash
+cd infra/cloudflare/mine
+npx wrangler login   # once
+npx wrangler deploy
+```
+
+Optional origin override:
+
+```bash
+npx wrangler secret put MINE_ORIGIN_HOST
+# enter: mine-loader.vercel.app
+```
+
+DNS: Worker `custom_domain` on `mine.grudge-studio.com` (zone must be on the same CF account).
+
+Smoke:
+
+```bash
+curl -I https://mine.grudge-studio.com/
+curl https://mine.grudge-studio.com/api/healthz
+curl "https://mine.grudge-studio.com/api/blocks?limit=1"
+```
+
+---
+
+## 5. Point fleet consumers off Replit
+
+### gameopen (`open.grudge-studio.com`)
+
+In `gameopen/vercel.json`, change:
+
+```json
+"destination": "https://mine-loader.replit.app/api/blocks"
+```
+
+to:
+
+```json
+"destination": "https://mine.grudge-studio.com/api/blocks"
+```
+
+(or same-origin if Open proxies blocks itself).
+
+### Docs / env
+
+- Codex UI: `https://mine.grudge-studio.com/#/defs`
+- Catalog API: `https://mine.grudge-studio.com/api/blocks`
+
+---
+
+## 6. Local dev (no Replit)
+
+```bash
+# Terminal A — Postgres (docker) + migrate
+docker compose up -d db
+# wait healthy, then:
+set DATABASE_URL=postgres://voxel:change-me@localhost:5432/voxel
+pnpm --filter @workspace/db run push
+
+# Terminal B — API
+set PORT=8080
+set DATABASE_URL=postgres://voxel:change-me@localhost:5432/voxel
+pnpm --filter @workspace/api-server run dev
+
+# Terminal C — client
+set PORT=5173
+set BASE_PATH=/
+pnpm --filter @workspace/voxelcraft run dev
+```
+
+Point browser at `http://localhost:5173`. Proxy `/api` via Vite if needed, or hit API on `:8080`.
+
+---
+
+## 7. Environment matrix
+
+| Variable | Vercel | Railway API | Notes |
+|----------|--------|-------------|--------|
+| `BASE_PATH` | `/` (build) | — | Required by Vite |
+| `PORT` | build only | `8080` | Railway sets public port |
+| `DATABASE_URL` | — | **required** | Postgres |
+| `VITE_GRUDGE_ID_URL` | optional | — | default id.grudge-studio.com |
+| `OBJECT_STORAGE_PUBLIC_URL` | — | optional | R2 icons; empty = `/assets` same-origin |
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Check |
+|---------|--------|
+| SPA loads, `/api/*` 502 | Railway host in `vercel.json`; API healthz; CORS not needed (same origin via rewrite) |
+| WS multiplayer fails | Vercel rewrite must pass WebSocket; prefer Worker → Vercel → Railway chain; confirm `/api/world` on Railway |
+| Empty Codex blocks | Run DB migrate + API seed; `GET /api/blocks` |
+| World resets | More than 1 API replica, or ephemeral disk without Postgres |
+| Build fails on Replit plugins | Production build skips cartographer when `REPL_ID` unset; `runtime-error-modal` stays as dep |
+
+---
+
+## 9. Related
+
+- [SELF_HOSTING.md](../SELF_HOSTING.md) — single-VPS Docker Compose  
+- gameopen [VOXEL_CANONICAL.md](https://github.com/MolochDaGod/gameopen/blob/main/docs/VOXEL_CANONICAL.md) — block id contract  
