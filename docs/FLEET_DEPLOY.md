@@ -1,5 +1,9 @@
 # Mine-Loader fleet deploy (no Replit)
 
+**GitHub SSOT:** https://github.com/MolochDaGod/mine-loader  
+**World production / Open promote:** [WORLD_PRODUCTION.md](./WORLD_PRODUCTION.md)  
+**Open contract:** gameopen `docs/MINE_LOADER_SSOT.md`
+
 Canonical self-host still works via Docker Compose — see [SELF_HOSTING.md](../SELF_HOSTING.md).  
 This doc is the **Grudge Studio fleet** path:
 
