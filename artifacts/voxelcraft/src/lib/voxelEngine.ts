@@ -20,6 +20,16 @@ import {
   CATALOG_ATLAS_COLS,
   CATALOG_TILE,
 } from "./blockCatalogData";
+import { blockMeta } from "./blockCatalogMeta";
+import { aggressionScale, filterLootStacks } from "./worldContent";
+import {
+  resolveRoster,
+  rosterForVillage,
+  fillerVillagerCount,
+  VILLAGER_MODEL_TINTS,
+  isTvsVillagerModel,
+  type VillagerEntry,
+} from "./villagers";
 import {
   DEFAULT_BINDINGS,
   GAME_ACTIONS,
@@ -50,6 +60,45 @@ import {
   type DungeonSpike,
 } from "./dungeonBuilder";
 import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
+import {
+  DEFAULT_MOVEMENT,
+  resolveFoeStats,
+  resolveMovement,
+  type CustomContent,
+  type MovementTuning,
+} from "./customContent";
+import {
+  footprintRect,
+  planSitePrep,
+  rectFromCenter,
+  type CellRect,
+  type HeightSampler,
+  type SitePlan,
+} from "./sitePrep";
+import {
+  ARMOR_PIECES,
+  ARMOR_SLOTS,
+  COSMETIC_SLOTS,
+  HAND_GRIP,
+  emptyEquipmentSummary,
+  eqDebugEnabled,
+  equipmentKey,
+  findBone,
+  normalizeEquipmentSummary,
+  resolveCosmeticAttach,
+  styleWeaponKey,
+  tierTint,
+  type AttachPoint,
+  type EquipmentSummary,
+} from "./characterEquipment";
+import {
+  OCEAN_MIN_CHUNK,
+  oceanHeight,
+  pickWorldSites,
+  planSiteStamp,
+  type SiteCell,
+  type WorldSite,
+} from "./worldSites";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -89,6 +138,43 @@ const PROJ_SPEED = 48; // projectile travel speed (units/sec)
 const RECOIL_DUR = 0.22; // first-person crossbow draw/recoil kick length (s)
 const EQUIP_DUR = 0.26; // first-person equip dip length when the held item changes (s)
 const BOLT_PICKUP_RANGE = 1.7; // walk within this of a spent bolt to recover it
+/* ---- held consumables & throwables (resolved by heldItemState) ---- */
+const CONSUME_DUR = 1.0; // eat/drink raise-to-face length; effect lands at the end (s)
+const THROW_CD = 0.7; // min seconds between throws
+const THROW_SPEED = 17; // thrown-item launch speed (lobbed; gravity arcs it)
+/* ---- bows (arrow ammo) ---- */
+const ARROW_SPEED = 34; // arrow launch speed (slower than bolts; gravity arcs the shot)
+const ARROW_GRAVITY = 22; // downward acceleration on arrows in flight (units/s²)
+/* ---- mage spells (Play mode; require a held magic weapon + mana) ---- */
+const MANA_MAX = 100;
+const MANA_REGEN = 7; // mana regenerated per second
+const SPELL_DEFS = {
+  fireball: { cost: 25, cd: 3.0 },
+  blizzard: { cost: 35, cd: 9.0 },
+  heal: { cost: 30, cd: 6.0 },
+  barrier: { cost: 30, cd: 12.0 },
+  push: { cost: 18, cd: 4.0 },
+} as const;
+const FIREBALL_DMG = 24; // direct-hit + epicenter explosion damage
+const FIREBALL_RADIUS = 3.2; // explosion blast radius
+const FIREBALL_SPEED = 30;
+const BLIZZARD_RADIUS = 4.5; // frozen-ground zone radius
+const BLIZZARD_DUR = 6; // zone lifetime (seconds)
+const BLIZZARD_DPS = 4; // damage per second to foes chilling inside
+const BLIZZARD_SLOW = 0.45; // foe speed multiplier while chilled
+const BLIZZARD_MAX_RANGE = 26; // furthest the zone can be placed from the caster
+const HEAL_AMOUNT = 8;
+const BARRIER_ABSORB = 20; // damage soaked before the shield shatters
+const BARRIER_DUR = 10; // barrier lifetime (seconds)
+const PUSH_RADIUS = 6; // force-push reach
+const PUSH_FORCE = 16; // knockback velocity imparted
+const PUSH_DMG = 4;
+/** The castable spell ids (the keys of SPELL_DEFS). */
+export type SpellId = keyof typeof SPELL_DEFS;
+// cone geometry points +Y by default — arrows rotate from this axis onto their
+// velocity so the tip leads the arc
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const SPELL_IDS = Object.keys(SPELL_DEFS) as SpellId[];
 const BOLT_DROP_LIFE = 45; // seconds a recoverable bolt lingers before vanishing
 const BOLT_DROP_MAX = 48; // cap on simultaneous recoverable bolts on the ground
 const CHEST_OPEN_RANGE = 2.6; // walk within this of a chest to open it (Play mode)
@@ -98,8 +184,8 @@ const CANNON_CD = 1.65; // seconds between cannon shots
 const CANNON_DMG = 48; // heavy ball damage
 const CANNON_PROJ_SPEED = 36; // slower, heavier projectile
 // Parachute (Play mode): deploy with P while falling, glide down slowly.
-const PARACHUTE_FALL = -2.6; // terminal descent rate while the canopy is open (u/s)
-const PARACHUTE_DRIFT = 2.4; // gentle forward glide along the look heading (u/s)
+// Parachute descent/drift rates live in the movement tuning (Creator presets
+// can override them); only the glide cap stays fixed.
 const PARACHUTE_GLIDE_MAX = 7.5; // cap on horizontal glide speed while steering (u/s)
 const PARACHUTE_OFFSET = 2.6; // canopy height above the player's feet
 const PARACHUTE_MIN_AIRTIME = 0.3; // must be airborne this long before it can open (s)
@@ -158,8 +244,21 @@ export interface CombatState {
   ranged: boolean;
   /** bolts the player is carrying (drawn from the real inventory) */
   ammo: number;
+  /** arrows the player is carrying (bow ammo pool; `ammo` stays the bolt pool) */
+  arrows: number;
+  /** which ammo pool the held ranged weapon draws from */
+  ammoKind: "bolt" | "arrow";
   /** ranged weapon can fire right now (off cooldown + has a bolt) */
   rangedReady: boolean;
+  /** a magic weapon (staff/wand) is held — shows the spell bar */
+  magic: boolean;
+  /** current mana (spells spend it; regenerates over time) */
+  mana: number;
+  maxMana: number;
+  /** remaining barrier absorb (0 = no barrier up) */
+  barrier: number;
+  /** per-spell bar state: remaining cooldown + castable right now */
+  spells: Record<SpellId, { ready: boolean; cd: number }>;
   /** equipped armor defense points (mitigates incoming damage on the HUD) */
   defense: number;
   /** the player's team of friendly allies (empty when fighting solo) */
@@ -225,6 +324,9 @@ interface Foe {
   hitMag: number;
   kbX: number;
   kbZ: number;
+  // blizzard chill: while > 0 the foe moves at BLIZZARD_SLOW speed (optional so
+  // existing foe constructors don't all need touching; absent = not chilled)
+  slowT?: number;
   deadT: number;
   aggro: number;
   reach: number;
@@ -245,6 +347,12 @@ interface Foe {
   // underground foes are pinned to a fixed cavern-floor Y instead of snapping to
   // the (far-above) terrain surface; they also use distance-only awareness.
   groundY?: number;
+  // Creator link: the custom foe def this foe was built from (mission kill
+  // tracking keys off it), its authored loot table, and how far it may enrage
+  // (1 = never, 2 = at 50% HP, 3 = again at 25% HP).
+  customId?: string | null;
+  lootTable?: LootStack[];
+  maxStage: number;
   // dungeon grid path-follow state (lazily created; only used in dungeons).
   nav?: NavState;
 }
@@ -287,6 +395,14 @@ export interface RemotePlayerState {
   /** Party tag. Players sharing a non-empty party are friendly (no PvP damage);
    *  empty/null = no party = open to PvP. Mirrors coop's PeerTransform.party. */
   party: string | null;
+  /** Visual equipment summary (armor tiers + cosmetic model keys). Untrusted
+   *  network data — clamp-normalized before it touches the renderer. Typed
+   *  loosely (wire shape) so both co-op and shared-world transports fit;
+   *  optional for back-compat with older peers. */
+  eq?: {
+    armor?: Record<string, string | undefined>;
+    cosmetics?: Record<string, string | undefined>;
+  } | null;
 }
 
 /** Persistent block edit shared over the co-op network. */
@@ -328,6 +444,30 @@ export type CoopAction =
       dx: number;
       dy: number;
       dz: number;
+    }
+  | {
+      kind: "spell";
+      spell: SpellId;
+      // origin (caster/zone position) + direction (fireball flight; zeroed for
+      // point/self spells)
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+    }
+  | {
+      // a thrown item (bomb) — origin + launch direction; visual-only for
+      // everyone but the thrower (damage stays attacker/host-authoritative)
+      kind: "throw";
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      explode: boolean;
     };
 
 /** Peer→host report: the peer landed `dmg` on foe index `i`. The host (foe
@@ -643,6 +783,225 @@ function fbm(
     f *= lac;
   }
   return v / mx;
+}
+
+/* =====================================================
+   WORLD OVERVIEW (pure, engine-free)
+   The seed-deterministic 2D summary of a procedural world: heightmap, biome
+   map, water/snow lines, and village/enemy/cavern zone placements. genWorld
+   consumes this SAME function, so the pre-game setup map is guaranteed to
+   match the terrain the 3D engine builds from the same seed — never let the
+   two drift apart. Pure: no THREE/DOM, safe to call without booting the
+   engine (the setup screen renders it straight to a 2D canvas).
+===================================================== */
+export interface WorldZone {
+  x: number;
+  z: number;
+  y: number;
+}
+
+export interface WorldCavern {
+  x: number;
+  z: number;
+  y: number;
+  dungeon: boolean;
+  /** carved room radius (consumed from the same PRNG stream as genWorld) */
+  rad: number;
+}
+
+export interface WorldOverview {
+  CHUNK: number;
+  WATER: number;
+  heights: Int32Array;
+  /** 0 plains, 1 forest, 2 mountain, 3 beach */
+  biome: Uint8Array;
+  /** 0..1 mountain-belt uplift per column */
+  mountMask: Float32Array;
+  snowLine: number;
+  treeLine: number;
+  pineLine: number;
+  sandLine: number;
+  villages: WorldZone[];
+  enemies: WorldZone[];
+  caverns: WorldCavern[];
+}
+
+export function computeWorldOverview(
+  seed: number,
+  cfg: EngineConfig = DEFAULTS,
+): WorldOverview {
+  const CHUNK = CHUNK_SIZES[cfg.chunkIdx] ?? CHUNK_SIZES[DEFAULTS.chunkIdx];
+  const WATER = cfg.waterLvl;
+  const MAXH = cfg.maxHeight;
+  const makeNoise = (s: number): NoiseFn =>
+    cfg.noiseType === "simplex" ? makeSimplex(s) : makePerlin(s);
+
+  const pBase = makeNoise(seed);
+  const pDetail = makeNoise(seed + 7331);
+  const pRidge = makeNoise(seed + 31337);
+  const pMount = makeNoise(seed + 4242);
+  const pBiome = makeNoise(seed + 909);
+  // low-frequency ocean mask — only larger worlds get deep-water basins.
+  // Lives in the overview (not genWorld) so the pre-game setup map and the
+  // 3D terrain share the same ocean shape.
+  const pOcean = makeNoise(seed + 5150);
+  const hasOcean = CHUNK >= OCEAN_MIN_CHUNK;
+
+  const heights = new Int32Array(CHUNK * CHUNK);
+  const mountMask = new Float32Array(CHUNK * CHUNK);
+  for (let z = 0; z < CHUNK; z++)
+    for (let x = 0; x < CHUNK; x++) {
+      const nx = x / CHUNK,
+        nz = z / CHUNK;
+      const base = fbm(
+        pBase,
+        nx * cfg.scale + 10,
+        nz * cfg.scale + 7,
+        cfg.oct,
+        cfg.lac,
+        cfg.gain,
+      );
+      const detail =
+        fbm(
+          pDetail,
+          nx * cfg.dscale + 30,
+          nz * cfg.dscale + 20,
+          Math.min(4, cfg.oct),
+          2.0,
+          0.5,
+        ) * cfg.dmix;
+      let ridge =
+        1 -
+        Math.abs(
+          fbm(
+            pRidge,
+            nx * cfg.rscale + 60,
+            nz * cfg.rscale + 50,
+            3,
+            2.0,
+            0.5,
+          ) *
+            2 -
+            1,
+        );
+      ridge = Math.pow(ridge, 2) * cfg.rmix;
+      const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
+      const mountain = Math.max(0, (mraw - 0.52) / 0.48);
+      mountMask[z * CHUNK + x] = mountain;
+      let h = base * cfg.basemix + detail + ridge;
+      h += mountain * mountain * 0.9;
+      h = Math.pow(Math.max(0, h), cfg.exp);
+      let hi = Math.max(1, Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)));
+      // OCEAN: sink large basins below the water line on bigger worlds —
+      // the smooth blend band gives sloping seafloor + beach shores, and
+      // the existing sand/beach/water column logic does the rest for free.
+      if (hasOcean) {
+        const o = fbm(pOcean, nx * 1.3 + 21, nz * 1.3 + 13, 3, 2.0, 0.5);
+        hi = oceanHeight(hi, o, WATER);
+      }
+      heights[z * CHUNK + x] = hi;
+    }
+
+  const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
+  const treeLine = Math.round(MAXH * (cfg.treeline / 100));
+  const pineLine = Math.round(MAXH * (cfg.pineline / 100));
+  const sandLine = Math.round(WATER * (cfg.sandPct / 100));
+
+  const beachLine = sandLine + 2;
+  const biome = new Uint8Array(CHUNK * CHUNK);
+  for (let z = 0; z < CHUNK; z++)
+    for (let x = 0; x < CHUNK; x++) {
+      const idx = z * CHUNK + x;
+      const h = heights[idx];
+      let b: number;
+      if (h <= beachLine && h > WATER - 1) b = 3;
+      else if (mountMask[idx] > 0.32 || h >= snowLine - 6) b = 2;
+      else {
+        const bn = fbm(
+          pBiome,
+          (x / CHUNK) * 2.2 + 3,
+          (z / CHUNK) * 2.2 + 11,
+          3,
+          2.0,
+          0.5,
+        );
+        b = bn > 0.52 ? 1 : 0;
+      }
+      biome[idx] = b;
+    }
+
+  /* ---- zones: village + enemy region centres (PRNG stream seed+70707) ---- */
+  const zrng = PRNG(seed + 70707);
+  const villages: WorldZone[] = [];
+  const enemies: WorldZone[] = [];
+  const want = (n: number) => Math.max(1, Math.round((CHUNK / 64) * n));
+  const nVillages = want(1.2);
+  const nEnemies = want(1.6);
+  const far = (
+    list: { x: number; z: number }[],
+    x: number,
+    z: number,
+    d: number,
+  ) => list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
+  const minSep = Math.max(12, CHUNK * 0.18);
+  let zattempts = 0;
+  while (villages.length < nVillages && zattempts < 400) {
+    zattempts++;
+    const x = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const z = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const idx = z * CHUNK + x;
+    const h = heights[idx];
+    if (h <= WATER + 1 || biome[idx] === 2 || biome[idx] === 3) continue;
+    if (!far(villages, x, z, minSep)) continue;
+    villages.push({ x, z, y: h });
+  }
+  zattempts = 0;
+  while (enemies.length < nEnemies && zattempts < 400) {
+    zattempts++;
+    const x = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const z = 4 + Math.floor(zrng() * (CHUNK - 8));
+    const idx = z * CHUNK + x;
+    const h = heights[idx];
+    if (h <= WATER) continue;
+    if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7))
+      continue;
+    enemies.push({ x, z, y: h });
+  }
+
+  /* ---- underground cavern/dungeon room placements (stream seed+13337).
+     Selection only — genWorld does the actual carving with these values, so
+     the PRNG consumption order here must mirror genWorld's exactly. ---- */
+  const caverns: WorldCavern[] = [];
+  const crng = PRNG(seed + 13337);
+  const nCaverns = want(2);
+  const centre = Math.floor(CHUNK / 2);
+  let cattempts = 0;
+  while (caverns.length < nCaverns && cattempts < 400) {
+    cattempts++;
+    const first = caverns.length === 0;
+    const x = first ? centre : 6 + Math.floor(crng() * (CHUNK - 12));
+    const z = first ? centre : 6 + Math.floor(crng() * (CHUNK - 12));
+    if (!first && !far(caverns, x, z, Math.max(16, CHUNK * 0.2))) continue;
+    const floorY = UNDER_BOT + 4 + Math.floor(crng() * 10);
+    const dungeon = crng() > 0.5;
+    const rad = 4 + Math.floor(crng() * 3);
+    caverns.push({ x, z, y: floorY, dungeon, rad });
+  }
+
+  return {
+    CHUNK,
+    WATER,
+    heights,
+    biome,
+    mountMask,
+    snowLine,
+    treeLine,
+    pineLine,
+    sandLine,
+    villages,
+    enemies,
+    caverns,
+  };
 }
 
 /* =====================================================
@@ -981,6 +1340,13 @@ export class VoxelEngine {
   }[] = [];
   // holder -> animator/style lookup so buildFoes can wire a foe to its rig
   private foeAnim = new Map<THREE.Object3D, { animator: CharacterAnimator; style: AttackStyle }>();
+  // World-roster villagers: holder -> roster entry (drives persona chat lookup)
+  // plus the nameplate textures/materials WE created (disposed on clear).
+  private rosterVillagers = new Map<THREE.Object3D, VillagerEntry>();
+  private villagerLabels: {
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  }[] = [];
   // one cloned+tinted material per (role, source-material), reused across all
   // instances and regenerations so tinting never leaks GPU materials
   private tintCache = new Map<string, THREE.Material>();
@@ -988,6 +1354,20 @@ export class VoxelEngine {
   // resolved after a newer reset) can detect they're outdated and bail.
   private authoredToken = { id: 0 };
   private modelsToken = { id: 0 };
+  // Last inputs handed to populateModels so a villager-roster edit can respawn
+  // the procedural scatter (villagers included) without regenerating terrain.
+  private lastPopulate: {
+    result: {
+      CHUNK: number;
+      heights: Int32Array;
+      biome: Uint8Array;
+      WATER: number;
+      villages: { x: number; z: number; y: number }[];
+      enemies: { x: number; z: number; y: number }[];
+      caverns?: { x: number; z: number; y: number; dungeon: boolean }[];
+    };
+    seed: number;
+  } | null = null;
 
   // render-loop power saving
   private paused = false;
@@ -1008,6 +1388,14 @@ export class VoxelEngine {
   private selectedId: string | null = null;
   private activePathId: string | null = null;
   private lastSeed = 0;
+  // editor "prepare site" toggle: when on, placing a structure prop levels a
+  // terrain pad under it (fill/cut), clears vegetation, and door-faces it.
+  private prepareSite = true;
+  // procedural village building plans (computed in prepareVillageSites during
+  // generate(), consumed by populateModels) + all cells any planned/authored
+  // structure occupies so scatter props/NPCs can't spawn back inside them.
+  private villagePlans: (SitePlan & { cx: number; cz: number })[][] = [];
+  private siteOccupied = new Set<string>();
 
   // persisted world-gen state so blocks can be edited/looked up after gen
   private colMap: number[][] | null = null;
@@ -1096,19 +1484,52 @@ export class VoxelEngine {
     holder: THREE.Object3D;
     cd: number;
     recoilT: number;
-    /** parent boat when mounted on a deck; null for freestanding placements */
     boat: THREE.Object3D | null;
   }[] = [];
   // openable world chests (villages + dungeon rooms). Walking up to one in Play
   // mode and pressing E grants loot once; `dungeon` chests roll richer loot.
-  private chests: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }[] =
-    [];
+  // The GLB chest carries a rigged lid-open clip — when present we play it on
+  // open (mixer ticked via chestAnims); otherwise fall back to the tilt cue.
+  private chests: {
+    holder: THREE.Object3D;
+    dungeon: boolean;
+    opened: boolean;
+    mixer?: THREE.AnimationMixer | null;
+    open?: THREE.AnimationAction | null;
+  }[] = [];
+  // mixers of chests whose lid-open clip is playing (short one-shots; ticked in
+  // animate, cleared whenever the chest list resets)
+  private chestAnims: THREE.AnimationMixer[] = [];
   // blacksmith forges/anvils (villages). Walking up to one in Play mode and
   // pressing E opens the React crafting/forge UI to craft RPG weapons.
   private forges: THREE.Object3D[] = [];
   // true while a blocking UI (the forge bench) is open over Play mode — pauses
   // input/sim so the player can't walk/fight blindly behind the modal.
   private playPaused = false;
+  // Creator: movement tuning applied to the Play controller (resolved from the
+  // scene's active movement preset on enterPlay) + reach-mission targets.
+  private movement: MovementTuning = { ...DEFAULT_MOVEMENT };
+  private reachTargets: {
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+  }[] = [];
+  private reachFired = new Set<string>();
+  private reachAcc = 0;
+  // Glowing beacons rendered at accepted, unfired reach-mission targets so the
+  // player can navigate to the spot (light beam + pulsing ground ring). Keyed
+  // by mission id; visible only in Play mode. Own their geometry/materials.
+  private reachMarkers = new Map<
+    string,
+    {
+      group: THREE.Group;
+      ring: THREE.Mesh;
+      beam: THREE.Mesh;
+      radius: number;
+    }
+  >();
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
@@ -1153,6 +1574,21 @@ export class VoxelEngine {
   private heldTrap: TrapSpec | null = null;
   private heldTrapItemId: string | null = null;
   private heldTrapCount = 0;
+  // held consumable (food/potion): what one use restores. Left-click starts a
+  // short raise-to-face sip/bite; the effect applies when the timer completes.
+  private heldConsume: { heal: number; mana: number } | null = null;
+  // held throwable (bomb): impact damage + optional AOE detonation.
+  private heldThrow: { damage: number; radius: number; explode?: boolean } | null =
+    null;
+  // the inventory id + count backing the held consumable/throwable — using one
+  // fires onItemUsed(itemId) so React removes it from the inventory (the same
+  // contract as onTrapPlaced).
+  private heldUseItemId: string | null = null;
+  private heldUseCount = 0;
+  // seconds left in the eat/drink raise (0 = idle); effect applies at 0
+  private consumeT = 0;
+  // throw rate-limit countdown (seconds)
+  private throwCd = 0;
 
   /* ---------- camera view + player avatar (Play mode) ---------- */
   // "first" = classic FPS eye camera + held view-model; "third" = orbit-behind
@@ -1164,6 +1600,21 @@ export class VoxelEngine {
   private playerAvatar: THREE.Group | null = null;
   private playerAnimator: CharacterAnimator | null = null;
   private playerToken = 0; // guards stale async avatar builds across enter/exit
+
+  // ---- modular visual equipment (held weapon / armor / cosmetics) ----
+  // The local player's summary (mirrored from the React inventory via
+  // setEquipment and broadcast in getLocalPlayerState). Per-rig attachments are
+  // tracked in equipRigs so re-applies detach the old set first — attachments
+  // are clones/procedural meshes on shared cached geo+materials, so they are
+  // ONLY ever detached, never disposed (template-cache invariant). The caches
+  // themselves are engine-lifetime and disposed in dispose().
+  private localEquip: EquipmentSummary = emptyEquipmentSummary();
+  private equipRigs = new WeakMap<
+    THREE.Object3D,
+    { objs: THREE.Object3D[]; key: string; token: number }
+  >();
+  private equipGeoCache = new Map<string, THREE.BoxGeometry>();
+  private equipMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
   // ---- co-op (WebRTC P2P) remote players ----
   // Latest received transform per peer (always updated synchronously from the
@@ -1199,17 +1650,64 @@ export class VoxelEngine {
   // recovering spent bolts off the ground. Mirrored back to the inventory via
   // the onCombat snapshot — no passive refill.
   private playAmmo = 0;
+  // live arrow count (the bow ammo pool; playAmmo stays the bolt pool). Same
+  // lifecycle: seeded via setAmmo, consumed per shot, restocked from drops,
+  // mirrored back through onCombat.
+  private playArrows = 0;
   // true while the held item is a ranged weapon (crossbow): left-click fires a
   // projectile (instead of melee) and the HUD shows the ammo/cooldown.
   private heldRanged = false;
+  // which ammo pool the held ranged weapon draws from (bows fire arrows).
+  private heldAmmo: "bolt" | "arrow" = "bolt";
+  // true while the held item is a magic weapon (staff/wand): the spell bar is
+  // live and the spell keybinds cast.
+  private heldMagic = false;
+  /* ---- mage spells ---- */
+  private playMana = MANA_MAX;
+  private spellCds: Record<SpellId, number> = {
+    fireball: 0,
+    blizzard: 0,
+    heal: 0,
+    barrier: 0,
+    push: 0,
+  };
+  // active damage-absorbing barrier: remaining absorb + lifetime + the bubble
+  // mesh that follows the player (owned geo/material, disposed on clear).
+  private barrierHp = 0;
+  private barrierT = 0;
+  private barrierMesh: THREE.Mesh | null = null;
+  // active blizzard ground zones. `visual` zones (remote casters') render but
+  // never damage — the caster's own client owns the DoT (peer hits relay to the
+  // host through the same coopIsPeer path projectiles use).
+  private blizzards: {
+    mesh: THREE.Mesh;
+    x: number;
+    y: number;
+    z: number;
+    t: number;
+    acc: number;
+    visual: boolean;
+  }[] = [];
+  private blizzardGeo: THREE.CylinderGeometry | null = null;
+  private blizzardMat: THREE.MeshBasicMaterial | null = null;
+  private fireMat: THREE.MeshBasicMaterial | null = null;
+  private arrowGeo: THREE.ConeGeometry | null = null;
+  private arrowMat: THREE.MeshStandardMaterial | null = null;
   // countdown that drives a small first-person draw/recoil kick on the crossbow
   // view-model after each shot (seconds).
   private heldRecoilT = 0;
   private projectiles: {
-    mesh: THREE.Mesh;
+    /** sphere Mesh for bolts/arrows/fire; a cloned TNT model Group for thrown */
+    mesh: THREE.Object3D;
     vel: THREE.Vector3;
     life: number;
     dmg: number;
+    /** what was fired: bolts fly flat, arrows arc under gravity and drop as
+     *  recoverable arrows, fireballs explode on impact, thrown items (bombs)
+     *  arc and detonate/damage on impact */
+    kind: "bolt" | "arrow" | "fire" | "thrown";
+    /** thrown-only: AOE blast radius on impact (0/absent = direct hit only) */
+    aoe?: number;
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
@@ -1229,18 +1727,30 @@ export class VoxelEngine {
   // (the shooter's own client + the host own the real hit/damage). Share the
   // projGeo/projMat (detach only, never dispose per-shot).
   private coopProjectiles: {
-    mesh: THREE.Mesh;
+    mesh: THREE.Object3D;
     vel: THREE.Vector3;
     life: number;
+    /** thrown items arc under gravity; a flagged one flashes on impact */
+    gravity?: boolean;
+    flash?: boolean;
   }[] = [];
   // recoverable bolts dropped where spent shots land; walking over one restocks
   // a bolt. Meshes share one geo/material (detach only, never dispose per-drop).
-  private boltDrops: { mesh: THREE.Mesh; life: number }[] = [];
+  private boltDrops: { mesh: THREE.Mesh; life: number; kind: "bolt" | "arrow" }[] = [];
   private boltGeo: THREE.ConeGeometry | null = null;
   private boltMat: THREE.MeshStandardMaterial | null = null;
   // procedural crossbow view-model (built once, reused) + its disposables.
   private crossbowVM: THREE.Group | null = null;
   private crossbowDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  // procedural round-bomb view-model (throwables with no catalog model) + the
+  // shared geo/material its thrown projectiles reuse (detach-only per shot).
+  private bombVM: THREE.Group | null = null;
+  private bombDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  // cached TNT model template for thrown bombs (preloaded on enterPlay; falls
+  // back to the procedural iron sphere until it resolves)
+  private tntTmpl: Parameters<typeof instantiate>[1] | null = null;
+  private bombGeo: THREE.SphereGeometry | null = null;
+  private bombMat: THREE.MeshStandardMaterial | null = null;
   // first-person right arm/hand (our own procedural voxel look) that holds the
   // tool. A persistent child of heldHolder so it bobs/swings with the tool; the
   // tool lives in a separate heldToolHolder that setHeldItem swaps without ever
@@ -1281,7 +1791,7 @@ export class VoxelEngine {
   // Traps placed by the player in Play mode. Each owns a visible mesh + the
   // baked spec; spike/fire/snare re-arm after a cooldown, bombs are one-shot.
   private traps: {
-    mesh: THREE.Mesh;
+    mesh: THREE.Object3D;
     spec: TrapSpec;
     x: number;
     z: number;
@@ -1349,8 +1859,20 @@ export class VoxelEngine {
   onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   /** A placeable trap was placed in Play mode — React removes one from inventory. */
   onTrapPlaced?: (itemId: string) => void;
+  /** A held consumable/throwable was used (eaten/drunk/thrown) in Play mode —
+   *  React removes one from the inventory (same contract as onTrapPlaced). */
+  onItemUsed?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
+  /** A foe died in Play mode — React advances kill-mission progress. customId
+   *  is the Creator foe def id when this foe was built from one. */
+  onFoeKilled?: (kill: {
+    name: string;
+    isBoss: boolean;
+    customId: string | null;
+  }) => void;
+  /** The player entered a reach-mission target radius (id = mission id). */
+  onReachTarget?: (id: string) => void;
   // Fired when the WebGL context is lost (GPU reset / driver crash / browser
   // throttling a long-lived tab). React surfaces a reload prompt — we don't try
   // to rebuild every GPU buffer in place, a clean remount is safer.
@@ -1401,9 +1923,7 @@ export class VoxelEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.shadowMap.enabled = true;
-    // PCFSoftShadowMap was removed/deprecated in recent three.js builds (warns
-    // and falls back at runtime). Use PCF explicitly.
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Recover gracefully from a lost GPU context instead of silently freezing
     // on a black canvas (calling preventDefault keeps the door open for the
     // browser to restore it; React shows a reload prompt either way).
@@ -2097,98 +2617,21 @@ export class VoxelEngine {
     const WATER = cfg.waterLvl;
     const MAXH = cfg.maxHeight;
 
-    const pBase = this.makeNoise(seed);
-    const pDetail = this.makeNoise(seed + 7331);
-    const pRidge = this.makeNoise(seed + 31337);
-    // extra noise fields for biomes + caves
-    const pMount = this.makeNoise(seed + 4242);
-    const pBiome = this.makeNoise(seed + 909);
+    // Heightmap, biome map, water/snow lines and zone placements come from
+    // the SAME pure overview function the pre-game setup map renders — one
+    // code path, so the 2D preview and the 3D terrain can never drift apart.
+    const overview = computeWorldOverview(seed, cfg);
+    const heights = overview.heights;
+    const biome = overview.biome;
+    const snowLine = overview.snowLine;
+    const treeLine = overview.treeLine;
+    const pineLine = overview.pineLine;
+    const sandLine = overview.sandLine;
+
+    // cave-carving noise fields (3D-only — not part of the 2D overview)
     const pCaveA = this.makeNoise(seed + 1717);
     const pCaveB = this.makeNoise(seed + 2828);
     const pCaveC = this.makeNoise(seed + 3939);
-
-    const heights = new Int32Array(CHUNK * CHUNK);
-    // 0..1 strength of mountain uplift per column (used for biomes + props)
-    const mountMask = new Float32Array(CHUNK * CHUNK);
-    for (let z = 0; z < CHUNK; z++)
-      for (let x = 0; x < CHUNK; x++) {
-        const nx = x / CHUNK,
-          nz = z / CHUNK;
-        const base = fbm(
-          pBase,
-          nx * cfg.scale + 10,
-          nz * cfg.scale + 7,
-          cfg.oct,
-          cfg.lac,
-          cfg.gain,
-        );
-        const detail =
-          fbm(
-            pDetail,
-            nx * cfg.dscale + 30,
-            nz * cfg.dscale + 20,
-            Math.min(4, cfg.oct),
-            2.0,
-            0.5,
-          ) * cfg.dmix;
-        let ridge =
-          1 -
-          Math.abs(
-            fbm(
-              pRidge,
-              nx * cfg.rscale + 60,
-              nz * cfg.rscale + 50,
-              3,
-              2.0,
-              0.5,
-            ) *
-              2 -
-              1,
-          );
-        ridge = Math.pow(ridge, 2) * cfg.rmix;
-        // low-frequency mountain belt: 0 in lowlands, ramps up to 1 in ranges
-        const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
-        const mountain = Math.max(0, (mraw - 0.52) / 0.48);
-        mountMask[z * CHUNK + x] = mountain;
-        let h = base * cfg.basemix + detail + ridge;
-        h += mountain * mountain * 0.9; // sharp uplift in mountain belts
-        h = Math.pow(Math.max(0, h), cfg.exp);
-        heights[z * CHUNK + x] = Math.max(
-          1,
-          Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)),
-        );
-      }
-
-    const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
-    const treeLine = Math.round(MAXH * (cfg.treeline / 100));
-    const pineLine = Math.round(MAXH * (cfg.pineline / 100));
-    const sandLine = Math.round(WATER * (cfg.sandPct / 100));
-
-    /* ---- BIOME MAP (0 plains, 1 forest, 2 mountain, 3 beach) ---- */
-    const beachLine = sandLine + 2; // widened sand band near water
-    const biome = new Uint8Array(CHUNK * CHUNK);
-    for (let z = 0; z < CHUNK; z++)
-      for (let x = 0; x < CHUNK; x++) {
-        const idx = z * CHUNK + x;
-        const h = heights[idx];
-        let b: number;
-        if (h <= beachLine && h > WATER - 1)
-          b = 3; // beach
-        else if (mountMask[idx] > 0.32 || h >= snowLine - 6)
-          b = 2; // mountain
-        else {
-          const bn = fbm(
-            pBiome,
-            (x / CHUNK) * 2.2 + 3,
-            (z / CHUNK) * 2.2 + 11,
-            3,
-            2.0,
-            0.5,
-          );
-          b = bn > 0.52 ? 1 : 0; // forest vs plains
-        }
-        biome[idx] = b;
-      }
 
     /* ---- 3D CAVE FIELD (pseudo-3D from 3 noise slices) ----
        Returns true where the block should be carved to air, forming
@@ -2366,43 +2809,9 @@ export class VoxelEngine {
       }
     }
 
-    /* ---- ZONES: pick village + enemy region centres on suitable land ---- */
-    const zrng = PRNG(seed + 70707);
-    const villages: { x: number; z: number; y: number }[] = [];
-    const enemies: { x: number; z: number; y: number }[] = [];
-    const want = (n: number) => Math.max(1, Math.round((CHUNK / 64) * n));
-    const nVillages = want(1.2);
-    const nEnemies = want(1.6);
-    const far = (
-      list: { x: number; z: number }[],
-      x: number,
-      z: number,
-      d: number,
-    ) => list.every((p) => Math.abs(p.x - x) + Math.abs(p.z - z) > d);
-    const minSep = Math.max(12, CHUNK * 0.18);
-    let zattempts = 0;
-    while (villages.length < nVillages && zattempts < 400) {
-      zattempts++;
-      const x = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const z = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const idx = z * CHUNK + x;
-      const h = heights[idx];
-      if (h <= WATER + 1 || biome[idx] === 2 || biome[idx] === 3) continue; // need dry, flat-ish land
-      if (!far(villages, x, z, minSep)) continue;
-      villages.push({ x, z, y: h });
-    }
-    zattempts = 0;
-    while (enemies.length < nEnemies && zattempts < 400) {
-      zattempts++;
-      const x = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const z = 4 + Math.floor(zrng() * (CHUNK - 8));
-      const idx = z * CHUNK + x;
-      const h = heights[idx];
-      if (h <= WATER) continue;
-      if (!far(villages, x, z, minSep) || !far(enemies, x, z, minSep * 0.7))
-        continue;
-      enemies.push({ x, z, y: h });
-    }
+    /* ---- ZONES: village + enemy region centres come from the overview ---- */
+    const villages = overview.villages;
+    const enemies = overview.enemies;
 
     /* ---- UNDERGROUND REALM: carve access shafts + big rooms, some lined as
        brick dungeons, plus a guaranteed entrance near the map centre so the
@@ -2435,8 +2844,6 @@ export class VoxelEngine {
     };
 
     const caverns: { x: number; z: number; y: number; dungeon: boolean }[] = [];
-    const crng = PRNG(seed + 13337);
-    const nCaverns = want(2);
     const carveRoom = (
       cx: number,
       cz: number,
@@ -2467,25 +2874,54 @@ export class VoxelEngine {
         for (let dz = -1; dz <= 1; dz++)
           for (let dx = -1; dx <= 1; dx++) removeCell(sx + dx, yy, sz + dz);
     };
-    // guaranteed entrance + a few random rooms
-    const centre = Math.floor(CHUNK / 2);
-    const want_first = { x: centre, z: centre };
-    let cattempts = 0;
-    while (caverns.length < nCaverns && cattempts < 400) {
-      cattempts++;
-      const first = caverns.length === 0;
-      const x = first
-        ? want_first.x
-        : 6 + Math.floor(crng() * (CHUNK - 12));
-      const z = first
-        ? want_first.z
-        : 6 + Math.floor(crng() * (CHUNK - 12));
-      if (!first && !far(caverns, x, z, Math.max(16, CHUNK * 0.2))) continue;
-      const floorY = UNDER_BOT + 4 + Math.floor(crng() * 10); // -46..-36
-      const dungeon = crng() > 0.5;
-      carveRoom(x, z, floorY, 4 + Math.floor(crng() * 3), 6, dungeon);
-      carveShaft(x, z, floorY);
-      caverns.push({ x, z, y: floorY, dungeon });
+    // guaranteed entrance + a few random rooms — placements (and the carved
+    // room radius) come from the overview so the setup map can mark them.
+    for (const cv of overview.caverns) {
+      carveRoom(cv.x, cv.z, cv.y, cv.rad, 6, cv.dungeon);
+      carveShaft(cv.x, cv.z, cv.y);
+      caverns.push({ x: cv.x, z: cv.z, y: cv.y, dungeon: cv.dungeon });
+    }
+
+    /* ---- WORLD SITES: camps, animal dens, cave mouths, dungeon entrances.
+       Pure seed-driven selection + stamp planning (worldSites.ts) so every
+       multiplayer client generates the identical world; the stamps mutate
+       colMap here (procedural terrain, NOT blockEdits) and the returned
+       sites drive prop/foe/animal spawns in populateModels. ---- */
+    const sites: WorldSite[] = [];
+    const siteCells: SiteCell[] = [];
+    {
+      const heightAt = (x: number, z: number) =>
+        x < 0 || z < 0 || x >= CHUNK || z >= CHUNK
+          ? null
+          : heights[z * CHUNK + x];
+      const picked = pickWorldSites({
+        seed,
+        CHUNK,
+        heights,
+        biome,
+        WATER,
+        avoid: [...villages, ...enemies],
+        // deep-carving sites keep extra distance from the carved cavern
+        // rooms + centre shafts so they can never intersect them
+        avoidUnderground: caverns.map((c) => ({ x: c.x, z: c.z })),
+      });
+      for (const s of picked) {
+        const stamp = planSiteStamp(s, heightAt, WATER, seed);
+        for (const c of stamp.changes) {
+          if (c.x < 0 || c.x >= CHUNK || c.z < 0 || c.z >= CHUNK) continue;
+          if (c.y <= WORLD_FLOOR) continue; // bedrock floor is sacred
+          if (c.type == null) removeCell(c.x, c.y, c.z);
+          else setCell(c.x, c.y, c.z, c.type);
+        }
+        // keep the heightmap in step for levelled pads so yTop() in
+        // populateModels lands spawns on the pad surface
+        if (stamp.padY != null)
+          for (const c of stamp.padCells)
+            if (c.x >= 0 && c.x < CHUNK && c.z >= 0 && c.z < CHUNK)
+              heights[c.z * CHUNK + c.x] = stamp.padY;
+        siteCells.push(...stamp.cells);
+        sites.push({ ...s, bottom: stamp.bottom, rooms: stamp.rooms });
+      }
     }
 
     return {
@@ -2502,6 +2938,8 @@ export class VoxelEngine {
       villages,
       enemies,
       caverns,
+      sites,
+      siteCells,
     };
   }
 
@@ -3598,6 +4036,14 @@ export class VoxelEngine {
     this.modelsToken.id++;
     this.patrols = [];
     this.allies = [];
+    // roster villager nameplates are OUR canvas textures/materials — dispose
+    // them (the holders they hang on are detach-only template clones).
+    for (const l of this.villagerLabels) {
+      l.mat.dispose();
+      l.tex.dispose();
+    }
+    this.villagerLabels = [];
+    this.rosterVillagers.clear();
     for (const c of this.critters) c.mixer.stopAllAction();
     this.critters = [];
     for (const h of this.humanoids) h.animator.dispose();
@@ -3606,6 +4052,7 @@ export class VoxelEngine {
     this.boats = [];
     this.cannons = [];
     this.chests = [];
+    this.chestAnims = [];
     this.forges = [];
     this.mountedBoat = null;
     // entityGroup.clear() below detaches the canopy too — drop our reference and
@@ -3676,6 +4123,7 @@ export class VoxelEngine {
       const style: AttackStyle = isBoss ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
         homeX: ix + 0.5,
@@ -3711,6 +4159,7 @@ export class VoxelEngine {
       const style: AttackStyle = stats.role === "support" ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role: "hero", style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
         homeX: ix + 0.5,
@@ -3792,6 +4241,8 @@ export class VoxelEngine {
           holder: inst.holder,
           dungeon: true,
           opened: false,
+          mixer: inst.mixer ?? null,
+          open: Object.values(inst.actions ?? {})[0] ?? null,
         });
       } else {
         // static decor: freeze the matrix (perf), like the procedural path
@@ -3838,6 +4289,7 @@ export class VoxelEngine {
       const style: AttackStyle = isBoss ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
+      this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
         homeX: ix + 0.5,
@@ -3872,6 +4324,7 @@ export class VoxelEngine {
       villages: { x: number; z: number; y: number }[];
       enemies: { x: number; z: number; y: number }[];
       caverns?: { x: number; z: number; y: number; dungeon: boolean }[];
+      sites?: WorldSite[];
     },
     seed: number,
   ) {
@@ -3927,8 +4380,8 @@ export class VoxelEngine {
       "rock11",
       "rock12",
     ]);
-    // Props that move/animate at runtime (boat rides, chest tilt-on-open, cannon
-    // recoil) must keep live matrix updates; everything else gets its matrix frozen.
+    // Props that move/animate at runtime (boat rides, chest tilt-on-open) must
+    // keep live matrix updates; everything else gets its matrix frozen.
     const MOVABLE_PROPS = new Set(["rowboat", "boat", "chest", "dungeon_chest", "cannon"]);
     const instQueue = new Map<
       string,
@@ -3942,6 +4395,7 @@ export class VoxelEngine {
       yaw: number,
       sJit = 0,
       forceY?: number,
+      allowOnSite = false,
     ) => {
       if (propCount >= MAX_PROPS) return;
       const def = defByKey(key);
@@ -3950,6 +4404,10 @@ export class VoxelEngine {
       const ix = clampI(x);
       const iz = clampI(z);
       if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
+      // never scatter surface props inside a prepared building site (the
+      // planned buildings themselves pass allowOnSite)
+      if (forceY == null && !allowOnSite && this.siteOccupied.has(`${ix},${iz}`))
+        return;
       const y = forceY != null ? forceY : yTop(ix, iz);
       const scale = sJit ? 1 + (rng() * 2 - 1) * sJit : 1;
       // route bulk static scatter into an instanced batch instead of cloning
@@ -3969,20 +4427,13 @@ export class VoxelEngine {
       if (scale !== 1) inst.holder.scale.multiplyScalar(scale);
       this.propGroup!.add(inst.holder);
       inst.holder.userData.propKey = key;
-      // rowboats / boats are rideable mounts in Play mode — track holders and
-      // auto-mount a deck cannon (voxgrudge cannon.glb) for E-fire while sailing.
+      // rowboats / boats: rideable + auto deck cannon (cannon.glb)
       if (key === "rowboat" || key === "boat") {
         this.boats.push(inst.holder);
         void this.attachCannonToBoat(inst.holder, this.modelsToken.id);
       }
-      // freestanding cannons (editor / craft-placed) — E to fire
       if (key === "cannon") {
-        this.cannons.push({
-          holder: inst.holder,
-          cd: 0,
-          recoilT: 0,
-          boat: null,
-        });
+        this.cannons.push({ holder: inst.holder, cd: 0, recoilT: 0, boat: null });
       }
       // chests are openable loot containers in Play mode — track their holders +
       // tier so the interact code can grant loot once each.
@@ -3991,6 +4442,8 @@ export class VoxelEngine {
           holder: inst.holder,
           dungeon: key === "dungeon_chest",
           opened: false,
+          mixer: inst.mixer ?? null,
+          open: Object.values(inst.actions ?? {})[0] ?? null,
         });
       // forge + anvil are usable blacksmith stations in Play mode (press E)
       if (key === "forge" || key === "anvil") this.forges.push(inst.holder);
@@ -4004,31 +4457,74 @@ export class VoxelEngine {
       propCount++;
     };
 
+    // Pre-game setup content gates: a world's WorldContentConfig (SceneDoc
+    // .content) can turn whole spawn families off. null = everything enabled.
+    const content = this.scene_?.content ?? null;
+
     const spawnChar = (
       key: string,
       x: number,
       z: number,
       patrol?: { radius: number; speed: number },
       forceY?: number,
+      allowOnSite = false,
+      rosterEntry?: VillagerEntry,
     ) => {
       if (charCount >= MAX_CHARS) return;
-      // All in-world humanoids now use the rigged, animated box_hero mesh; the
-      // requested key only selects the role tint + attack style.
-      const def = defByKey("box_hero");
-      const t = tmpl.get("box_hero");
+      // setup-screen gating: villagers vs hostile foes (zombie/hero) toggle
+      // independently; covers surface zones AND underground caverns.
+      if (content) {
+        const hostile = key === "zombie" || key === "hero";
+        if (hostile && !content.enemies) return;
+        if (!hostile && !content.villagers) return;
+      }
+      // All in-world humanoids use the rigged, animated box_hero mesh (the
+      // requested key only selects the role tint + attack style) — EXCEPT
+      // roster villagers whose variant is a TVS pack character: those are
+      // self-animated, self-textured GLBs, so spawn the real model untinted.
+      const tvsDef =
+        rosterEntry && isTvsVillagerModel(rosterEntry.model)
+          ? defByKey(rosterEntry.model)
+          : undefined;
+      const tvsT = tvsDef ? tmpl.get(tvsDef.key) : undefined;
+      const useTvs = !!(tvsDef && tvsT && tvsT.animations.length > 0);
+      const def = useTvs ? tvsDef : defByKey("box_hero");
+      const t = useTvs ? tvsT : tmpl.get("box_hero");
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
       // surface characters skip water; underground characters (forceY set) live
       // on a cavern floor far below the surface, so the water test doesn't apply.
       if (forceY == null && heights[iz * CHUNK + ix] <= result.WATER) return;
+      // don't spawn villagers/foes inside a prepared building footprint
+      // (world-site content — camp bandits etc. — passes allowOnSite)
+      if (forceY == null && !allowOnSite && this.siteOccupied.has(`${ix},${iz}`))
+        return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return;
       const role: HumanoidRole =
         key === "zombie" ? "zombie" : key === "hero" ? "hero" : "villager";
       const model = inst.holder.children[0];
-      if (model) model.rotation.y += HUMANOID_FACE_YAW;
-      this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
+      // HUMANOID_FACE_YAW is a box_hero-rig constant; TVS GLBs are baked
+      // facing-as-authored (same convention as editor-placed NPCs).
+      if (model && !useTvs) model.rotation.y += HUMANOID_FACE_YAW;
+      // Roster villagers tint by their visual variant (distinct tint-cache key
+      // per variant so cached materials never collide across tints). TVS
+      // models keep their own baked textures — never material-tint them.
+      if (rosterEntry) {
+        if (!useTvs) {
+          const tint =
+            VILLAGER_MODEL_TINTS[rosterEntry.model] ?? ROLE_TINT[role];
+          this.tintHumanoid(inst.holder, "villager:" + rosterEntry.model, tint);
+        }
+        const { sprite, tex, mat } = this.makeNameSprite(rosterEntry.name);
+        sprite.position.set(0, 2.6, 0);
+        inst.holder.add(sprite);
+        this.villagerLabels.push({ tex, mat });
+        this.rosterVillagers.set(inst.holder, rosterEntry);
+      } else {
+        this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
+      }
       const y = forceY != null ? forceY : yTop(ix, iz);
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = rng() * Math.PI * 2;
@@ -4038,6 +4534,9 @@ export class VoxelEngine {
       const style = ROLE_STYLE[role];
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
+      // style weapons attach to box_hero hand bones; TVS rigs have their own
+      // bone names (and authored props baked in), so skip them there.
+      if (!useTvs) this.attachStyleWeapon(inst.holder, style);
       if (patrol)
         this.patrols.push({
           holder: inst.holder,
@@ -4054,14 +4553,21 @@ export class VoxelEngine {
 
     let animalCount = 0;
     const MAX_ANIMALS = 70;
-    const spawnAnimal = (key: string, x: number, z: number) => {
+    const spawnAnimal = (
+      key: string,
+      x: number,
+      z: number,
+      allowOnSite = false,
+    ) => {
       if (animalCount >= MAX_ANIMALS || charCount >= MAX_CHARS) return;
+      if (content && !content.animals) return; // setup-screen gate
       const def = defByKey(key);
       const t = tmpl.get(key);
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
       if (heights[iz * CHUNK + ix] <= result.WATER) return;
+      if (!allowOnSite && this.siteOccupied.has(`${ix},${iz}`)) return;
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return; // not an animated model
       const y = yTop(ix, iz);
@@ -4090,19 +4596,33 @@ export class VoxelEngine {
 
     const mountainRocks = ["rock3", "rock10", "rock11", "rock12"];
 
+    // Effective villager roster for this world (null scene field = default cast)
+    const roster = resolveRoster(this.scene_?.villagers);
+
     // VILLAGES — buildings, lanterns, a chest, and idle villagers
-    for (const v of result.villages) {
-      const nb = 3 + Math.floor(rng() * 3);
-      for (let i = 0; i < nb; i++) {
-        const ang = rng() * Math.PI * 2;
-        const r = 3 + rng() * 6;
-        spawnProp(
-          "building",
-          v.x + Math.cos(ang) * r,
-          v.z + Math.sin(ang) * r,
-          Math.round(rng() * 4) * (Math.PI / 2),
-          0.12,
-        );
+    for (let vi = 0; vi < result.villages.length; vi++) {
+      const v = result.villages[vi];
+      // Smart placement: buildings stand on the levelled pads carved by
+      // prepareVillageSites (door-aware yaw, no scale jitter — jitter would
+      // break the footprint). Falls back to the legacy random ring only when
+      // no pad could be planned (e.g. village wedged against water).
+      const plans = this.villagePlans[vi];
+      if (plans && plans.length > 0) {
+        for (const pl of plans)
+          spawnProp("building", pl.cx, pl.cz, pl.yaw, 0, undefined, true);
+      } else {
+        const nb = 3 + Math.floor(rng() * 3);
+        for (let i = 0; i < nb; i++) {
+          const ang = rng() * Math.PI * 2;
+          const r = 3 + rng() * 6;
+          spawnProp(
+            "building",
+            v.x + Math.cos(ang) * r,
+            v.z + Math.sin(ang) * r,
+            Math.round(rng() * 4) * (Math.PI / 2),
+            0.12,
+          );
+        }
       }
       spawnProp("lantern", v.x + 2, v.z, 0);
       spawnProp("lantern", v.x - 2, v.z + 1, 0);
@@ -4115,8 +4635,25 @@ export class VoxelEngine {
       spawnProp("blacksmith_stand", v.x + 5, v.z - 4, 0);
       spawnProp("weapon_rack", v.x + 3, v.z - 4, -Math.PI / 2);
       spawnProp("barrel_water", v.x + 6, v.z - 4, 0);
-      const nv = 3 + Math.floor(rng() * 3);
-      for (let i = 0; i < nv; i++) {
+      // World-roster villagers live at their home village (index resolved
+      // modulo the actual village count); unnamed filler locals top the
+      // population up to the minimum so no village is a ghost town.
+      const locals = rosterForVillage(roster, vi, result.villages.length);
+      for (const entry of locals) {
+        const ang = rng() * Math.PI * 2;
+        const r = 2 + rng() * 5;
+        spawnChar(
+          "villager",
+          v.x + Math.cos(ang) * r,
+          v.z + Math.sin(ang) * r,
+          undefined,
+          undefined,
+          false,
+          entry,
+        );
+      }
+      const fillers = fillerVillagerCount(locals.length);
+      for (let i = 0; i < fillers; i++) {
         const ang = rng() * Math.PI * 2;
         const r = 2 + rng() * 5;
         spawnChar(
@@ -4183,10 +4720,101 @@ export class VoxelEngine {
       }
     }
 
+    // WORLD SITES — camps, animal dens, cave mouths, dungeon entrances. The
+    // terrain stamps (pads, tents, shelters, stairwells, rooms) were carved in
+    // genWorld; here each site gets its props + inhabitants. Site cells are in
+    // siteOccupied (scatter stays out), so site content passes allowOnSite.
+    for (const s of result.sites ?? []) {
+      if (s.kind === "camp") {
+        spawnProp("campfire", s.x + 1, s.z, 0, 0, undefined, true);
+        spawnProp("chest", s.x - 1, s.z + 3, rng() * Math.PI * 2, 0, undefined, true);
+        spawnProp("lantern", s.x + 3, s.z - 1, 0, 0, undefined, true);
+        if (s.hostile) {
+          // bandit camp: patrolling foes + a weapon rack
+          spawnProp("weapon_rack", s.x - 2, s.z - 3, Math.PI / 2, 0, undefined, true);
+          const nb = 2 + Math.floor(rng() * 2);
+          for (let i = 0; i < nb; i++) {
+            const ang = rng() * Math.PI * 2;
+            const r = 1.5 + rng() * 2.5;
+            spawnChar(
+              "zombie",
+              s.x + Math.cos(ang) * r,
+              s.z + Math.sin(ang) * r,
+              { radius: 2 + rng() * 2, speed: 0.4 + rng() * 0.4 },
+              undefined,
+              true,
+            );
+          }
+        } else {
+          // traveler camp: a couple of friendly wanderers + supplies
+          spawnProp("barrel_water", s.x - 2, s.z - 3, 0, 0, undefined, true);
+          spawnChar("villager" + Math.floor(rng() * 6), s.x + 2, s.z + 1, undefined, undefined, true);
+          spawnChar("villager" + Math.floor(rng() * 6), s.x - 1, s.z - 2, undefined, undefined, true);
+          if (rng() > 0.5) spawnAnimal("dog", s.x + 3, s.z + 2, true);
+        }
+      } else if (s.kind === "den") {
+        spawnProp("rock4", s.x + 2, s.z - 3, rng() * Math.PI * 2, 0.2, undefined, true);
+        const n = s.count ?? 2;
+        for (let i = 0; i < n; i++) {
+          const ang = rng() * Math.PI * 2;
+          const r = rng() * 2.5;
+          spawnAnimal(
+            s.animal ?? "wolf",
+            s.x + Math.cos(ang) * r,
+            s.z + Math.sin(ang) * r,
+            true,
+          );
+        }
+      } else if (s.kind === "caveMouth") {
+        // marker rocks + a torch by the pit opening
+        spawnProp("rock3", s.x + 4, s.z + 3, rng() * Math.PI * 2, 0.25, undefined, true);
+        spawnProp("rock10", s.x - 4, s.z - 3, rng() * Math.PI * 2, 0.25, undefined, true);
+        spawnProp("torch", s.x + 4, s.z - 4, 0, 0, undefined, true);
+        // a lurker at the bottom chamber, pinned to its floor
+        if (s.bottom && rng() > 0.4)
+          spawnChar(
+            "zombie",
+            s.bottom.x + 1,
+            s.bottom.z + 1,
+            { radius: 2, speed: 0.5 },
+            s.bottom.y,
+          );
+      } else if (s.kind === "dungeonEntrance") {
+        // surface gatehouse dressing around the shaft opening
+        spawnProp("door_frame", s.x, s.z - 4, 0, 0, undefined, true);
+        spawnProp("pillar", s.x - 4, s.z, 0, 0, undefined, true);
+        spawnProp("pillar", s.x + 4, s.z, 0, 0, undefined, true);
+        spawnProp("knight_statue", s.x, s.z + 4, Math.PI, 0, undefined, true);
+        spawnProp("torch", s.x - 3, s.z - 3, 0, 0, undefined, true);
+        // brick rooms below: loot + tougher foes pinned to the room floor
+        for (let ri = 0; ri < (s.rooms?.length ?? 0); ri++) {
+          const room = s.rooms![ri];
+          spawnProp("dungeon_chest", room.x + 1, room.z, rng() * Math.PI * 2, 0, room.y);
+          if (ri === 0) {
+            spawnProp("pillar", room.x - 2, room.z - 2, 0, 0, room.y);
+            spawnProp("pillar", room.x + 2, room.z - 2, 0, 0, room.y);
+            spawnProp("knight_statue", room.x, room.z + 2, Math.PI, 0, room.y);
+          }
+          const nf = 2 + Math.floor(rng() * 2);
+          for (let i = 0; i < nf; i++) {
+            const ang = rng() * Math.PI * 2;
+            const r = 1 + rng() * 2;
+            spawnChar(
+              rng() > 0.7 ? "hero" : "zombie",
+              room.x + Math.cos(ang) * r,
+              room.z + Math.sin(ang) * r,
+              { radius: 2 + rng() * 2, speed: 0.5 + rng() * 0.4 },
+              room.y,
+            );
+          }
+        }
+      }
+    }
+
     // BOSS — one oversized champion guards the first enemy zone. It scales an
     // existing character up (transform only, never mutating shared template
     // materials) so it reads as a distinct, dangerous foe in Play mode.
-    if (result.enemies.length > 0) {
+    if (result.enemies.length > 0 && (!content || content.bosses)) {
       const e = result.enemies[0];
       const def = defByKey("box_hero");
       const t = tmpl.get("box_hero");
@@ -4214,6 +4842,7 @@ export class VoxelEngine {
               style: "magic",
             });
             this.foeAnim.set(inst.holder, { animator, style: "magic" });
+            this.attachStyleWeapon(inst.holder, "magic");
             this.patrols.push({
               holder: inst.holder,
               homeX: ix + 0.5,
@@ -4238,7 +4867,20 @@ export class VoxelEngine {
       for (let x = 2; x < CHUNK - 2; x += step) {
         if (propCount >= MAX_PROPS) break;
         const idx = z * CHUNK + x;
-        if (heights[idx] <= result.WATER) continue;
+        if (heights[idx] <= result.WATER) {
+          // OCEAN FLOOR — sparse seafloor rocks in the deep basins
+          if (result.WATER - heights[idx] >= 5 && rng() < 0.02)
+            spawnProp(
+              "rock10",
+              x,
+              z,
+              rng() * Math.PI * 2,
+              0.3,
+              heights[idx] + 1,
+              true,
+            );
+          continue;
+        }
         const b = biome[idx];
         const j = rng();
         if (b === 3) {
@@ -4362,6 +5004,10 @@ export class VoxelEngine {
         im.matrixAutoUpdate = false;
         im.matrixWorldAutoUpdate = false;
         im.frustumCulled = false;
+        // remember each instance's cell so editor site-prep can zero-scale the
+        // instances that fall inside a newly-prepared building footprint
+        im.userData.instKey = key;
+        im.userData.positions = list;
         this.instancedPropGroup.add(im);
       }
     }
@@ -4401,6 +5047,9 @@ export class VoxelEngine {
       this.typeIdMap = Object.create(null);
       for (let i = 0; i < typeNames.length; i++) this.typeIdMap[typeNames[i]] = i;
       this.tileMeshes.clear();
+      // Carve levelled village building pads into the fresh terrain BEFORE the
+      // authored edits + meshing (so user block edits always win over pads).
+      this.prepareVillageSites(result, seed);
       // Apply authored block edits into the column map BEFORE meshing.
       this.applyBlockEdits();
 
@@ -4473,6 +5122,7 @@ export class VoxelEngine {
       this.buildClouds();
       this.applyTOD();
 
+      this.lastPopulate = { result, seed };
       void this.populateModels(result, seed);
       void this.applyScene();
 
@@ -4584,6 +5234,7 @@ export class VoxelEngine {
 
     if (this.mode === "play") {
       this.updatePlay(now);
+      if (this.reachMarkers.size) this.updateReachMarkers(now);
     } else {
       const orb = this.orb;
       if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive)
@@ -4649,6 +5300,10 @@ export class VoxelEngine {
         p.holder.rotation.y = -p.dir + Math.PI / 2;
       }
     }
+
+    // opened chests: tick their lid-open mixers (few, short one-shot clips;
+    // clampWhenFinished keeps the lid open once the clip ends)
+    for (const m of this.chestAnims) m.update(dt);
 
     // animated wildlife: tick mixers + a simple idle/walk wander state machine
     if (this.critters.length) {
@@ -4792,6 +5447,29 @@ export class VoxelEngine {
     return this.scene_;
   }
 
+  /** How many villages the generated world actually has (0 = not built yet). */
+  getVillageCount(): number {
+    return this.lastPopulate?.result.villages.length ?? 0;
+  }
+
+  /** Apply an edited villager roster to the live world: update the working
+   *  scene and respawn the procedural scatter (villagers included) WITHOUT
+   *  regenerating terrain. Skipped mid-Play (live foes reference procedural
+   *  patrol holders); the roster then applies on the next populate. Emits the
+   *  scene change so the UI persists + relays it. */
+  applyVillagers(villagers: VillagerEntry[] | null): void {
+    if (!this.scene_) return;
+    this.scene_ = { ...this.scene_, villagers };
+    this.commitScene();
+    if (this.mode === "play") return;
+    const lp = this.lastPopulate;
+    if (!lp) return;
+    void this.populateModels(lp.result, lp.seed);
+    // populateModels → clearWorldModels emptied entityGroup (incl. remote
+    // avatars); drop our avatar entries so the render tick rebuilds them.
+    this.clearRemoteAvatarMeshes();
+  }
+
   setEditorTool(tool: EditorTool) {
     this.editorTool = tool;
     if (tool === "path") this.activePathId = null;
@@ -4801,6 +5479,14 @@ export class VoxelEngine {
   }
   setPlaceProp(model: string) {
     this.placeProp = model;
+  }
+  /** Editor toggle: when on, placing a structure prop levels a pad under it,
+   *  clears vegetation in its footprint, and faces its door downhill. */
+  setPrepareSite(on: boolean) {
+    this.prepareSite = on;
+  }
+  getPrepareSite(): boolean {
+    return this.prepareSite;
   }
   setPlaceNpc(model: string) {
     this.placeNpcModel = model;
@@ -4821,9 +5507,18 @@ export class VoxelEngine {
     meta?: {
       damage?: number;
       ranged?: boolean;
+      ammo?: "bolt" | "arrow";
+      magic?: boolean;
       trap?: TrapSpec | null;
       trapItemId?: string | null;
       trapCount?: number;
+      /** consumable: what one use restores (left-click eats/drinks) */
+      consume?: { heal: number; mana: number } | null;
+      /** throwable: impact damage + optional AOE (left-click throws) */
+      throwSpec?: { damage: number; radius: number; explode?: boolean } | null;
+      /** inventory id + count backing a consumable/throwable stack */
+      useItemId?: string | null;
+      useCount?: number;
     },
   ) {
     // Always refresh the gameplay metadata (count/damage can change without the
@@ -4832,28 +5527,49 @@ export class VoxelEngine {
     this.heldTrap = meta?.trap ?? null;
     this.heldTrapItemId = meta?.trapItemId ?? null;
     this.heldTrapCount = meta?.trapCount ?? 0;
-    if (modelKey === this.heldKey) return;
-    this.heldKey = modelKey;
+    this.heldConsume = meta?.consume ?? null;
+    this.heldThrow = meta?.throwSpec ?? null;
+    this.heldUseItemId = meta?.useItemId ?? null;
+    this.heldUseCount = meta?.useCount ?? 0;
+    // The bomb now maps to the TNT catalog model via SMART_HELD_MODEL; the
+    // "__bomb__" sentinel remains as the fallback for any future modelless
+    // throwable (builds the procedural round-bomb view-model below).
+    const visKey = modelKey ?? (this.heldThrow ? "__bomb__" : null);
+    if (visKey === this.heldKey) return;
+    this.heldKey = visKey;
+    // an item swap mid-sip cancels the eat/drink (the effect never applied)
+    this.consumeT = 0;
+    // mirror the held item onto the third-person avatar's hand
+    if (this.playerAvatar)
+      this.applyEquipmentTo(this.playerAvatar, this.localEquip, modelKey);
     this.heldRanged = meta?.ranged ?? modelKey === "crossbow";
+    this.heldAmmo = meta?.ammo === "arrow" ? "arrow" : "bolt";
+    this.heldMagic = meta?.magic ?? false;
     // play a quick equip dip whenever the item actually changes
     this.heldEquipT = EQUIP_DUR;
     const token = ++this.heldToken;
     if (this.heldToolHolder) this.heldToolHolder.clear();
-    if (!modelKey) return;
+    if (!visKey) return;
     // Ranged weapon has no asset file — build its view-model procedurally.
-    if (modelKey === "crossbow") {
+    if (visKey === "crossbow") {
       if (this.heldToolHolder)
         this.heldToolHolder.add(this.buildCrossbowViewModel());
       return;
     }
-    const def = findModelDef(modelKey);
+    // modelless throwable (bomb): procedural round-bomb view-model
+    if (visKey === "__bomb__") {
+      if (this.heldToolHolder)
+        this.heldToolHolder.add(this.buildBombViewModel());
+      return;
+    }
+    const def = findModelDef(visKey);
     if (!def) return;
     void getTemplate(def).then((tmpl) => {
       if (
         this.disposed ||
         !tmpl ||
         !this.heldToolHolder ||
-        this.heldKey !== modelKey
+        this.heldKey !== visKey
       )
         return;
       // a newer setHeldItem ran while this template was loading — bail
@@ -4865,7 +5581,7 @@ export class VoxelEngine {
       // heldHolder space) and apply only a small per-family grip tilt + scale —
       // the big lower-right angling already comes from the rest pose on
       // heldHolder, so we must NOT re-apply it here or the tool double-rotates.
-      const grip = this.heldGripFor(modelKey);
+      const grip = this.heldGripFor(visKey);
       inst.holder.scale.multiplyScalar(grip.scale);
       inst.holder.rotation.set(
         THREE.MathUtils.degToRad(grip.rot[0]),
@@ -4919,6 +5635,15 @@ export class VoxelEngine {
       return { pos: [0.16, -0.15, -0.18], rot: [2, 14, 4], scale: 0.34 };
     if (key === "runed_staff")
       return { pos: [0.16, -0.15, -0.18], rot: [-4, 0, 4], scale: 0.34 };
+    // food in the fist — small, tipped back toward the face so it reads as edible
+    if (key.startsWith("food_"))
+      return { pos: [0.19, -0.17, -0.14], rot: [-8, 10, 4], scale: 0.5 };
+    // TNT crate held as a bomb — small cube resting in the palm
+    if (key === "tnt")
+      return { pos: [0.19, -0.16, -0.14], rot: [0, 18, 0], scale: 0.26 };
+    // potion flasks — upright little bottle pinched in the fingers
+    if (key.startsWith("potion_") || key === "dungeon_potion")
+      return { pos: [0.19, -0.17, -0.14], rot: [-4, 6, 4], scale: 0.44 };
     // generic fallback for any other tool
     return { pos, rot: [-10, 4, 8], scale: 0.42 };
   }
@@ -5020,6 +5745,79 @@ export class VoxelEngine {
     return g;
   }
 
+  /** Build (once, then cache) the procedural round-bomb first-person view-model
+   *  for modelless throwables: a dark cast-iron sphere with a short fuse.
+   *  Geometries/materials are tracked for disposal (same as the crossbow). */
+  private buildBombViewModel(): THREE.Group {
+    if (this.bombVM) return this.bombVM;
+    const g = new THREE.Group();
+    const iron = new THREE.MeshStandardMaterial({
+      color: 0x23262b,
+      roughness: 0.55,
+      metalness: 0.3,
+    });
+    const fuse = new THREE.MeshStandardMaterial({
+      color: 0xc9a15a,
+      roughness: 0.9,
+    });
+    const spark = new THREE.MeshStandardMaterial({
+      color: 0xffaa33,
+      emissive: 0xff6600,
+      emissiveIntensity: 0.9,
+      roughness: 0.6,
+    });
+    this.bombDisposables = [iron, fuse, spark];
+    const add = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      this.bombDisposables.push(geo);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // the bomb body, resting in the fist
+    add(new THREE.SphereGeometry(0.13, 12, 10), iron, 0, 0.06, 0);
+    // a stubby fuse poking out the top, tipped by a glowing ember
+    const f = add(new THREE.CylinderGeometry(0.016, 0.016, 0.1, 6), fuse, 0.02, 0.21, 0);
+    f.rotation.set(0, 0, THREE.MathUtils.degToRad(-14));
+    add(new THREE.SphereGeometry(0.024, 6, 6), spark, 0.033, 0.26, 0);
+    // seat it into the hand block like the other held items
+    g.position.set(0.19, -0.18, -0.13);
+    this.bombVM = g;
+    return g;
+  }
+
+  /** Build the world mesh for a thrown bomb: a small clone of the TNT crate
+   *  model when its template is loaded (detach-only on expiry — never dispose
+   *  the shared template), else the procedural iron sphere. */
+  private makeThrownMesh(): THREE.Object3D {
+    const def = findModelDef("tnt");
+    if (def && this.tntTmpl) {
+      const inst = instantiate(def, this.tntTmpl);
+      inst.holder.scale.multiplyScalar(0.45);
+      return inst.holder;
+    }
+    // template not ready (or missing) — kick off the load for next time and
+    // fall back to the shared sphere
+    if (def && !this.tntTmpl)
+      void getTemplate(def).then((t) => {
+        if (!this.disposed && t) this.tntTmpl = t;
+      });
+    if (!this.bombGeo) this.bombGeo = new THREE.SphereGeometry(0.2, 10, 8);
+    if (!this.bombMat)
+      this.bombMat = new THREE.MeshStandardMaterial({
+        color: 0x23262b,
+        roughness: 0.55,
+        metalness: 0.3,
+      });
+    return new THREE.Mesh(this.bombGeo, this.bombMat);
+  }
+
   /* ---------- block type registry ---------- */
   private typeId(name: string): number {
     let id = this.typeIdMap[name];
@@ -5029,6 +5827,119 @@ export class VoxelEngine {
       this.typeIdMap[name] = id;
     }
     return id;
+  }
+
+  /* ---------- smart placement / site preparation ---------- */
+
+  /** Top SOLID block Y of a column from the live column map (includes user
+   *  edits and already-carved pads), or null outside the world. Negative-Y
+   *  underground cells are ignored — site prep is a surface-only system. */
+  private topSolidAt(x: number, z: number): number | null {
+    if (
+      !this.colMap ||
+      x < 0 ||
+      z < 0 ||
+      x >= this.genCHUNK ||
+      z >= this.genCHUNK
+    )
+      return null;
+    const col = this.colMap[x + z * this.genCHUNK];
+    if (!col) return null;
+    let top: number | null = null;
+    for (let ci = 0; ci < col.length; ci += 2) {
+      const y = col[ci];
+      if (y >= 0 && (top == null || y > top)) top = y;
+    }
+    return top;
+  }
+
+  /** Plan + carve levelled building pads for the procedural villages. Runs in
+   *  generate() between genWorld and applyBlockEdits/meshing, so it mutates
+   *  colMap + heights directly (NOT scene.blockEdits — those are reserved for
+   *  user edits, and pads must re-derive from the seed on every regen).
+   *  Also seeds `siteOccupied` with every planned/authored structure footprint
+   *  so the model scatter in populateModels can't spawn inside a building. */
+  private prepareVillageSites(
+    result: {
+      CHUNK: number;
+      heights: Int32Array;
+      WATER: number;
+      villages: { x: number; z: number; y: number }[];
+      siteCells?: SiteCell[];
+    },
+    seed: number,
+  ) {
+    this.villagePlans = [];
+    this.siteOccupied.clear();
+    // world sites (camps/dens/cave mouths/dungeon entrances) claimed their
+    // cells during genWorld — register them first so village pads and the
+    // model scatter stay out (site content itself passes allowOnSite).
+    for (const c of result.siteCells ?? [])
+      this.siteOccupied.add(`${c.x},${c.z}`);
+    // authored structure props claim their footprints too (editor-placed
+    // buildings keep their surroundings clear of respawning scatter)
+    if (this.scene_) {
+      for (const pr of this.scene_.props) {
+        const meta = PROPS.find((d) => d.key === pr.model)?.structure;
+        if (!meta) continue;
+        const yawQ = ((Math.round(pr.yaw / (Math.PI / 2)) % 4) + 4) % 4;
+        // props sit at their rect's TRUE centre — invert centre-based (never
+        // floor onto a cell first; that shifts even footprints by one cell)
+        const rect = rectFromCenter(pr.pos.x, pr.pos.z, meta.footprint, yawQ);
+        for (let z = rect.z0; z <= rect.z1; z++)
+          for (let x = rect.x0; x <= rect.x1; x++)
+            this.siteOccupied.add(`${x},${z}`);
+      }
+    }
+    // pre-made maps (arena/dungeon/boss) are fully hand-authored — no villages
+    if (this.scene_?.map) return;
+    const meta = PROPS.find((d) => d.key === "building")?.structure;
+    if (!meta || !this.colMap) return;
+    const { CHUNK, heights, WATER } = result;
+    const heightAt: HeightSampler = (x, z) =>
+      x < 0 || z < 0 || x >= CHUNK || z >= CHUNK ? null : heights[z * CHUNK + x];
+    const rng = PRNG(seed + 90210);
+    for (const v of result.villages) {
+      const plans: (SitePlan & { cx: number; cz: number })[] = [];
+      const nb = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < nb; i++) {
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const ang = rng() * Math.PI * 2;
+          const r = 7 + rng() * 7;
+          const cx = Math.round(v.x + Math.cos(ang) * r);
+          const cz = Math.round(v.z + Math.sin(ang) * r);
+          if (cx < 1 || cz < 1 || cx >= CHUNK - 1 || cz >= CHUNK - 1) continue;
+          const h0 = heightAt(cx, cz);
+          if (h0 == null || h0 <= WATER) continue;
+          // pads must not touch an already-claimed site (1-cell gap)
+          const probe = footprintRect(cx, cz, meta.footprint, 0);
+          let clash = false;
+          for (let z = probe.z0 - 1; z <= probe.z1 + 1 && !clash; z++)
+            for (let x = probe.x0 - 1; x <= probe.x1 + 1; x++)
+              if (this.siteOccupied.has(`${x},${z}`)) {
+                clash = true;
+                break;
+              }
+          if (clash) continue;
+          const plan = planSitePrep(heightAt, WATER, cx, cz, meta);
+          for (const c of plan.changes) {
+            if (c.x < 0 || c.x >= CHUNK || c.z < 0 || c.z >= CHUNK || c.y < 0)
+              continue;
+            this.mutateCell(c.x, c.y, c.z, c.type);
+          }
+          // keep the heightmap in step: every capped column now tops at padY,
+          // so yTop() in populateModels lands spawns on the pad surface
+          for (const c of plan.changes)
+            if (c.type != null && c.y === plan.padY)
+              heights[c.z * CHUNK + c.x] = plan.padY;
+          for (const cell of plan.cells)
+            this.siteOccupied.add(`${cell.x},${cell.z}`);
+          plans.push({ ...plan, cx, cz });
+          break;
+        }
+      }
+      this.villagePlans.push(plans);
+    }
   }
 
   private applyBlockEdits() {
@@ -5301,12 +6212,33 @@ export class VoxelEngine {
   /* ---------- object placement ---------- */
   private addProp(model: string, p: THREE.Vector3) {
     if (!this.scene_) return;
+    const def =
+      PROPS.find((d) => d.key === model) ?? TOOLS.find((d) => d.key === model);
+    // Building-kit pieces snap to a 3-block module grid (integer Y) so floors,
+    // walls and roofs tile seamlessly; yaw stays 0 and is rotated in 90° steps
+    // via the selection gizmo.
+    const kit = def?.dir === "kit";
+    const pos = kit
+      ? {
+          x: Math.floor(p.x / 3) * 3 + 1.5,
+          y: Math.round(p.y),
+          z: Math.floor(p.z / 3) * 3 + 1.5,
+        }
+      : { x: p.x, y: p.y, z: p.z };
+    // Structure props get automatic site preparation (levelled pad, cleared
+    // vegetation, door-aware yaw) unless the toggle is off or we're on a
+    // hand-authored pre-made map.
+    const meta = def?.structure;
+    if (meta && this.prepareSite && !this.scene_.map && this.colMap) {
+      this.placeStructureWithSitePrep(model, meta, p);
+      return;
+    }
     this.pushUndo();
     const obj: PropObject = {
       id: newId("prop"),
       kind: "prop",
       model,
-      pos: { x: p.x, y: p.y, z: p.z },
+      pos,
       yaw: 0,
       scale: 1,
     };
@@ -5314,6 +6246,122 @@ export class VoxelEngine {
     void this.spawnAuthoredProp(obj);
     this.commitScene();
     this.selectObject(obj.id);
+  }
+
+  /** Editor smart placement: plan a levelled pad for a structure prop, apply
+   *  the terraform as authored block edits (undoable + co-op relayed), clear
+   *  scatter props inside the footprint, and drop the building door-facing
+   *  downhill. ONE undo entry covers the terraform + the prop add together. */
+  private placeStructureWithSitePrep(
+    model: string,
+    meta: NonNullable<ModelDef["structure"]>,
+    p: THREE.Vector3,
+  ) {
+    if (!this.scene_ || !this.colMap) return;
+    const cx = Math.floor(p.x);
+    const cz = Math.floor(p.z);
+    // sample the LIVE column map (includes user edits + earlier pads), not the
+    // static heightmap
+    const heightAt: HeightSampler = (x, z) => this.topSolidAt(x, z);
+    const plan = planSitePrep(heightAt, this.waterLevel, cx, cz, meta);
+    this.pushUndo();
+    const tiles = new Set<string>();
+    for (const c of plan.changes) {
+      if (
+        c.x < 0 ||
+        c.x >= this.genCHUNK ||
+        c.z < 0 ||
+        c.z >= this.genCHUNK ||
+        c.y < 0
+      )
+        continue;
+      this.setBlockEdit(c.x, c.y, c.z, c.type);
+      this.mutateCell(c.x, c.y, c.z, c.type);
+      for (const [ox, oz] of this.tileOriginsForCell(c.x, c.z))
+        tiles.add(`${ox},${oz}`);
+    }
+    // keep the static heightmap in step so later placements/site prep see the pad
+    if (this.heights) {
+      for (const c of plan.changes)
+        if (
+          c.type != null &&
+          c.y === plan.padY &&
+          c.x >= 0 &&
+          c.x < this.genCHUNK &&
+          c.z >= 0 &&
+          c.z < this.genCHUNK
+        )
+          this.heights[c.z * this.genCHUNK + c.x] = plan.padY;
+    }
+    for (const t of tiles) {
+      const [ox, oz] = t.split(",").map(Number);
+      this.remeshTile(ox, oz);
+    }
+    this.clearWorldPropsInRect(plan.rect);
+    // the door approach strip must be walkable too — clear any scatter
+    // (trees/rocks) already standing in front of the chosen door
+    if (plan.approach) this.clearWorldPropsInRect(plan.approach);
+    for (const cell of plan.cells) this.siteOccupied.add(`${cell.x},${cell.z}`);
+    const obj: PropObject = {
+      id: newId("prop"),
+      kind: "prop",
+      model,
+      pos: {
+        x: (plan.rect.x0 + plan.rect.x1 + 1) / 2,
+        y: plan.padY + 1,
+        z: (plan.rect.z0 + plan.rect.z1 + 1) / 2,
+      },
+      yaw: plan.yaw,
+      scale: 1,
+    };
+    this.scene_.props.push(obj);
+    void this.spawnAuthoredProp(obj);
+    this.commitScene();
+    this.selectObject(obj.id);
+  }
+
+  /** Remove procedural scatter (trees, rocks, bushes) whose anchor cell falls
+   *  inside a freshly-prepared building footprint. Cloned props are DETACHED
+   *  (never disposed — they share the template cache); instanced scatter is
+   *  zero-scaled in place using the per-batch position list. */
+  private clearWorldPropsInRect(rect: CellRect) {
+    if (this.propGroup) {
+      const doomed = this.propGroup.children.filter((o) => {
+        const x = o.position.x;
+        const z = o.position.z;
+        return x >= rect.x0 && x < rect.x1 + 1 && z >= rect.z0 && z < rect.z1 + 1;
+      });
+      for (const o of doomed) {
+        this.propGroup.remove(o);
+        this.boats = this.boats.filter((b) => b !== o);
+        this.chests = this.chests.filter((c) => c.holder !== o);
+        this.forges = this.forges.filter((f) => f !== o);
+      }
+    }
+    if (this.instancedPropGroup) {
+      const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (const child of this.instancedPropGroup.children) {
+        const im = child as THREE.InstancedMesh;
+        const list = im.userData.positions as
+          | { x: number; z: number }[]
+          | undefined;
+        if (!im.isInstancedMesh || !list) continue;
+        let touched = false;
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          if (
+            it.x >= rect.x0 &&
+            it.x < rect.x1 + 1 &&
+            it.z >= rect.z0 &&
+            it.z < rect.z1 + 1
+          ) {
+            im.setMatrixAt(i, zero);
+            touched = true;
+          }
+        }
+        if (touched) im.instanceMatrix.needsUpdate = true;
+      }
+    }
   }
 
   private addNpc(model: string, p: THREE.Vector3) {
@@ -5628,6 +6676,16 @@ export class VoxelEngine {
     this.commitScene();
   }
 
+  /** Replace the scene's Creator content (custom foes / missions / movement).
+   *  Undo-aware and committed like any other editor mutation, so it autosaves,
+   *  exports, and relays with the rest of the scene. */
+  setCustomContent(custom: CustomContent | null) {
+    if (!this.scene_) return;
+    this.pushUndo();
+    this.scene_.custom = custom;
+    this.commitScene();
+  }
+
   deleteObject(id: string) {
     if (!this.scene_) return;
     this.pushUndo();
@@ -5782,6 +6840,8 @@ export class VoxelEngine {
     this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
     this.playerAnimator.forceBase("Idle");
     this.playerAvatar.visible = this.camView === "third";
+    // dress the avatar (after tint — tint replaces all mesh materials)
+    this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
   }
 
   private clearPlayerAvatar() {
@@ -5795,6 +6855,223 @@ export class VoxelEngine {
       this.entityGroup?.remove(this.playerAvatar);
       this.playerAvatar = null;
     }
+  }
+
+  /* ---------- modular visual equipment (weapons / armor / cosmetics) ---------- */
+
+  /** Update the local player's visual equipment (armor tiers + cosmetic model
+   *  keys) from the React inventory. Applies immediately to the third-person
+   *  avatar when one exists; peers pick it up via getLocalPlayerState. */
+  setEquipment(raw: unknown) {
+    this.localEquip = normalizeEquipmentSummary(raw);
+    if (this.playerAvatar)
+      this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
+  }
+
+  /** Shared cached box geometry for procedural armor pieces (keyed by dims). */
+  private equipGeo(size: [number, number, number]): THREE.BoxGeometry {
+    const key = size.join("x");
+    let g = this.equipGeoCache.get(key);
+    if (!g) {
+      g = new THREE.BoxGeometry(size[0], size[1], size[2]);
+      this.equipGeoCache.set(key, g);
+    }
+    return g;
+  }
+
+  /** Shared cached material per armor tier / procedural-prop color. */
+  private equipMatFor(key: string, hex: number): THREE.MeshStandardMaterial {
+    let m = this.equipMatCache.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.55,
+        metalness: 0.35,
+      });
+      this.equipMatCache.set(key, m);
+    }
+    return m;
+  }
+
+  /** Bone-space scale compensation so attachment sizes are authored in
+   *  character-local world units: divides out the model/armature scale chain
+   *  while keeping the holder's own scale (a 2.4× boss gets 2.4× gear). */
+  private boneComp(root: THREE.Object3D, bone: THREE.Object3D): number {
+    root.updateWorldMatrix(true, true);
+    const bs = bone.getWorldScale(new THREE.Vector3()).x || 1e-6;
+    const rs = root.getWorldScale(new THREE.Vector3()).x || 1;
+    return rs / bs;
+  }
+
+  /** Procedural mini-crossbow held prop (shared cached geo/materials; the
+   *  first-person view-model is a separate, richer build). */
+  private buildEquipCrossbow(): THREE.Group {
+    const g = new THREE.Group();
+    const wood = this.equipMatFor("xbow_wood", 0x6b4a2f);
+    const metal = this.equipMatFor("xbow_metal", 0x8f949c);
+    const stock = new THREE.Mesh(this.equipGeo([0.07, 0.07, 0.52]), wood);
+    stock.position.z = -0.1;
+    const bow = new THREE.Mesh(this.equipGeo([0.46, 0.045, 0.05]), metal);
+    bow.position.z = -0.32;
+    const rail = new THREE.Mesh(this.equipGeo([0.03, 0.03, 0.4]), metal);
+    rail.position.set(0, 0.05, -0.14);
+    g.add(stock, bow, rail);
+    return g;
+  }
+
+  /** Attach/refresh the full visual equipment set (held weapon + armor boxes +
+   *  cosmetics) on any rigged humanoid clone. Idempotent per (summary, held)
+   *  key; detaches the previous set first (never disposes — attachments ride
+   *  shared cached geometry/materials). Rigs without matching bones (static
+   *  FBX characters) no-op silently. `rawEq` may be untrusted network data —
+   *  it is clamp-normalized here. */
+  private applyEquipmentTo(
+    root: THREE.Object3D,
+    rawEq: unknown,
+    held: string | null,
+  ): boolean {
+    const key = equipmentKey(rawEq ?? null, held);
+    let rig = this.equipRigs.get(root);
+    if (rig && rig.key === key) return false;
+    if (!rig) {
+      rig = { objs: [], key: "", token: 0 };
+      this.equipRigs.set(root, rig);
+    }
+    rig.token++;
+    for (const o of rig.objs) o.parent?.remove(o);
+    rig.objs = [];
+    rig.key = key;
+    const sum = normalizeEquipmentSummary(rawEq);
+    // --- armor: procedural tier-tinted boxes on body bones (sync) ---
+    for (const slot of ARMOR_SLOTS) {
+      const tier = sum.armor[slot];
+      if (!tier) continue;
+      for (const spec of ARMOR_PIECES[slot]) {
+        const bone = findBone(root, spec.point);
+        if (!bone) continue;
+        const mesh = new THREE.Mesh(
+          this.equipGeo(spec.size),
+          this.equipMatFor("tier_" + tier, tierTint(tier)),
+        );
+        const comp = this.boneComp(root, bone);
+        mesh.scale.setScalar(comp);
+        mesh.position.set(
+          spec.offset[0] * comp,
+          spec.offset[1] * comp,
+          spec.offset[2] * comp,
+        );
+        bone.add(mesh);
+        rig.objs.push(mesh);
+      }
+    }
+    // --- held weapon in the right hand ---
+    if (held === "crossbow") {
+      const bone = findBone(root, "handR");
+      if (bone) {
+        const xb = this.buildEquipCrossbow();
+        const comp = this.boneComp(root, bone);
+        xb.scale.setScalar(comp * HAND_GRIP.scale);
+        xb.position.set(
+          HAND_GRIP.offset[0] * comp,
+          HAND_GRIP.offset[1] * comp,
+          HAND_GRIP.offset[2] * comp,
+        );
+        xb.rotation.set(
+          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[0]),
+          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[1]),
+          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[2]),
+        );
+        bone.add(xb);
+        rig.objs.push(xb);
+      }
+    } else if (held) {
+      this.attachModelToBone(
+        root,
+        rig.token,
+        held,
+        "handR",
+        HAND_GRIP.offset,
+        HAND_GRIP.rotDeg,
+        HAND_GRIP.scale,
+      );
+    }
+    // --- cosmetics (hat / cape) ---
+    for (const slot of COSMETIC_SLOTS) {
+      const mk = sum.cosmetics[slot];
+      if (!mk) continue;
+      const spec = resolveCosmeticAttach(slot, mk);
+      this.attachModelToBone(
+        root,
+        rig.token,
+        mk,
+        spec.point,
+        spec.offset,
+        spec.rotDeg,
+        spec.scale,
+      );
+    }
+    return true;
+  }
+
+  /** Dev-only observability: log when a REMOTE peer's visual equipment set
+   *  actually changes, so live multiplayer checks can assert gear propagation
+   *  from the browser console. No-op in production builds. */
+  private logRemoteEquip(id: string, s: RemotePlayerState): void {
+    if (!eqDebugEnabled()) return;
+    console.info(
+      `[eq] remote ${id} held=${s.held ?? "none"} eq=${JSON.stringify(s.eq ?? null)}`,
+    );
+  }
+
+  /** Async: load a catalog model (weapon/cosmetic) and hang its clone off a
+   *  named bone. Guarded by the rig token so a re-apply/clear that lands while
+   *  the template is loading discards the stale attachment. Unknown model keys
+   *  and boneless rigs no-op. */
+  private attachModelToBone(
+    root: THREE.Object3D,
+    token: number,
+    modelKey: string,
+    point: AttachPoint,
+    offset: [number, number, number],
+    rotDeg: [number, number, number],
+    scale: number,
+  ) {
+    const def = findModelDef(modelKey);
+    if (!def) return;
+    const bone = findBone(root, point);
+    if (!bone) return;
+    void getTemplate(def).then((tmpl) => {
+      if (this.disposed || !tmpl) return;
+      const rig = this.equipRigs.get(root);
+      if (!rig || rig.token !== token) return; // superseded — drop it
+      const inst = instantiate(def, tmpl);
+      const comp = this.boneComp(root, bone);
+      inst.holder.scale.multiplyScalar(scale * comp);
+      inst.holder.position.set(
+        offset[0] * comp,
+        offset[1] * comp,
+        offset[2] * comp,
+      );
+      inst.holder.rotation.set(
+        THREE.MathUtils.degToRad(rotDeg[0]),
+        THREE.MathUtils.degToRad(rotDeg[1]),
+        THREE.MathUtils.degToRad(rotDeg[2]),
+      );
+      bone.add(inst.holder);
+      rig.objs.push(inst.holder);
+    });
+  }
+
+  /** Give an NPC humanoid the weapon matching its attack style (or an explicit
+   *  Creator-authored weapon model). Unarmed styles hold nothing. */
+  private attachStyleWeapon(
+    holder: THREE.Object3D,
+    style: AttackStyle,
+    weaponKey?: string | null,
+  ) {
+    const key = weaponKey ?? styleWeaponKey(style);
+    if (!key) return;
+    this.applyEquipmentTo(holder, null, key);
   }
 
   /** Drive the visible player avatar each play frame: follow the player position,
@@ -5880,6 +7157,7 @@ export class VoxelEngine {
       dead: this.playDead,
       embodied: this.mode === "play",
       party: this.localParty,
+      eq: this.localEquip,
     };
   }
 
@@ -5954,9 +7232,18 @@ export class VoxelEngine {
    *  authored entities so the change is visible immediately. */
   applyRemoteScene(scene: SceneDoc): void {
     if (!this.scene_) return;
+    // a remote roster edit must respawn this client's villagers too (outside
+    // Play — mid-Play the procedural scatter is owned by the live foe list).
+    const villagersChanged =
+      JSON.stringify(this.scene_.villagers ?? null) !==
+      JSON.stringify(scene.villagers ?? null);
     // keep our own (live-relayed) terrain edits; adopt the host's authored content.
     const keepBlockEdits = this.scene_.blockEdits;
     this.scene_ = { ...scene, blockEdits: keepBlockEdits };
+    if (villagersChanged && this.mode !== "play" && this.lastPopulate) {
+      void this.populateModels(this.lastPopulate.result, this.lastPopulate.seed);
+      this.clearRemoteAvatarMeshes();
+    }
     this.undoStack = [];
     this.redoStack = [];
     // a remote-driven scene can drop the object we had selected locally.
@@ -5965,7 +7252,18 @@ export class VoxelEngine {
       if (this.onSelect) this.onSelect(null);
     }
     this.rebuildGizmos();
-    void this.respawnAuthored();
+    void this.respawnAuthored().then(() => {
+      // Mid-Play, the respawn above detached every authored node the live foe
+      // list referenced, so rebuild the authored tail of `foes` against the new
+      // nodes — joiners see the host's custom foes with authored stats without
+      // re-entering Play — and re-apply the scene's active movement preset so a
+      // host toggle reaches playing joiners live. Procedural patrol foes keep
+      // their state and list position (index order matters for foe snapshots).
+      if (this.mode !== "play") return;
+      this.movement = resolveMovement(this.scene_?.custom);
+      this.foes = this.foes.filter((f) => !f.authored);
+      this.spawnAuthoredFoes();
+    });
     this.commitScene();
   }
 
@@ -6053,6 +7351,10 @@ export class VoxelEngine {
         ? new CharacterAnimator(inst.mixer, inst.actions)
         : null;
     animator?.forceBase("Idle");
+    // reflect the peer's held weapon + armor + cosmetics (after tint — the
+    // tint pass replaces all mesh materials, which would repaint attachments)
+    if (this.applyEquipmentTo(inst.holder, s.eq ?? null, s.held))
+      this.logRemoteEquip(id, s);
     this.remoteAvatars.set(id, {
       holder: inst.holder,
       animator,
@@ -6080,6 +7382,10 @@ export class VoxelEngine {
         r.animator?.update(dt);
         continue;
       }
+      // keep visual equipment in sync with the latest received state (cheap:
+      // no-ops via the per-rig key check unless something actually changed)
+      if (this.applyEquipmentTo(r.holder, s.eq ?? null, s.held))
+        this.logRemoteEquip(id, s);
       r.cur.x += (s.x - r.cur.x) * k;
       r.cur.y += (s.y - r.cur.y) * k;
       r.cur.z += (s.z - r.cur.z) * k;
@@ -6484,6 +7790,23 @@ export class VoxelEngine {
     // never start a Play session paused — a stale forge-bench pause from a prior
     // session must not lock the player out of input/sim.
     this.playPaused = false;
+    // preload the TNT template so the first bomb throw (local or a co-op
+    // relay) uses the real model instead of the fallback sphere
+    if (!this.tntTmpl) {
+      const tntDef = findModelDef("tnt");
+      if (tntDef)
+        void getTemplate(tntDef).then((t) => {
+          if (!this.disposed && t) this.tntTmpl = t;
+        });
+    }
+    // Creator: apply the scene's active movement preset (defaults when none)
+    // and reset per-session reach-mission state.
+    this.movement = resolveMovement(this.scene_?.custom);
+    this.reachFired.clear();
+    this.reachAcc = 0;
+    // rebuild beacons for all active targets (a new session refires) and show
+    // them — they're Play-mode-only visuals
+    this.syncReachMarkers();
     // start grounded with no canopy; a leftover open parachute must not carry over
     this.closeParachute();
     this.airborneT = 0;
@@ -6491,6 +7814,9 @@ export class VoxelEngine {
     this.lavaDmgAcc = 0;
     this.dungeonSpikeAcc = 0;
     this.heldRecoilT = 0;
+    // no mid-sip or throw cooldown may leak across play sessions
+    this.consumeT = 0;
+    this.throwCd = 0;
     this.setupMovers();
     // Path movers and patrolling NPCs reposition authored nodes during play, so
     // the authored objects must be rebuilt on exit to return to their pose.
@@ -6548,6 +7874,9 @@ export class VoxelEngine {
     this.clearProjectiles();
     this.clearCoopProjectiles();
     this.remoteFoeStates.clear();
+    // fresh magic state each Play session: full mana, no cooldowns, no lingering
+    // barrier/blizzard visuals from a previous run
+    this.clearSpellFx(true);
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     this.camDistCur = this.camDist;
@@ -6587,11 +7916,15 @@ export class VoxelEngine {
     this.clearCoopProjectiles();
     this.remoteFoeStates.clear();
     this.clearBoltDrops();
+    this.clearSpellFx(true);
     this.clearTraps();
     this.clearFx();
     this.camera.fov = BASE_FOV;
     this.camera.updateProjectionMatrix();
     if (this.lockMarker) this.lockMarker.visible = false;
+    // reach beacons are Play-mode visuals — hide (not dispose) so re-entering
+    // Play shows them again without a rebuild
+    for (const m of this.reachMarkers.values()) m.group.visible = false;
     this.clearPlayerAvatar();
     this.clearFoes();
     this.clearAllies();
@@ -6650,6 +7983,8 @@ export class VoxelEngine {
   // weapon / while aiming, otherwise melee swing.
   private doAttackInput() {
     if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
+    else if (this.heldThrow) this.throwHeldItem();
+    else if (this.heldConsume) this.consumeHeldItem();
     else if (this.heldRanged || this.adsActive) this.fireProjectile();
     else this.performAttack();
   }
@@ -6681,6 +8016,21 @@ export class VoxelEngine {
         break;
       case "attack":
         if (this.pointerLocked && !this.playDead) this.doAttackInput();
+        break;
+      case "spellFireball":
+        this.castSpell("fireball");
+        break;
+      case "spellBlizzard":
+        this.castSpell("blizzard");
+        break;
+      case "spellHeal":
+        this.castSpell("heal");
+        break;
+      case "spellBarrier":
+        this.castSpell("barrier");
+        break;
+      case "spellPush":
+        this.castSpell("push");
         break;
       default:
         break;
@@ -6720,7 +8070,9 @@ export class VoxelEngine {
     // a blocking UI (forge bench) is open — freeze the sim/input but keep
     // rendering the frozen frame behind the modal.
     if (this.playPaused) return;
-    const speed = this.held("sprint") ? 9 : 5;
+    const speed = this.held("sprint")
+      ? this.movement.sprintSpeed
+      : this.movement.walkSpeed;
     const fwd = this._sFwd.set(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
     const right = this._sRight.set(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
     const move = this._sMove.set(0, 0, 0);
@@ -6756,15 +8108,34 @@ export class VoxelEngine {
         this.dungeonSpikeAcc = 0;
       }
     }
+    // reach-mission targets: throttled proximity check. Runs before the boat
+    // early-return so sailing into a target still counts (boating invariant).
+    if (this.reachTargets.length && !this.playDead) {
+      this.reachAcc += dt;
+      if (this.reachAcc >= 0.25) {
+        this.reachAcc = 0;
+        for (const t of this.reachTargets) {
+          if (this.reachFired.has(t.id)) continue;
+          const dx = this.playPos.x - t.x;
+          const dz = this.playPos.z - t.z;
+          const dy = Math.abs(this.playPos.y - t.y);
+          if (
+            dx * dx + dz * dz <= t.radius * t.radius &&
+            dy <= Math.max(6, t.radius)
+          ) {
+            this.reachFired.add(t.id);
+            this.removeReachMarker(t.id);
+            this.onReachTarget?.(t.id);
+          }
+        }
+      }
+    }
     // driving a boat takes over the whole movement model (throttle/turn on the
     // water plane); skip the on-foot walking/gravity path entirely.
     if (this.mountedBoat) {
       // C (sink) dismounts so E can fire the deck cannon
-      if (this.held("sink")) {
-        this.dismountBoat();
-      } else {
-        this.updateBoat(dt, now);
-      }
+      if (this.held("sink")) this.dismountBoat();
+      else this.updateBoat(dt, now);
       this.updateCannons(dt);
       return;
     }
@@ -6777,8 +8148,9 @@ export class VoxelEngine {
       this.playVel.z = 0;
     } else if (this.parachuteOpen) {
       // gliding: drift forward along the look heading + steer with WASD, capped
-      let gx = -Math.sin(this.playYaw) * PARACHUTE_DRIFT + move.x * 0.85;
-      let gz = -Math.cos(this.playYaw) * PARACHUTE_DRIFT + move.z * 0.85;
+      const drift = this.movement.parachuteDrift;
+      let gx = -Math.sin(this.playYaw) * drift + move.x * 0.85;
+      let gz = -Math.cos(this.playYaw) * drift + move.z * 0.85;
       const gl = Math.hypot(gx, gz);
       if (gl > PARACHUTE_GLIDE_MAX) {
         gx = (gx / gl) * PARACHUTE_GLIDE_MAX;
@@ -6823,10 +8195,12 @@ export class VoxelEngine {
       this.playVel.y += Math.min(Math.max(depth, 0), 2) * 9 * dt; // buoyant lift
       this.playVel.y -= 5 * dt; // mild residual gravity
       this.playVel.y *= 0.82; // vertical fluid drag
-      if (!this.playDead && this.held("jump")) this.playVel.y = 4.5; // swim up
+      const swim = this.movement.swimSpeed;
+      if (!this.playDead && this.held("jump")) this.playVel.y = swim; // swim up
       else if (!this.playDead && this.held("sink"))
-        this.playVel.y = -4.5; // swim down
-      this.playVel.y = Math.max(-5, Math.min(5, this.playVel.y));
+        this.playVel.y = -swim; // swim down
+      const swimCap = Math.max(5, swim + 0.5);
+      this.playVel.y = Math.max(-swimCap, Math.min(swimCap, this.playVel.y));
       // lava burns the player while submerged
       if (inLava && !this.playDead) {
         this.lavaDmgAcc += dt;
@@ -6843,11 +8217,12 @@ export class VoxelEngine {
         // open canopy: ease the descent toward a gentle terminal rate (catches a
         // fast free-fall with a soft "whump" instead of a hard clamp)
         this.playVel.y +=
-          (PARACHUTE_FALL - this.playVel.y) * Math.min(1, dt * 2.2);
+          (-this.movement.parachuteFall - this.playVel.y) *
+          Math.min(1, dt * 2.2);
       } else {
-        this.playVel.y -= 25 * dt;
+        this.playVel.y -= this.movement.gravity * dt;
         if (!this.playDead && this.held("jump") && this.playOnGround) {
-          this.playVel.y = 8.5;
+          this.playVel.y = this.movement.jumpPower;
           this.playOnGround = false;
         }
       }
@@ -6979,24 +8354,32 @@ export class VoxelEngine {
           this.heldRecoilT > 0
             ? Math.sin((this.heldRecoilT / RECOIL_DUR) * Math.PI)
             : 0;
+        // eat/drink: raise the item up toward the face and back down over
+        // CONSUME_DUR (a smooth 0→1→0 sine over the whole sip)
+        const use =
+          this.consumeT > 0
+            ? Math.sin(((CONSUME_DUR - this.consumeT) / CONSUME_DUR) * Math.PI)
+            : 0;
         this.heldHolder.rotation.set(
-          baseRX - guard * 0.5 - kick * 0.35 + breatheR,
-          baseRY + guard * 0.4,
+          baseRX - guard * 0.5 - kick * 0.35 + breatheR + use * 0.85,
+          baseRY + guard * 0.4 + use * 0.3,
           baseRZ,
         );
         this.heldHolder.position.set(
-          baseX + bobX - guard * 0.12,
-          baseY + bobY + breatheY + guard * 0.12 - kick * 0.04 - equip * 0.45,
-          baseZ + kick * 0.1,
+          baseX + bobX - guard * 0.12 - use * 0.14,
+          baseY + bobY + breatheY + guard * 0.12 - kick * 0.04 - equip * 0.45 + use * 0.16,
+          baseZ + kick * 0.1 + use * 0.22,
         );
       }
     }
     this.updateFoes(dt);
     this.updateAllies(dt);
     this.updateProjectiles(dt);
+    this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateCannons(dt);
     this.updateBoltDrops(dt);
+    this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -7008,13 +8391,11 @@ export class VoxelEngine {
      BOATS (Play mode) — rideable rowboat mounts
      ===================================================== */
 
-  /** E: context interact. Priority: fire cannon → forge → chest → board boat.
-   *  While mounted: E fires the deck cannon; sink key (C) dismounts. */
+  /** E: fire cannon / forge / chest / board. Mounted: E fires deck gun. */
   private interact() {
     if (this.mode !== "play" || this.playDead) return;
     if (this.mountedBoat) {
-      // Prefer firing the boat's cannon so E stays the "use gun" key on deck.
-      if (this.fireNearestCannon(/* preferBoat */ true)) return;
+      if (this.fireNearestCannon(true)) return;
       this.dismountBoat();
       return;
     }
@@ -7022,7 +8403,6 @@ export class VoxelEngine {
     const chest = this.nearestChest();
     const boat = this.nearestBoat();
     const forge = this.nearestForge();
-    // pick whichever interactable is closest (matches updatePrompt's ordering)
     if (
       cannon &&
       (!forge || cannon.d <= forge.d) &&
@@ -7041,6 +8421,132 @@ export class VoxelEngine {
       return;
     }
     if (boat) this.toggleBoat();
+  }
+
+  /** Mount a cannon.glb on a boat deck (stern). Token-guarded async load. */
+  private async attachCannonToBoat(boat: THREE.Object3D, token: number) {
+    const def = PROPS.find((d) => d.key === "cannon") ?? findModelDef("cannon");
+    if (!def) return;
+    const t = await getTemplate(def);
+    if (!t || this.disposed || this.modelsToken.id !== token) return;
+    if (this.cannons.some((c) => c.boat === boat)) return;
+    const inst = instantiate(def, t);
+    const isBig = boat.userData?.propKey === "boat";
+    inst.holder.position.set(0, isBig ? 1.1 : 0.42, isBig ? -1.4 : -0.55);
+    inst.holder.rotation.y = Math.PI;
+    boat.add(inst.holder);
+    this.cannons.push({ holder: inst.holder, cd: 0, recoilT: 0, boat });
+  }
+
+  private nearestCannon(): {
+    entry: (typeof this.cannons)[number];
+    d: number;
+  } | null {
+    let best: { entry: (typeof this.cannons)[number]; d: number } | null = null;
+    const px = this.playPos.x;
+    const pz = this.playPos.z;
+    for (const c of this.cannons) {
+      if (!c.holder.visible) continue;
+      const wp = new THREE.Vector3();
+      c.holder.getWorldPosition(wp);
+      const d = Math.hypot(wp.x - px, wp.z - pz);
+      if (d < CANNON_USE_RANGE && (!best || d < best.d)) best = { entry: c, d };
+    }
+    return best;
+  }
+
+  private fireNearestCannon(preferBoat: boolean): boolean {
+    let entry: (typeof this.cannons)[number] | null = null;
+    if (preferBoat && this.mountedBoat) {
+      entry = this.cannons.find((c) => c.boat === this.mountedBoat) ?? null;
+    }
+    if (!entry) entry = this.nearestCannon()?.entry ?? null;
+    if (!entry) return false;
+    this.fireCannon(entry);
+    return true;
+  }
+
+  private fireCannon(entry: (typeof this.cannons)[number]) {
+    if (entry.cd > 0) return;
+    entry.cd = CANNON_CD;
+    entry.recoilT = 0.28;
+    if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
+    const ballMat = new THREE.MeshStandardMaterial({
+      color: 0x2a2a30,
+      metalness: 0.7,
+      roughness: 0.45,
+    });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), ballMat);
+    const muzzle = new THREE.Vector3();
+    entry.holder.getWorldPosition(muzzle);
+    muzzle.y += 0.55;
+    let dir: THREE.Vector3;
+    if (entry.boat && this.mountedBoat === entry.boat) {
+      dir = new THREE.Vector3(
+        Math.cos(this.boatHeading),
+        0.05,
+        Math.sin(this.boatHeading),
+      ).normalize();
+    } else {
+      dir = this.aimForward().clone();
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+      dir.y = Math.max(-0.15, Math.min(0.35, dir.y));
+      dir.normalize();
+    }
+    mesh.position.copy(muzzle).addScaledVector(dir, 0.9);
+    mesh.renderOrder = 998;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      vel: dir.multiplyScalar(CANNON_PROJ_SPEED),
+      life: 3.2,
+      dmg: CANNON_DMG,
+      kind: "bolt",
+      aoe: 2.4,
+    });
+    this.wakeFoes(muzzle.x, muzzle.z, 22);
+    this.emitCombat(true);
+    if (this.coopActive)
+      this.onCoopAction?.({
+        kind: "shoot",
+        ox: mesh.position.x,
+        oy: mesh.position.y,
+        oz: mesh.position.z,
+        dx: dir.x,
+        dy: dir.y,
+        dz: dir.z,
+      });
+    this.updatePrompt();
+  }
+
+  private updateCannons(dt: number) {
+    for (const c of this.cannons) {
+      if (c.cd > 0) c.cd = Math.max(0, c.cd - dt);
+      if (c.recoilT > 0) {
+        c.recoilT = Math.max(0, c.recoilT - dt);
+        c.holder.rotation.x =
+          Math.sin(c.recoilT * 40) * 0.04 * (c.recoilT / 0.28);
+      } else if (c.holder.rotation.x !== 0) {
+        c.holder.rotation.x *= 0.8;
+        if (Math.abs(c.holder.rotation.x) < 0.001) c.holder.rotation.x = 0;
+      }
+    }
+  }
+
+  /** Place freestanding cannon.glb from crafted inventory item. */
+  private async placeCannonProp(x: number, y: number, z: number) {
+    const def = PROPS.find((d) => d.key === "cannon") ?? findModelDef("cannon");
+    if (!def || !this.propGroup) return;
+    const token = this.modelsToken.id;
+    const t = await getTemplate(def);
+    if (!t || this.disposed || this.modelsToken.id !== token || !this.propGroup)
+      return;
+    const inst = instantiate(def, t);
+    inst.holder.position.set(x, y, z);
+    inst.holder.rotation.y = this.playYaw + Math.PI;
+    inst.holder.userData.propKey = "cannon";
+    this.propGroup.add(inst.holder);
+    this.cannons.push({ holder: inst.holder, cd: 0, recoilT: 0, boat: null });
   }
 
   /** Nearest usable blacksmith forge/anvil within reach + its distance, or null. */
@@ -7110,12 +8616,35 @@ export class VoxelEngine {
     holder: THREE.Object3D;
     dungeon: boolean;
     opened: boolean;
+    mixer?: THREE.AnimationMixer | null;
+    open?: THREE.AnimationAction | null;
   }) {
     if (c.opened) return;
     c.opened = true;
-    // visual cue: tilt the chest open and settle it slightly
-    c.holder.rotation.x = -0.18;
-    const loot = rollChestLoot(c.dungeon);
+    // visual cue: the GLB chest plays its rigged lid-open clip (held on the
+    // last frame so it stays open); modelless chests fall back to the tilt.
+    if (c.open && c.mixer) {
+      c.open.reset();
+      c.open.setLoop(THREE.LoopOnce, 1);
+      c.open.clampWhenFinished = true;
+      c.open.play();
+      this.chestAnims.push(c.mixer);
+    } else {
+      c.holder.rotation.x = -0.18;
+    }
+    // treasure feedback: a little golden sparkle over the lid + a wooden
+    // creak-and-latch sound (audio is a nice-to-have — helpers no-op safely)
+    this.spawnBurst(
+      c.holder.position.x,
+      c.holder.position.y + 0.9,
+      c.holder.position.z,
+      [0xffd24a, 0xfff0b0, 0xd9a441],
+      12,
+      2.5,
+      0.9,
+    );
+    this.playChestSfx();
+    const loot = this.filterLoot(rollChestLoot(c.dungeon));
     // pause + release pointer lock like the forge so the container window is
     // clickable; React resumes via setPlayPaused(false) when it closes.
     this.setPlayPaused(true);
@@ -7185,138 +8714,6 @@ export class VoxelEngine {
     if (this.heldHolder) this.heldHolder.visible = true;
   }
 
-  /** Mount a cannon.glb on a boat deck (stern). Token-guarded async load. */
-  private async attachCannonToBoat(boat: THREE.Object3D, token: number) {
-    const def = PROPS.find((d) => d.key === "cannon") ?? findModelDef("cannon");
-    if (!def) return;
-    const t = await getTemplate(def);
-    if (!t || this.disposed || this.modelsToken.id !== token) return;
-    // Avoid double-mount if already attached
-    if (this.cannons.some((c) => c.boat === boat)) return;
-    const inst = instantiate(def, t);
-    // Stern mount on rowboat-scale hull; larger "boat" prop sits higher
-    const isBig = boat.userData?.propKey === "boat";
-    inst.holder.position.set(0, isBig ? 1.1 : 0.42, isBig ? -1.4 : -0.55);
-    inst.holder.rotation.y = Math.PI; // barrel faces forward along boat
-    boat.add(inst.holder);
-    this.cannons.push({
-      holder: inst.holder,
-      cd: 0,
-      recoilT: 0,
-      boat,
-    });
-  }
-
-  /** Nearest freestanding or deck cannon within use range. */
-  private nearestCannon(): {
-    entry: (typeof this.cannons)[number];
-    d: number;
-  } | null {
-    let best: { entry: (typeof this.cannons)[number]; d: number } | null = null;
-    const px = this.playPos.x;
-    const pz = this.playPos.z;
-    for (const c of this.cannons) {
-      if (!c.holder.visible) continue;
-      // world position (deck mounts are children of the boat)
-      const wp = new THREE.Vector3();
-      c.holder.getWorldPosition(wp);
-      const d = Math.hypot(wp.x - px, wp.z - pz);
-      if (d < CANNON_USE_RANGE && (!best || d < best.d)) best = { entry: c, d };
-    }
-    return best;
-  }
-
-  /**
-   * Fire a heavy cannon ball along aim (or boat heading when mounted).
-   * Returns true if a shot was taken (or cooldown blocked while in range).
-   */
-  private fireNearestCannon(preferBoat: boolean): boolean {
-    let entry: (typeof this.cannons)[number] | null = null;
-    if (preferBoat && this.mountedBoat) {
-      entry = this.cannons.find((c) => c.boat === this.mountedBoat) ?? null;
-    }
-    if (!entry) {
-      const n = this.nearestCannon();
-      entry = n?.entry ?? null;
-    }
-    if (!entry) return false;
-    this.fireCannon(entry);
-    return true;
-  }
-
-  private fireCannon(entry: (typeof this.cannons)[number]) {
-    if (entry.cd > 0) return;
-    entry.cd = CANNON_CD;
-    entry.recoilT = 0.28;
-    if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
-    // Dark iron ball for cannons
-    const ballMat = new THREE.MeshStandardMaterial({
-      color: 0x2a2a30,
-      metalness: 0.7,
-      roughness: 0.45,
-    });
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.28, 10, 10),
-      ballMat,
-    );
-    const muzzle = new THREE.Vector3();
-    entry.holder.getWorldPosition(muzzle);
-    muzzle.y += 0.55;
-    // Prefer look direction; while mounted on the cannon's boat use boat heading
-    let dir: THREE.Vector3;
-    if (entry.boat && this.mountedBoat === entry.boat) {
-      dir = new THREE.Vector3(
-        Math.cos(this.boatHeading),
-        0.05,
-        Math.sin(this.boatHeading),
-      ).normalize();
-    } else {
-      dir = this.aimForward().clone();
-      if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
-      dir.y = Math.max(-0.15, Math.min(0.35, dir.y));
-      dir.normalize();
-    }
-    mesh.position.copy(muzzle).addScaledVector(dir, 0.9);
-    mesh.renderOrder = 998;
-    this.scene.add(mesh);
-    this.projectiles.push({
-      mesh,
-      vel: dir.multiplyScalar(CANNON_PROJ_SPEED),
-      life: 3.2,
-      dmg: CANNON_DMG,
-    });
-    // Recoil kick on the barrel (animated in updateCannons)
-    entry.holder.position.z += entry.boat ? 0.12 : 0;
-    this.wakeFoes(muzzle.x, muzzle.z, 22);
-    this.emitCombat(true);
-    if (this.coopActive)
-      this.onCoopAction?.({
-        kind: "shoot",
-        ox: mesh.position.x,
-        oy: mesh.position.y,
-        oz: mesh.position.z,
-        dx: dir.x,
-        dy: dir.y,
-        dz: dir.z,
-      });
-    this.updatePrompt();
-  }
-
-  /** Tick cannon cooldowns + recoil settle. */
-  private updateCannons(dt: number) {
-    for (const c of this.cannons) {
-      if (c.cd > 0) c.cd = Math.max(0, c.cd - dt);
-      if (c.recoilT > 0) {
-        c.recoilT = Math.max(0, c.recoilT - dt);
-        // subtle barrel shake
-        c.holder.rotation.x = Math.sin(c.recoilT * 40) * 0.04 * (c.recoilT / 0.28);
-      } else if (c.holder.rotation.x !== 0) {
-        c.holder.rotation.x *= 0.8;
-        if (Math.abs(c.holder.rotation.x) < 0.001) c.holder.rotation.x = 0;
-      }
-    }
-  }
-
   /** Per-frame boat control while mounted: A/D turn, W/S throttle, drive across
    *  the water plane (blocked from beaching onto land), rider + camera follow. */
   private updateBoat(dt: number, now: number) {
@@ -7382,9 +8779,11 @@ export class VoxelEngine {
     this.updateFoes(dt);
     this.updateAllies(dt);
     this.updateProjectiles(dt);
+    this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateCannons(dt);
     this.updateBoltDrops(dt);
+    this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
     this.checkTriggers();
@@ -7453,8 +8852,124 @@ export class VoxelEngine {
   /** Sync the engine's live bolt count from the React inventory. Called when
    *  entering Play so the crossbow draws from the player's real ammo; from then
    *  on the engine is the authority and mirrors changes back via onCombat. */
-  setAmmo(count: number) {
+  setAmmo(count: number, arrows?: number) {
     this.playAmmo = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    if (arrows !== undefined)
+      this.playArrows = Number.isFinite(arrows) ? Math.max(0, Math.floor(arrows)) : 0;
+  }
+
+  /** Sync the active reach-mission targets (id = mission id). React calls this
+   *  whenever the accepted reach quests change; already-fired targets stay
+   *  fired for the rest of the Play session. */
+  setReachTargets(
+    targets: { id: string; x: number; y: number; z: number; radius: number }[],
+  ) {
+    this.reachTargets = targets
+      .filter(
+        (t) =>
+          typeof t?.id === "string" &&
+          Number.isFinite(t.x) &&
+          Number.isFinite(t.y) &&
+          Number.isFinite(t.z),
+      )
+      .map((t) => ({
+        id: t.id,
+        x: t.x,
+        y: t.y,
+        z: t.z,
+        radius: Math.min(64, Math.max(1, Number.isFinite(t.radius) ? t.radius : 3)),
+      }));
+    this.syncReachMarkers();
+  }
+
+  /** Reconcile the glowing reach-mission beacons with the current targets:
+   *  every unfired target gets a light beam + pulsing ground ring at its spot;
+   *  fired/removed targets lose theirs. Shown only in Play mode (updated per
+   *  frame by updateReachMarkers). Markers own their geometry/materials. */
+  private syncReachMarkers() {
+    const want = new Set<string>();
+    for (const t of this.reachTargets) {
+      if (this.reachFired.has(t.id)) continue;
+      want.add(t.id);
+      let m = this.reachMarkers.get(t.id);
+      if (!m) {
+        const group = new THREE.Group();
+        const beamGeo = new THREE.CylinderGeometry(0.5, 0.5, 48, 12, 1, true);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0x4fd8ff,
+          transparent: true,
+          opacity: 0.3,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: false,
+        });
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.y = 24;
+        beam.renderOrder = 998;
+        beam.frustumCulled = false;
+        group.add(beam);
+        const ringGeo = new THREE.RingGeometry(0.72, 1, 40);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x4fd8ff,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: false,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.15;
+        ring.renderOrder = 999;
+        ring.frustumCulled = false;
+        group.add(ring);
+        m = { group, ring, beam, radius: t.radius };
+        this.scene.add(group);
+        this.reachMarkers.set(t.id, m);
+      }
+      m.radius = t.radius;
+      // anchor slightly below the target so the beam still reads when the
+      // objective floats a little above the terrain
+      m.group.position.set(t.x, t.y - 2, t.z);
+      m.group.visible = this.mode === "play";
+    }
+    for (const id of [...this.reachMarkers.keys()]) {
+      if (!want.has(id)) this.removeReachMarker(id);
+    }
+  }
+
+  /** Remove + dispose one reach beacon (mission fired or dropped). */
+  private removeReachMarker(id: string) {
+    const m = this.reachMarkers.get(id);
+    if (!m) return;
+    this.reachMarkers.delete(id);
+    this.scene.remove(m.group);
+    for (const mesh of [m.ring, m.beam]) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  }
+
+  private clearReachMarkers() {
+    for (const id of [...this.reachMarkers.keys()]) this.removeReachMarker(id);
+  }
+
+  /** Per-frame pulse for the reach beacons (Play mode only): the ground ring
+   *  breathes between ~70% and 100% of the mission radius while ring + beam
+   *  opacity throb in sync, so the beacon reads as "go here" from afar. */
+  private updateReachMarkers(now: number) {
+    const pulse = 0.5 + 0.5 * Math.sin(now / 1000 * 3);
+    for (const m of this.reachMarkers.values()) {
+      m.group.visible = true;
+      const rs = m.radius * (0.7 + 0.3 * pulse);
+      m.ring.scale.set(rs, rs, 1);
+      (m.ring.material as THREE.MeshBasicMaterial).opacity =
+        0.3 + 0.35 * pulse;
+      (m.beam.material as THREE.MeshBasicMaterial).opacity =
+        0.2 + 0.2 * pulse;
+    }
   }
 
   /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
@@ -7482,14 +8997,49 @@ export class VoxelEngine {
         this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy", p.fixedY),
       );
     }
-    // authored enemy / boss NPCs become hostile foes too
+    this.spawnAuthoredFoes();
+  }
+
+  /** Append authored enemy / boss NPCs to the live foe list; a linked Creator
+   *  foe def (scene.custom.foes) overrides the hardcoded stats + adds loot.
+   *  Split out of buildFoes so a remote scene update can rebuild JUST the
+   *  authored tail mid-Play (procedural patrol foes keep their state, and the
+   *  foe-list index order — patrols first, authored after — stays identical to
+   *  a fresh buildFoes, which co-op foe snapshots rely on). */
+  private spawnAuthoredFoes() {
     if (this.scene_) {
+      const defs = this.scene_.custom?.foes ?? [];
       for (const n of this.scene_.npcs) {
         if (n.behavior !== "enemy" && n.behavior !== "boss") continue;
         const node = this.findNode(n.id);
         if (!node) continue;
         const boss = n.behavior === "boss";
-        this.foes.push(this.makeFoe(node, true, boss, boss ? "Boss" : "Enemy"));
+        const foe = this.makeFoe(node, true, boss, boss ? "Boss" : "Enemy");
+        const def = n.customFoeId
+          ? defs.find((d) => d.id === n.customFoeId)
+          : undefined;
+        if (def) {
+          const s = resolveFoeStats(def);
+          foe.customId = def.id;
+          foe.name = s.name;
+          foe.isBoss = s.isBoss;
+          foe.hp = s.hp;
+          foe.maxHp = s.hp;
+          foe.staggerMax = s.isBoss ? 120 : 45;
+          foe.aggro = s.aggro;
+          foe.reach = s.reach;
+          foe.speed = s.speed;
+          foe.dmg = s.dmg;
+          foe.windup = s.windup;
+          foe.maxStage = s.maxStage;
+          foe.aoeRadius = s.aoeRadius;
+          if (s.style !== "auto") foe.style = s.style;
+          if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
+          // authored weapon (or style-derived fallback) in the foe's hand —
+          // silently no-ops on boneless rigs (static FBX characters)
+          this.attachStyleWeapon(node, foe.style, s.weaponModel);
+        }
+        this.foes.push(foe);
         this.playDirty = true; // authored nodes get rebuilt on exit
       }
     }
@@ -7539,6 +9089,8 @@ export class VoxelEngine {
       animator: this.foeAnim.get(holder)?.animator,
       style: this.foeAnim.get(holder)?.style ?? "unarmed",
       groundY,
+      customId: null,
+      maxStage: isBoss ? 3 : 1,
     };
   }
 
@@ -8143,6 +9695,38 @@ export class VoxelEngine {
       });
       return;
     }
+    if (a.kind === "spell") {
+      // cast pose + a purely visual effect — the caster's client owns all the
+      // damage (foe hits relay to the host; PvP is attacker-authoritative)
+      r?.animator?.playOnce(["MagicCast", "MagicArea", "Punch"], {
+        fit: 0.6,
+        fade: 0.08,
+      });
+      switch (a.spell) {
+        case "fireball":
+          this.spawnVisualProjectile(a.ox, a.oy, a.oz, a.dx, a.dy, a.dz, "fire");
+          break;
+        case "blizzard":
+          this.spawnBlizzard(a.ox, a.oy, a.oz, true);
+          break;
+        case "heal":
+        case "barrier":
+        case "push":
+          this.spawnHitFx(a.ox, a.oy + 1.2, a.oz, 0.5);
+          break;
+      }
+      return;
+    }
+    if (a.kind === "throw") {
+      // overhand pose + a visual lobbed bomb; only the thrower's client deals
+      // damage (foe hits relay to the host; PvP is attacker-authoritative)
+      r?.animator?.playOnce(["Punch", "SwordAttack"], {
+        fit: 0.45,
+        fade: 0.08,
+      });
+      this.spawnVisualProjectile(a.ox, a.oy, a.oz, a.dx, a.dy, a.dz, "thrown", a.explode);
+      return;
+    }
     // shoot: bow pose on the avatar + a purely visual bolt that everyone sees
     r?.animator?.playOnce(["BowDraw", "MagicCast", "SwordAttack", "Punch"], {
       fit: 0.5,
@@ -8160,21 +9744,41 @@ export class VoxelEngine {
     dx: number,
     dy: number,
     dz: number,
+    kind: "bolt" | "fire" | "thrown" = "bolt",
+    flash = false,
   ): void {
     if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
     if (!this.projMat)
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
+    if (kind === "fire" && !this.fireMat)
+      this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
     const dir = new THREE.Vector3(dx, dy, dz);
     if (dir.lengthSq() < 1e-6) return;
     dir.normalize();
-    const mesh = new THREE.Mesh(this.projGeo, this.projMat);
+    // thrown bombs use the same TNT-model-or-sphere mesh as local throws
+    const mesh: THREE.Object3D =
+      kind === "thrown"
+        ? this.makeThrownMesh()
+        : new THREE.Mesh(
+            this.projGeo,
+            kind === "fire" ? this.fireMat! : this.projMat,
+          );
+    if (kind === "fire") mesh.scale.setScalar(1.9);
     mesh.position.set(ox, oy, oz);
     mesh.renderOrder = 998;
     this.scene.add(mesh);
     this.coopProjectiles.push({
       mesh,
-      vel: dir.multiplyScalar(PROJ_SPEED),
-      life: 2.5,
+      vel: dir.multiplyScalar(
+        kind === "fire"
+          ? FIREBALL_SPEED
+          : kind === "thrown"
+            ? THROW_SPEED
+            : PROJ_SPEED,
+      ),
+      life: kind === "fire" ? 3 : kind === "thrown" ? 4 : 2.5,
+      gravity: kind === "thrown",
+      flash: kind === "thrown" && flash,
     });
   }
 
@@ -8184,6 +9788,7 @@ export class VoxelEngine {
     if (this.coopProjectiles.length === 0) return;
     for (let i = this.coopProjectiles.length - 1; i >= 0; i--) {
       const p = this.coopProjectiles[i];
+      if (p.gravity) p.vel.y -= ARROW_GRAVITY * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = p.life <= 0;
@@ -8195,6 +9800,15 @@ export class VoxelEngine {
           hit = true;
       }
       if (hit) {
+        // a remote bomb detonates where it lands with the full bomb FX
+        // package (visual/audio only — the thrower's client owns all damage)
+        if (p.flash)
+          this.spawnTrapFx(
+            "bomb",
+            p.mesh.position.x,
+            p.mesh.position.y - 0.3,
+            p.mesh.position.z,
+          );
         this.scene.remove(p.mesh);
         this.coopProjectiles.splice(i, 1);
       }
@@ -8330,7 +9944,9 @@ export class VoxelEngine {
     const fx = f.holder.position.x;
     const fz = f.holder.position.z;
     const base = Math.atan2(tz - fz, tx - fx);
-    const step = f.speed * dt;
+    // blizzard chill: crawl at reduced speed while the slow timer is live
+    const chilled = f.slowT !== undefined && f.slowT > 0;
+    const step = f.speed * (chilled ? BLIZZARD_SLOW : 1) * dt;
     const offsets = [0, 0.4, -0.4, 0.85, -0.85, 1.3, -1.3, 1.9, -1.9];
     for (const off of offsets) {
       const a = base + off;
@@ -8348,6 +9964,16 @@ export class VoxelEngine {
       }
     }
     return false;
+  }
+
+  /** Drop the setup-screen-disabled items/blocks from a loot roll. Reads the
+   *  live scene's content config, so relayed content changes apply instantly. */
+  private filterLoot(stacks: LootStack[]): LootStack[] {
+    return filterLootStacks(
+      this.scene_?.content,
+      stacks,
+      (id) => blockMeta(id)?.category,
+    );
   }
 
   /** A loud action (e.g. the player swinging) alerts nearby foes — they snap to
@@ -8379,6 +10005,9 @@ export class VoxelEngine {
     // local player + every embodied, living peer), picking the nearest each tick.
     const targets = this.collectFoeTargets();
     this.navComputeThisFrame = 0; // reset the per-frame A* path-recompute budget
+    // setup-screen aggression: scales the engagement range each tick (passive=0
+    // → foes never initiate; they still retaliate via wakeFoes/damage chase).
+    const aggroMul = aggressionScale(this.scene_?.content);
     let bossTelegraphing = false;
     for (const f of this.foes) {
       if (f.flashT > 0) f.flashT = Math.max(0, f.flashT - dt);
@@ -8396,6 +10025,9 @@ export class VoxelEngine {
         if (f.deadT <= 0) f.holder.visible = false;
         continue;
       }
+      // blizzard chill wears off
+      if (f.slowT !== undefined && f.slowT > 0)
+        f.slowT = Math.max(0, f.slowT - dt);
       // hit reaction: a brief scale "punch" + decaying knockback shove. Both
       // scale with the blow so heavier crafted weapons read harder on impact.
       if (f.hitT > 0) {
@@ -8452,7 +10084,7 @@ export class VoxelEngine {
       // test samples the far-above surface and would always block their sight.
       const los =
         inVertRange &&
-        dist < f.aggro * 1.6 &&
+        dist < f.aggro * 1.6 * aggroMul &&
         (f.groundY != null ||
           this.hasLineOfSight(
             f.holder.position.x,
@@ -8493,7 +10125,7 @@ export class VoxelEngine {
         if (f.animator) f.animator.setBase("Idle");
         else f.holder.rotation.x *= 0.85;
         // aggro only on a real sighting (in range + line of sight)
-        if (los && dist < f.aggro) {
+        if (los && dist < f.aggro * aggroMul) {
           f.state = "chase";
           f.animator?.setBase(f.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
         }
@@ -8819,7 +10451,7 @@ export class VoxelEngine {
       this.remeshTile(tox, toz);
     // co-op: mirror the (non-persisted) terrain change for everyone
     if (this.coopActive) this.onCoopTransient?.({ x, y, z, type: null });
-    const drops = rollBlockDrops(type);
+    const drops = this.filterLoot(rollBlockDrops(type));
     if (drops.length) this.onLoot?.(drops);
     return true;
   }
@@ -8883,30 +10515,46 @@ export class VoxelEngine {
     // only a ranged weapon can fire (gates ADS-without-weapon out)
     if (!this.heldRanged) return;
     if (this.rangedCd > 0) return;
-    if (this.playAmmo < 1) return; // out of bolts — restock by recovering spent ones
+    const arrow = this.heldAmmo === "arrow";
+    // out of ammo — restock by recovering spent shots off the ground
+    if (arrow ? this.playArrows < 1 : this.playAmmo < 1) return;
     if (this.playStamina < RANGED_COST) return;
-    this.playAmmo -= 1;
+    if (arrow) this.playArrows -= 1;
+    else this.playAmmo -= 1;
     this.playStamina -= RANGED_COST;
     this.rangedCd = RANGED_CD;
     if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
     if (!this.projMat)
       this.projMat = new THREE.MeshBasicMaterial({ color: 0x66ddff });
+    if (!this.arrowGeo) this.arrowGeo = new THREE.ConeGeometry(0.09, 0.62, 6);
+    if (!this.arrowMat)
+      this.arrowMat = new THREE.MeshStandardMaterial({
+        color: 0xd8b45a,
+        emissive: 0x332200,
+        emissiveIntensity: 0.4,
+        roughness: 0.55,
+      });
     const eye = this.playPos.clone();
     eye.y += PLAYER_EYE;
     // Aim from the muzzle (eye) toward the TRUE point under the crosshair so the
     // bolt converges on what the reticle covers — true in both first- and
     // third-person regardless of the over-the-shoulder camera offset.
     const dir = this.crosshairTarget().sub(eye).normalize();
-    const mesh = new THREE.Mesh(this.projGeo, this.projMat);
+    const mesh = new THREE.Mesh(
+      arrow ? this.arrowGeo : this.projGeo,
+      arrow ? this.arrowMat : this.projMat,
+    );
     mesh.position.copy(eye).addScaledVector(dir, 0.8);
     mesh.renderOrder = 998;
     this.scene.add(mesh);
     this.projectiles.push({
       mesh,
-      vel: dir.multiplyScalar(PROJ_SPEED),
-      life: 2.5,
+      // arrows launch slower and arc under gravity (see updateProjectiles)
+      vel: dir.multiplyScalar(arrow ? ARROW_SPEED : PROJ_SPEED),
+      life: arrow ? 4 : 2.5,
       // crafted ranged weapons carry their own damage; default to RANGED_DMG
       dmg: this.heldDamage != null && this.heldDamage > 0 ? this.heldDamage : RANGED_DMG,
+      kind: arrow ? "arrow" : "bolt",
     });
     // bow-draw/release pose on the avatar (falls back to a cast/swing if the
     // ranged clips aren't baked in); also kick the first-person view-model.
@@ -8930,6 +10578,107 @@ export class VoxelEngine {
     this.emitCombat(true);
   }
 
+  /** Left-click with a throwable held: lob it toward the crosshair point. The
+   *  thrown item rides the shared projectile machinery (arrow-style gravity
+   *  arc); on impact it deals direct damage or detonates (AOE) per its spec.
+   *  Decrements the stack via onItemUsed — same contract as placing a trap. */
+  private throwHeldItem() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    const spec = this.heldThrow;
+    if (!spec || this.heldUseCount < 1 || this.throwCd > 0) return;
+    this.throwCd = THROW_CD;
+    this.heldUseCount -= 1;
+    if (this.heldUseItemId) this.onItemUsed?.(this.heldUseItemId);
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    // true-aim: from the eye toward the real point under the crosshair, with a
+    // small upward loft so the bomb lobs like a grenade instead of a bullet
+    const dir = this.crosshairTarget().sub(eye).normalize();
+    dir.y += 0.16;
+    dir.normalize();
+    const mesh = this.makeThrownMesh();
+    mesh.position.copy(eye).addScaledVector(dir, 0.7);
+    mesh.renderOrder = 998;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      vel: dir.clone().multiplyScalar(THROW_SPEED),
+      life: 4,
+      dmg: spec.damage,
+      kind: "thrown",
+      aoe: spec.explode ? spec.radius : 0,
+    });
+    // overhand throw pose + first-person kick
+    this.playerAnimator?.playOnce(["Punch", "SwordAttack"], {
+      fit: 0.45,
+      fade: 0.08,
+    });
+    this.heldRecoilT = RECOIL_DUR;
+    this.ensureAudio();
+    this.noise(0.12, { gain: 0.07, lpStart: 2600, lpEnd: 900 });
+    // co-op: everyone sees the lobbed bomb (visual-only on their side)
+    if (this.coopActive)
+      this.onCoopAction?.({
+        kind: "throw",
+        ox: mesh.position.x,
+        oy: mesh.position.y,
+        oz: mesh.position.z,
+        dx: dir.x,
+        dy: dir.y,
+        dz: dir.z,
+        explode: !!spec.explode,
+      });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 16);
+    this.emitCombat(true);
+  }
+
+  /** Left-click with a consumable held: start the raise-to-face eat/drink.
+   *  Gated so a bite is never wasted — needs a missing stat it can restore.
+   *  The effect lands when the timer completes (updateConsume). */
+  private consumeHeldItem() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    const c = this.heldConsume;
+    if (!c || this.heldUseCount < 1 || this.consumeT > 0) return;
+    const needHp = c.heal > 0 && this.playHealth < this.playMaxHealth;
+    const needMana = c.mana > 0 && this.playMana < MANA_MAX;
+    if (!needHp && !needMana) return; // full — don't waste the item
+    this.consumeT = CONSUME_DUR;
+    // third-person: a raise/drink gesture on the avatar
+    this.playerAnimator?.playOnce(["MagicArea", "Punch"], {
+      fit: CONSUME_DUR,
+      fade: 0.1,
+    });
+    this.ensureAudio();
+    this.noise(0.1, { gain: 0.05, lpStart: 1800, lpEnd: 700 });
+  }
+
+  /** Tick the eat/drink timer + the throw cooldown. Applies the consumable's
+   *  effect when the raise completes and decrements the stack via onItemUsed.
+   *  Called from BOTH the on-foot and boat play paths (invariant §2). */
+  private updateConsume(dt: number) {
+    if (this.throwCd > 0) this.throwCd = Math.max(0, this.throwCd - dt);
+    if (this.consumeT <= 0) return;
+    // dying mid-bite cancels the consumption (nothing applied, nothing spent)
+    if (this.playDead) {
+      this.consumeT = 0;
+      return;
+    }
+    this.consumeT -= dt;
+    if (this.consumeT > 0) return;
+    this.consumeT = 0;
+    const c = this.heldConsume;
+    if (!c || this.heldUseCount < 1) return;
+    if (c.heal > 0)
+      this.playHealth = Math.min(this.playMaxHealth, this.playHealth + c.heal);
+    if (c.mana > 0) this.playMana = Math.min(MANA_MAX, this.playMana + c.mana);
+    this.spawnHitFx(this.playPos.x, this.playPos.y + 1.2, this.playPos.z, 0.5);
+    this.ensureAudio();
+    this.tone(520, 0.16, { type: "sine", gain: 0.1, glideTo: 760 });
+    this.heldUseCount -= 1;
+    if (this.heldUseItemId) this.onItemUsed?.(this.heldUseItemId);
+    this.emitCombat(true);
+  }
+
   /** Advance live projectiles: move, test foe/terrain hits, expire by lifetime.
    *  Meshes share cached geo/material — detach only, never dispose per-shot. */
   private updateProjectiles(dt: number) {
@@ -8937,9 +10686,22 @@ export class VoxelEngine {
     if (this.projectiles.length === 0) return;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      // arrows/thrown arc: gravity bends the flight path; arrows also tip
+      // their mesh to follow it (thrown bombs are round — no need)
+      if (p.kind === "arrow" || p.kind === "thrown") {
+        p.vel.y -= ARROW_GRAVITY * dt;
+        if (p.kind === "arrow") {
+          const next = this._sFwd.copy(p.vel).normalize();
+          p.mesh.quaternion.setFromUnitVectors(UP_AXIS, next);
+        }
+      }
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = false;
+      // Explosive throwables deal ALL their damage through the blast
+      // (explodeSpell below) — body contact only triggers detonation, never a
+      // direct hit, or the contacted target would take double damage.
+      const explosive = p.kind === "thrown" && (p.aoe ?? 0) > 0;
       for (let fi = 0; fi < this.foes.length; fi++) {
         const f = this.foes[fi];
         if (f.state === "dead") continue;
@@ -8948,6 +10710,10 @@ export class VoxelEngine {
         const dz = f.holder.position.z - p.mesh.position.z;
         const r = f.isBoss ? 2.4 : 1.1;
         if (dx * dx + dy * dy + dz * dz < r * r) {
+          if (explosive) {
+            hit = true;
+            break;
+          }
           if (this.coopIsPeer) {
             // peers report the hit to the host (foe authority) instead of
             // applying damage; spark + sound stay local for instant feedback.
@@ -8970,15 +10736,35 @@ export class VoxelEngine {
       // shooter's client is authoritative for its own shots — it relays the hit
       // to the victim (party friendlies are filtered out inside hitRemotePlayers).
       if (!hit && this.coopActive) {
-        const pvpHit = this.hitRemotePlayers(p.dmg, (x, y, z) => {
-          const dx = x - p.mesh.position.x;
-          const dy = y + 1.0 - p.mesh.position.y;
-          const dz = z - p.mesh.position.z;
-          return dx * dx + dy * dy + dz * dz < 1.1 * 1.1;
-        });
-        if (pvpHit) {
-          this.playHitSfx(Math.min(1, p.dmg / 30));
-          hit = true;
+        if (explosive) {
+          // body contact only detonates — the blast (explodeSpell) is the
+          // single damage path for explosive throwables, PvP included. Any
+          // embodied living body (friend or foe) triggers the fuse.
+          for (const [id, s] of this.remoteStates) {
+            if (!s.embodied || s.dead) continue;
+            const r = this.remoteAvatars.get(id);
+            const x = r ? r.holder.position.x : s.x;
+            const y = r ? r.holder.position.y : s.y;
+            const z = r ? r.holder.position.z : s.z;
+            const dx = x - p.mesh.position.x;
+            const dy = y + 1.0 - p.mesh.position.y;
+            const dz = z - p.mesh.position.z;
+            if (dx * dx + dy * dy + dz * dz < 1.1 * 1.1) {
+              hit = true;
+              break;
+            }
+          }
+        } else {
+          const pvpHit = this.hitRemotePlayers(p.dmg, (x, y, z) => {
+            const dx = x - p.mesh.position.x;
+            const dy = y + 1.0 - p.mesh.position.y;
+            const dz = z - p.mesh.position.z;
+            return dx * dx + dy * dy + dz * dz < 1.1 * 1.1;
+          });
+          if (pvpHit) {
+            this.playHitSfx(Math.min(1, p.dmg / 30));
+            hit = true;
+          }
         }
       }
       if (!hit) {
@@ -8989,9 +10775,19 @@ export class VoxelEngine {
           hit = true;
       }
       if (hit || p.life <= 0) {
-        // a bolt that struck terrain or a foe can be recovered; one that simply
-        // timed out mid-air (over water/lava/a void) is lost.
-        if (hit) this.dropBolt(p.mesh.position);
+        if (hit && p.kind === "fire") {
+          // fireball: detonate — AOE damage + a big flash at the impact point
+          this.explodeSpell(p.mesh.position, FIREBALL_DMG, FIREBALL_RADIUS);
+        } else if (p.kind === "thrown") {
+          // explosive throwables detonate on ANY end (impact or fuse-out);
+          // direct-hit-only throwables just spend themselves on impact
+          if (p.aoe && p.aoe > 0)
+            this.explodeSpell(p.mesh.position, p.dmg, p.aoe, "bomb");
+        } else if (hit) {
+          // a bolt/arrow that struck terrain or a foe can be recovered; one that
+          // simply timed out mid-air (over water/lava/a void) is lost.
+          this.dropBolt(p.mesh.position, p.kind);
+        }
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -9126,6 +10922,15 @@ export class VoxelEngine {
       this.noise(0.6, { gain: 0.45, lpStart: 3000, lpEnd: 120 });
       this.tone(160, 0.3, { type: "sawtooth", gain: 0.2, glideTo: 50, delay: 0.02 });
     }
+  }
+
+  /** Chest-open sound: a low wooden creak sliding up plus a bright latch
+   *  click — matches the rigged lid-open animation. */
+  private playChestSfx() {
+    this.ensureAudio();
+    this.tone(90, 0.35, { type: "sawtooth", gain: 0.1, glideTo: 180 });
+    this.noise(0.25, { gain: 0.12, lpStart: 900, lpEnd: 300 });
+    this.tone(1500, 0.06, { type: "square", gain: 0.08, delay: 0.22 });
   }
 
   /** Weapon-impact sound; `power` (0..1) makes stronger hits meatier. */
@@ -9330,7 +11135,7 @@ export class VoxelEngine {
     const tx = this.playPos.x + fwd.x * 1.6;
     const tz = this.playPos.z + fwd.z * 1.6;
     const gy = this.surfaceY(Math.round(tx), Math.round(tz)) + 0.15;
-    // Crafted naval cannon → 3D prop (cannon.glb), E-interactable, not a floor trap
+    // Crafted naval cannon → 3D prop (cannon.glb), E-interactable
     if (this.heldTrap.type === "cannon") {
       void this.placeCannonProp(tx, gy, tz);
       this.heldTrapCount -= 1;
@@ -9338,8 +11143,27 @@ export class VoxelEngine {
       if (this.heldTrapCount < 1) this.heldTrap = null;
       return;
     }
-    if (!this.trapGeo) this.trapGeo = new THREE.CylinderGeometry(0.5, 0.6, 0.2, 8);
-    const mesh = new THREE.Mesh(this.trapGeo, this.trapMaterial(this.heldTrap.type));
+    let mesh: THREE.Object3D | null = null;
+    // bomb traps place the real TNT crate model when its template is loaded
+    // (same detach-only clone as thrown bombs); other types keep the disc
+    if (this.heldTrap.type === "bomb" || this.heldTrap.explode) {
+      const def = findModelDef("tnt");
+      if (def && this.tntTmpl) {
+        const inst = instantiate(def, this.tntTmpl);
+        inst.holder.scale.multiplyScalar(0.6);
+        mesh = inst.holder;
+      } else if (def && !this.tntTmpl) {
+        // template not ready — fall back to the disc for this placement and
+        // kick off the load so the next bomb uses the real crate
+        void getTemplate(def).then((t) => {
+          if (!this.disposed && t) this.tntTmpl = t;
+        });
+      }
+    }
+    if (!mesh) {
+      if (!this.trapGeo) this.trapGeo = new THREE.CylinderGeometry(0.5, 0.6, 0.2, 8);
+      mesh = new THREE.Mesh(this.trapGeo, this.trapMaterial(this.heldTrap.type));
+    }
     mesh.position.set(tx, gy, tz);
     mesh.renderOrder = 996;
     this.scene.add(mesh);
@@ -9356,26 +11180,6 @@ export class VoxelEngine {
     if (this.heldTrapItemId) this.onTrapPlaced?.(this.heldTrapItemId);
     // a trap that empties the stack stops placing until React re-syncs the count
     if (this.heldTrapCount < 1) this.heldTrap = null;
-  }
-
-  /** Place a freestanding cannon.glb for Play mode (crafted item / left-click). */
-  private async placeCannonProp(x: number, y: number, z: number) {
-    const def = PROPS.find((d) => d.key === "cannon") ?? findModelDef("cannon");
-    if (!def || !this.propGroup) return;
-    const token = this.modelsToken.id;
-    const t = await getTemplate(def);
-    if (!t || this.disposed || this.modelsToken.id !== token || !this.propGroup) return;
-    const inst = instantiate(def, t);
-    inst.holder.position.set(x, y, z);
-    inst.holder.rotation.y = this.playYaw + Math.PI;
-    inst.holder.userData.propKey = "cannon";
-    this.propGroup.add(inst.holder);
-    this.cannons.push({
-      holder: inst.holder,
-      cd: 0,
-      recoilT: 0,
-      boat: null,
-    });
   }
 
   /** Advance placed traps: trigger on a nearby foe (spike/snare/bomb) or burn
@@ -9513,7 +11317,8 @@ export class VoxelEngine {
   /** Drop a recoverable bolt where a spent shot landed so the player can walk
    *  over it to restock. Shares one geo/material; capped + lifetimed so spent
    *  bolts don't pile up forever. */
-  private dropBolt(pos: THREE.Vector3) {
+  private dropBolt(pos: THREE.Vector3, kind: "bolt" | "arrow" | "fire" = "bolt") {
+    if (kind === "fire") return; // fireballs are spent, never recovered
     if (this.boltDrops.length >= BOLT_DROP_MAX) {
       const old = this.boltDrops.shift();
       if (old) this.scene.remove(old.mesh);
@@ -9526,14 +11331,25 @@ export class VoxelEngine {
         emissiveIntensity: 0.5,
         roughness: 0.6,
       });
+    if (!this.arrowGeo) this.arrowGeo = new THREE.ConeGeometry(0.09, 0.62, 6);
+    if (!this.arrowMat)
+      this.arrowMat = new THREE.MeshStandardMaterial({
+        color: 0xd8b45a,
+        emissive: 0x332200,
+        emissiveIntensity: 0.4,
+        roughness: 0.55,
+      });
     const groundY = this.surfaceY(Math.round(pos.x), Math.round(pos.z)) + 0.25;
-    const mesh = new THREE.Mesh(this.boltGeo, this.boltMat);
+    const mesh = new THREE.Mesh(
+      kind === "arrow" ? this.arrowGeo : this.boltGeo,
+      kind === "arrow" ? this.arrowMat : this.boltMat,
+    );
     // rest the bolt at the landing spot, just above the (clamped) ground
     mesh.position.set(pos.x, Math.max(pos.y, groundY), pos.z);
     mesh.rotation.set(Math.PI * 0.5, 0, Math.random() * Math.PI);
     mesh.renderOrder = 997;
     this.scene.add(mesh);
-    this.boltDrops.push({ mesh, life: BOLT_DROP_LIFE });
+    this.boltDrops.push({ mesh, life: BOLT_DROP_LIFE, kind });
   }
 
   /** Age out recoverable bolts and restock any the player walks over. Ticked in
@@ -9555,7 +11371,8 @@ export class VoxelEngine {
         dx * dx + dz * dz < BOLT_PICKUP_RANGE * BOLT_PICKUP_RANGE &&
         Math.abs(dy) < 2.2;
       if (near) {
-        this.playAmmo += 1;
+        if (d.kind === "arrow") this.playArrows += 1;
+        else this.playAmmo += 1;
         this.scene.remove(d.mesh);
         this.boltDrops.splice(i, 1);
         this.emitCombat(true);
@@ -9577,6 +11394,305 @@ export class VoxelEngine {
     for (const p of this.projectiles) this.scene.remove(p.mesh);
     this.projectiles = [];
     this.rangedCd = 0;
+  }
+
+  /* =====================================================
+     MAGE SPELLS (Play mode)
+  ===================================================== */
+
+  /** Cast a spell. Requires Play mode on foot, a held magic weapon, the spell
+   *  off cooldown, and enough mana. All spell input routes here from the
+   *  keybinding dispatch (never hardcoded keys). */
+  private castSpell(spell: SpellId) {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (!this.heldMagic) return;
+    const def = SPELL_DEFS[spell];
+    if (this.spellCds[spell] > 0) return;
+    if (this.playMana < def.cost) return;
+    // heal at full health is a no-op (don't waste the mana)
+    if (spell === "heal" && this.playHealth >= this.playMaxHealth) return;
+    this.playMana -= def.cost;
+    this.spellCds[spell] = def.cd;
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    const dir = this.crosshairTarget().sub(eye).normalize();
+    // one relayed action shape for every spell: origin + direction
+    let ox = this.playPos.x;
+    let oy = this.playPos.y;
+    let oz = this.playPos.z;
+    switch (spell) {
+      case "fireball": {
+        if (!this.fireMat)
+          this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
+        if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
+        const mesh = new THREE.Mesh(this.projGeo, this.fireMat);
+        mesh.scale.setScalar(1.9);
+        mesh.position.copy(eye).addScaledVector(dir, 0.9);
+        mesh.renderOrder = 998;
+        this.scene.add(mesh);
+        this.projectiles.push({
+          mesh,
+          vel: dir.clone().multiplyScalar(FIREBALL_SPEED),
+          life: 3,
+          dmg: FIREBALL_DMG,
+          kind: "fire",
+        });
+        ox = mesh.position.x;
+        oy = mesh.position.y;
+        oz = mesh.position.z;
+        break;
+      }
+      case "blizzard": {
+        // place the frozen zone where the crosshair points (range-clamped)
+        const target = this.crosshairTarget();
+        const ddx = target.x - this.playPos.x;
+        const ddz = target.z - this.playPos.z;
+        const dd = Math.hypot(ddx, ddz);
+        const s = dd > BLIZZARD_MAX_RANGE ? BLIZZARD_MAX_RANGE / dd : 1;
+        const zx = this.playPos.x + ddx * s;
+        const zz = this.playPos.z + ddz * s;
+        const zy = this.surfaceY(Math.round(zx), Math.round(zz));
+        this.spawnBlizzard(zx, zy, zz, false);
+        ox = zx;
+        oy = zy;
+        oz = zz;
+        break;
+      }
+      case "heal": {
+        this.playHealth = Math.min(this.playMaxHealth, this.playHealth + HEAL_AMOUNT);
+        this.spawnHitFx(this.playPos.x, this.playPos.y + 1.2, this.playPos.z, 0.5);
+        break;
+      }
+      case "barrier": {
+        this.barrierHp = BARRIER_ABSORB;
+        this.barrierT = BARRIER_DUR;
+        this.ensureBarrierMesh();
+        break;
+      }
+      case "push": {
+        this.doForcePush();
+        break;
+      }
+    }
+    // staff cast pose (MagicArea for ground/self spells, MagicCast for bolts)
+    this.playerAnimator?.playOnce(
+      spell === "fireball" || spell === "push"
+        ? ["MagicCast", "SwordAttack", "Punch"]
+        : ["MagicArea", "MagicCast", "Punch"],
+      { fit: 0.6, fade: 0.08 },
+    );
+    this.heldRecoilT = RECOIL_DUR;
+    // synth cast chime: rising sine sweep + a soft whoosh
+    this.ensureAudio();
+    this.tone(340, 0.22, { type: "sine", gain: 0.16, glideTo: 620 });
+    this.noise(0.16, { gain: 0.08, lpStart: 3200, lpEnd: 1200 });
+    // co-op: let other players see the cast (pose + visual effect)
+    if (this.coopActive)
+      this.onCoopAction?.({
+        kind: "spell",
+        spell,
+        ox,
+        oy,
+        oz,
+        dx: dir.x,
+        dy: dir.y,
+        dz: dir.z,
+      });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 16);
+    this.emitCombat(true);
+  }
+
+  /** Fireball detonation: flash + AOE damage to foes (and non-party players in
+   *  co-op) around the impact point. Peer clients relay foe damage to the host
+   *  (foe authority) exactly like projectile hits. */
+  private explodeSpell(
+    pos: THREE.Vector3,
+    dmg: number,
+    radius: number,
+    fx: "hit" | "bomb" = "hit",
+  ) {
+    // bombs reuse the full bomb-trap detonation package (big flash + debris +
+    // deep boom); fireballs keep the lighter spark/crack impact
+    if (fx === "bomb") this.spawnTrapFx("bomb", pos.x, pos.y - 0.3, pos.z);
+    else {
+      this.spawnHitFx(pos.x, pos.y, pos.z, 1);
+      this.playHitSfx(1);
+    }
+    const r2 = radius * radius;
+    for (let fi = 0; fi < this.foes.length; fi++) {
+      const f = this.foes[fi];
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - pos.x;
+      const dy = f.holder.position.y + 1.0 - pos.y;
+      const dz = f.holder.position.z - pos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2) continue;
+      // falloff: full damage at the epicenter, half at the blast edge
+      const fall = 1 - 0.5 * Math.sqrt(d2 / r2);
+      const dealt = Math.max(1, Math.round(dmg * fall));
+      if (this.coopIsPeer) this.onCoopHit?.({ i: fi, dmg: dealt });
+      else this.damageFoe(f, dealt);
+    }
+    // co-op PvP: the blast can also hit non-party players (attacker-authoritative)
+    if (this.coopActive) {
+      this.hitRemotePlayers(Math.round(dmg * 0.75), (x, y, z) => {
+        const dx = x - pos.x;
+        const dy = y + 1.0 - pos.y;
+        const dz = z - pos.z;
+        return dx * dx + dy * dy + dz * dz < r2;
+      });
+    }
+  }
+
+  /** Spawn a blizzard ground zone (frost disc). `visual` zones come from remote
+   *  casters and never damage — only render. */
+  private spawnBlizzard(x: number, y: number, z: number, visual: boolean) {
+    if (!this.blizzardGeo)
+      this.blizzardGeo = new THREE.CylinderGeometry(
+        BLIZZARD_RADIUS,
+        BLIZZARD_RADIUS,
+        0.25,
+        24,
+        1,
+        false,
+      );
+    if (!this.blizzardMat)
+      this.blizzardMat = new THREE.MeshBasicMaterial({
+        color: 0x9fdcff,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+      });
+    const mesh = new THREE.Mesh(this.blizzardGeo, this.blizzardMat);
+    mesh.position.set(x, y + 0.15, z);
+    mesh.renderOrder = 996;
+    this.scene.add(mesh);
+    this.blizzards.push({ mesh, x, y, z, t: BLIZZARD_DUR, acc: 0, visual });
+  }
+
+  /** Build (or rebuild) the translucent barrier bubble around the player. Owns
+   *  its geo/material — disposed in clearSpellFx, not shared with templates. */
+  private ensureBarrierMesh() {
+    if (this.barrierMesh) return;
+    const geo = new THREE.SphereGeometry(1.4, 18, 14);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x66aaff,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.barrierMesh = new THREE.Mesh(geo, mat);
+    this.barrierMesh.renderOrder = 999;
+    this.scene.add(this.barrierMesh);
+  }
+
+  /** Force push: shove every living foe in front of the caster away with heavy
+   *  knockback + light damage. Foe damage routes through the same host-authority
+   *  path as everything else. */
+  private doForcePush() {
+    const fx = -Math.sin(this.playYaw);
+    const fz = -Math.cos(this.playYaw);
+    const r2 = PUSH_RADIUS * PUSH_RADIUS;
+    for (let fi = 0; fi < this.foes.length; fi++) {
+      const f = this.foes[fi];
+      if (f.state === "dead") continue;
+      const dx = f.holder.position.x - this.playPos.x;
+      const dz = f.holder.position.z - this.playPos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > r2 || d2 < 1e-4) continue;
+      const d = Math.sqrt(d2);
+      // only foes in the forward hemisphere (dot of normalized toFoe vs facing)
+      if ((dx / d) * fx + (dz / d) * fz < 0.25) continue;
+      if (this.coopIsPeer) {
+        this.onCoopHit?.({ i: fi, dmg: PUSH_DMG });
+      } else {
+        this.damageFoe(f, PUSH_DMG);
+        // stack a heavy shove on top of the hit's own knockback
+        f.kbX += (dx / d) * PUSH_FORCE;
+        f.kbZ += (dz / d) * PUSH_FORCE;
+      }
+      this.spawnHitFx(f.holder.position.x, f.holder.position.y + 1.0, f.holder.position.z, 0.4);
+    }
+  }
+
+  /** Per-frame magic upkeep: mana regen, spell cooldowns, the barrier bubble,
+   *  and blizzard zones (DoT + chill). MUST be ticked from BOTH the on-foot and
+   *  boat play paths (same invariant as updateProjectiles/updateBoltDrops). */
+  private updateMagic(dt: number) {
+    if (this.playMana < MANA_MAX)
+      this.playMana = Math.min(MANA_MAX, this.playMana + MANA_REGEN * dt);
+    for (const id of SPELL_IDS)
+      if (this.spellCds[id] > 0) this.spellCds[id] = Math.max(0, this.spellCds[id] - dt);
+    // barrier: follow the player, expire by time (or when absorbed out)
+    if (this.barrierHp > 0) {
+      this.barrierT -= dt;
+      if (this.barrierT <= 0) this.barrierHp = 0;
+    }
+    if (this.barrierMesh) {
+      if (this.barrierHp > 0) {
+        this.barrierMesh.visible = true;
+        this.barrierMesh.position.set(
+          this.playPos.x,
+          this.playPos.y + 0.95,
+          this.playPos.z,
+        );
+      } else {
+        this.barrierMesh.visible = false;
+      }
+    }
+    // blizzard zones: DoT on a 0.5s cadence + continuous chill while inside
+    if (this.blizzards.length) {
+      const r2 = BLIZZARD_RADIUS * BLIZZARD_RADIUS;
+      for (let i = this.blizzards.length - 1; i >= 0; i--) {
+        const b = this.blizzards[i];
+        b.t -= dt;
+        // slow shimmer so the zone reads as active
+        b.mesh.rotation.y += dt * 0.6;
+        if (b.t <= 0) {
+          this.scene.remove(b.mesh);
+          this.blizzards.splice(i, 1);
+          continue;
+        }
+        if (b.visual) continue; // remote caster owns the damage
+        b.acc += dt;
+        const tick = b.acc >= 0.5;
+        if (tick) b.acc -= 0.5;
+        for (let fi = 0; fi < this.foes.length; fi++) {
+          const f = this.foes[fi];
+          if (f.state === "dead") continue;
+          const dx = f.holder.position.x - b.x;
+          const dz = f.holder.position.z - b.z;
+          if (dx * dx + dz * dz > r2) continue;
+          if (Math.abs(f.holder.position.y - b.y) > 4) continue;
+          f.slowT = 0.6; // chilled while inside (and briefly after leaving)
+          if (tick) {
+            const dealt = Math.max(1, Math.round(BLIZZARD_DPS * 0.5));
+            if (this.coopIsPeer) this.onCoopHit?.({ i: fi, dmg: dealt });
+            else this.damageFoe(f, dealt);
+          }
+        }
+      }
+    }
+  }
+
+  /** Remove all live spell effects (blizzard zones + barrier) and reset mana /
+   *  cooldowns. Called on exit/respawn/dispose. */
+  private clearSpellFx(resetMana: boolean) {
+    for (const b of this.blizzards) this.scene.remove(b.mesh);
+    this.blizzards = [];
+    this.barrierHp = 0;
+    this.barrierT = 0;
+    if (this.barrierMesh) {
+      this.scene.remove(this.barrierMesh);
+      this.barrierMesh.geometry.dispose();
+      (this.barrierMesh.material as THREE.Material).dispose();
+      this.barrierMesh = null;
+    }
+    if (resetMana) {
+      this.playMana = MANA_MAX;
+      for (const id of SPELL_IDS) this.spellCds[id] = 0;
+    }
   }
 
   /** Pick + play the right attack one-shot for a foe (weapon style / boss AOE),
@@ -9625,14 +11741,15 @@ export class VoxelEngine {
       f.holder.position.z,
       mag,
     );
-    // boss enrages at half health: faster, AOE slams, brief flinch
-    if (f.isBoss && f.stage < 2 && f.hp <= f.maxHp * 0.5) {
+    // boss enrages at half health: faster, AOE slams, brief flinch. Creator
+    // foes gate how far the enrage ladder goes via maxStage (1 = never).
+    if (f.isBoss && f.maxStage >= 2 && f.stage < 2 && f.hp <= f.maxHp * 0.5) {
       f.stage = 2;
       f.flashT = 0.5;
       f.stagger = 0;
     }
     // final enrage at a quarter health: fastest wind-ups + relentless slams
-    if (f.isBoss && f.stage < 3 && f.hp <= f.maxHp * 0.25) {
+    if (f.isBoss && f.maxStage >= 3 && f.stage < 3 && f.hp <= f.maxHp * 0.25) {
       f.stage = 3;
       f.flashT = 0.5;
       f.stagger = 0;
@@ -9645,6 +11762,15 @@ export class VoxelEngine {
       f.deadT = f.animator ? 2.2 : 1.4;
       f.animator?.playOnce("Death", { hold: true, fade: 0.15 });
       if (f.aoe && this.bossRing) this.bossRing.visible = false;
+      // Creator hooks: drop the authored loot table straight into the bag and
+      // report the kill so mission progress can advance.
+      if (f.lootTable?.length && this.onLoot)
+        this.onLoot(f.lootTable.map((l) => ({ ...l })));
+      this.onFoeKilled?.({
+        name: f.name,
+        isBoss: f.isBoss,
+        customId: f.customId ?? null,
+      });
       this.emitCombat(true);
       return;
     }
@@ -9703,6 +11829,19 @@ export class VoxelEngine {
 
   private damagePlayer(amount: number) {
     if (this.playDead || this.isPlayerInvuln()) return;
+    // an active barrier soaks the blow BEFORE armor; when it breaks the
+    // remainder spills through
+    if (this.barrierHp > 0) {
+      const absorbed = Math.min(this.barrierHp, amount);
+      this.barrierHp -= absorbed;
+      amount -= absorbed;
+      this.spawnHitFx(this.playPos.x, this.playPos.y + 1.2, this.playPos.z, 0.3);
+      if (amount <= 0) {
+        this.playHurtT = 0.15;
+        this.emitCombat(true);
+        return;
+      }
+    }
     // equipped armor mitigates the blow (shared pure curve with the React HUD)
     const dealt = reduceDamageByDefense(amount, this.playArmorDef);
     this.playHealth = Math.max(0, this.playHealth - dealt);
@@ -9748,6 +11887,8 @@ export class VoxelEngine {
     this.lockTarget = null;
     this.adsActive = false;
     this.clearProjectiles();
+    // death dispels active magic and refills mana for the next attempt
+    this.clearSpellFx(true);
     this.camDistCur = this.camDist;
     // recover the avatar from a clamped Death pose back to a standing Idle
     this.playerAnimator?.forceBase("Idle");
@@ -9855,7 +11996,25 @@ export class VoxelEngine {
       ads: this.adsActive,
       ranged: this.heldRanged,
       ammo: Math.floor(this.playAmmo),
-      rangedReady: this.rangedCd <= 0 && this.playAmmo >= 1,
+      arrows: Math.floor(this.playArrows),
+      ammoKind: this.heldAmmo,
+      rangedReady:
+        this.rangedCd <= 0 &&
+        (this.heldAmmo === "arrow" ? this.playArrows >= 1 : this.playAmmo >= 1),
+      magic: this.heldMagic,
+      mana: Math.floor(this.playMana),
+      maxMana: MANA_MAX,
+      barrier: Math.max(0, Math.round(this.barrierHp)),
+      spells: Object.fromEntries(
+        SPELL_IDS.map((id) => [
+          id,
+          {
+            ready:
+              this.spellCds[id] <= 0 && this.playMana >= SPELL_DEFS[id].cost,
+            cd: this.spellCds[id],
+          },
+        ]),
+      ) as Record<SpellId, { ready: boolean; cd: number }>,
       defense: this.playArmorDef,
       allies: this.allies.map((a) => ({
         name: a.name,
@@ -10118,6 +12277,7 @@ export class VoxelEngine {
       (this.lockMarker.material as THREE.Material).dispose();
       this.lockMarker = null;
     }
+    this.clearReachMarkers();
     this.clearProjectiles();
     this.clearCoopProjectiles();
     this.projGeo?.dispose();
@@ -10129,9 +12289,27 @@ export class VoxelEngine {
     this.boltMat?.dispose();
     this.boltGeo = null;
     this.boltMat = null;
+    this.clearSpellFx(true);
+    this.arrowGeo?.dispose();
+    this.arrowMat?.dispose();
+    this.arrowGeo = null;
+    this.arrowMat = null;
+    this.blizzardGeo?.dispose();
+    this.blizzardMat?.dispose();
+    this.blizzardGeo = null;
+    this.blizzardMat = null;
+    this.fireMat?.dispose();
+    this.fireMat = null;
     for (const d of this.crossbowDisposables) d.dispose();
     this.crossbowDisposables = [];
     this.crossbowVM = null;
+    for (const d of this.bombDisposables) d.dispose();
+    this.bombDisposables = [];
+    this.bombVM = null;
+    this.bombGeo?.dispose();
+    this.bombGeo = null;
+    this.bombMat?.dispose();
+    this.bombMat = null;
     for (const d of this.armDisposables) d.dispose();
     this.armDisposables = [];
     this.heldArm = null;
@@ -10157,6 +12335,11 @@ export class VoxelEngine {
       this.audioMaster = null;
       this.noiseBuf = null;
     }
+    // visual-equipment caches (attachments themselves are detach-only clones)
+    for (const g of this.equipGeoCache.values()) g.dispose();
+    this.equipGeoCache.clear();
+    for (const m of this.equipMatCache.values()) m.dispose();
+    this.equipMatCache.clear();
     this.clearPlayerAvatar();
     this.resetRemotePlayers();
     if (this.worldGroup) this.disposeGroup(this.worldGroup);
