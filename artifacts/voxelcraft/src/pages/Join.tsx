@@ -4,6 +4,7 @@ import { joinLobbyWorld, getMe } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import {
   consumeRedirectHandoff,
+  stashAuthReturn,
   signInWithGrudge,
   GrudgeAuthError,
   type GrudgeSession,
@@ -89,6 +90,8 @@ export default function Join() {
     setPhase("signing-in");
     setError(null);
     try {
+      // Return to this invite after full-page Grudge ID login.
+      if (code) stashAuthReturn(`/join/${encodeURIComponent(code)}`);
       const session = await signInWithGrudge();
       completeSignIn(session);
     } catch (err) {

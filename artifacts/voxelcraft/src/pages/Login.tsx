@@ -5,6 +5,7 @@ import { useGame } from "@/hooks/useGame";
 import { parseWorldFile, type WorldFile } from "@/lib/worldShare";
 import {
   consumeRedirectHandoff,
+  consumeAuthReturn,
   signInWithGrudge,
   GrudgeAuthError,
   type GrudgeSession,
@@ -14,7 +15,7 @@ import RealmBackground from "@/components/RealmBackground";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
 export default function Login() {
-  const { login, loginWithGrudge } = useGame();
+  const { login, loginWithGrudge, account } = useGame();
   const [, navigate] = useLocation();
   const [shared, setShared] = useState<WorldFile | null>(null);
   const [shareState, setShareState] = useState<"idle" | "loading" | "error">(
@@ -22,6 +23,13 @@ export default function Login() {
   );
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Already signed in (stay logged in) → lobby, unless an SSO handoff is in flight.
+  useEffect(() => {
+    const q = window.location.search + window.location.hash;
+    if (/sso_token|grudge_token|access_token|launch_token/.test(q)) return;
+    if (account?.sessionToken) navigate("/lobby");
+  }, [account?.sessionToken, navigate]);
 
   // If the page was opened with a ?w=<code> share link, fetch that world so we
   // can drop the player straight into it once they sign in.
@@ -68,21 +76,32 @@ export default function Login() {
   const completeSignIn = (session: GrudgeSession) => {
     loginWithGrudge(session, shared ?? undefined);
     void provisionPlayer(session);
-    // A ?w= share link drops the player straight into that world; otherwise
-    // signed-in players land on the lobby to pick a world.
-    navigate(shared ? "/play" : "/lobby");
+    // Share link → play; else restore pre-login route (join invite, etc.) or lobby.
+    if (shared) {
+      navigate("/play");
+      return;
+    }
+    const dest = consumeAuthReturn("/lobby");
+    // Only allow same-app paths (no open redirect)
+    navigate(dest.startsWith("/") && !dest.startsWith("//") ? dest : "/lobby");
   };
 
-  // Handle the redirect (popup-blocked) handoff: if the page came back with a
-  // ?grudge_token=, exchange it and sign the player in.
+  // Handle SSO redirect handoff: sso_token / grudge_token in query or hash.
   useEffect(() => {
     let cancelled = false;
+    // If we already have tokens in the URL, show signing state immediately.
+    const q = window.location.search + window.location.hash;
+    if (/sso_token|grudge_token|access_token|launch_token/.test(q)) {
+      setSigningIn(true);
+    }
     consumeRedirectHandoff()
       .then((session) => {
         if (!cancelled && session) completeSignIn(session);
+        else if (!cancelled) setSigningIn(false);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setSigningIn(false);
           setAuthError(
             err instanceof Error ? err.message : "Sign-in failed. Try again.",
           );
@@ -98,11 +117,13 @@ export default function Login() {
     setAuthError(null);
     setSigningIn(true);
     try {
+      // Full-page redirect to id.grudge-studio.com/login (fleet best practice).
+      // Promise rejects with popup_blocked while the tab navigates away.
       const session = await signInWithGrudge();
       completeSignIn(session);
     } catch (err) {
       if (err instanceof GrudgeAuthError && err.code === "popup_blocked") {
-        // The tab is already redirecting to Grudge ID — leave the spinner up.
+        // Redirect in progress — keep "Signing in…" visible.
         return;
       }
       if (err instanceof GrudgeAuthError && err.code === "cancelled") {

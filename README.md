@@ -25,7 +25,7 @@
 | **Game Open** combat studio | [gameopen.vercel.app](https://gameopen.vercel.app) · [open.grudge-studio.com](https://open.grudge-studio.com) | [MolochDaGod/gameopen](https://github.com/MolochDaGod/gameopen) |
 | **Voxel Realms platform** (agents / provider / pack deploy) | API + tools | [MolochDaGod/voxel-realms](https://github.com/MolochDaGod/voxel-realms) |
 | **Grudge Studio** portal | [grudge-studio.com](https://grudge-studio.com) | — |
-| **Grudge ID** (SSO) | [id.grudge-studio.com](https://id.grudge-studio.com) | — |
+| **Grudge ID** (SSO) | [id.grudge-studio.com/login](https://id.grudge-studio.com/login) · [docs/AUTH_GRUDGE.md](docs/AUTH_GRUDGE.md) | — |
 | **Assets CDN (R2)** | [assets.grudge-studio.com](https://assets.grudge-studio.com) | — |
 | **AI Hub** | [ai.grudge-studio.com](https://ai.grudge-studio.com) | — |
 

@@ -65,6 +65,7 @@ import type { WorldFile } from "@/lib/worldShare";
 import {
   clearGrudgeSession,
   grudgeLogout,
+  loadGrudgeSession,
   type GrudgeSession,
 } from "@/lib/grudgeAuth";
 import { setAuthTokenGetter } from "@workspace/api-client-react";
@@ -656,6 +657,16 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setAuthTokenGetter(token ? () => token : null);
     return () => setAuthTokenGetter(null);
   }, [account?.sessionToken]);
+
+  // Stay logged in: if account blob is missing/stale but Grudge session persists,
+  // rehydrate the account once on boot (covers fleet-token handoff + hard refresh).
+  useEffect(() => {
+    if (account?.sessionToken) return;
+    const session = loadGrudgeSession();
+    if (!session?.sessionToken || session.user.id === "pending") return;
+    loginWithGrudge(session);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- boot once
+  }, []);
 
   const value = useMemo<GameContextValue>(
     () => ({

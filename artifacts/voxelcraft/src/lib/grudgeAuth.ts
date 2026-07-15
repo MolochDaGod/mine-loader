@@ -1,39 +1,52 @@
 /**
- * Grudge ID sign-in for Voxel Realms.
+ * Grudge ID sign-in for Mine-Loader / Grudox Realms.
  *
- * Players authenticate against the hosted Grudge ID page (id.grudge-studio.com,
- * backend grudge-studio.com). The flow:
- *   1. Open the hosted page in a popup (redirect fallback if blocked).
- *   2. The page signs the player in and posts back
- *        { type:"grudge-auth:success", source:"grudge-id", token, user }
- *      where `token` is a single-use *launch token* minted for our origin.
- *   3. We exchange the launch token for a durable *session token* at
- *        POST grudge-studio.com/api/auth/session/exchange { token }
- *      and (optionally) re-fetch the canonical profile from /api/auth/me.
- *   4. The session token is the credential we send to our own API (as a bearer)
- *      so the server can identify the player.
+ * Fleet best practices (aligned with open.grudge-studio.com + GRUDGE_AUTH_CONNECT):
+ *  1. Full-page redirect to id.grudge-studio.com/**login** (not popup-first).
+ *  2. Dual-write return params: redirect_uri, redirect, return, return_to, origin, app.
+ *  3. Prefer **sso_token** (full session JWT) over short **grudge_token** launch tokens.
+ *  4. Read tokens from query **and** hash; strip after capture.
+ *  5. Bearer-only identity (no custom CORS-triggering headers on game APIs).
+ *  6. Persist under app key + fleet fleet token keys (stay logged in).
  *
- * NOTE (assumption to confirm on a real sign-in): we read the session token out
- * of the exchange response body (field-name tolerant) and send it via the
- * `X-Session-Token` / `Authorization: Bearer` headers. Grudge advertises both
- * headers in its CORS allow-list, so header-based session tokens are supported.
+ * Hash-router note: return_uri is origin-only (`https://mine-loader.vercel.app/`).
+ * The intended in-app route (`#/join/...`, `#/lobby`) is stashed in sessionStorage
+ * before redirect and restored after handoff.
  */
 
 const GRUDGE_ID_URL = (
-  import.meta.env.VITE_GRUDGE_ID_URL ?? "https://id.grudge-studio.com/"
-).toString();
-const GRUDGE_API_BASE = (
-  import.meta.env.VITE_GRUDGE_API_BASE ?? "https://grudge-studio.com"
+  import.meta.env.VITE_GRUDGE_ID_URL ?? "https://id.grudge-studio.com"
 )
   .toString()
   .replace(/\/+$/, "");
 
-const GRUDGE_ID_ORIGIN = new URL(GRUDGE_ID_URL).origin;
+/**
+ * Session exchange /me hosts — Railway gameData first (fleet SSOT).
+ * Avoid deprecated api.grudge-studio.com for new flows.
+ */
+const GRUDGE_API_FALLBACKS: string[] = [
+  (
+    import.meta.env.VITE_GRUDGE_API_BASE ??
+    "https://grudge-api-production-0d46.up.railway.app"
+  )
+    .toString()
+    .replace(/\/+$/, ""),
+  "https://id.grudge-studio.com",
+  "https://grudge-builder-production.up.railway.app",
+].filter((v, i, a) => v && a.indexOf(v) === i);
+
+const APP_ID = "mine-loader";
 const STORAGE_KEY = "voxelrealms.grudge";
-/** Query param the hosted page appends on the redirect (non-popup) handoff. */
-const REDIRECT_TOKEN_PARAM = "grudge_token";
-/** Give the popup handshake a generous window before giving up. */
-const HANDOFF_TIMEOUT_MS = 5 * 60_000;
+/** Where to send the player after login (hash path, e.g. /lobby or /join/abc). */
+const AUTH_RETURN_KEY = "voxelrealms.authReturn";
+/** Fleet JWT keys — write all, read any (matches grudge-game-bootstrap / Open). */
+const FLEET_TOKEN_KEYS = [
+  "grudge_auth_token",
+  "grudge_session_token",
+  "grudge.token",
+  "sso_token",
+  "grudge_token",
+] as const;
 
 export interface GrudgeUser {
   id: string;
@@ -47,7 +60,7 @@ export interface GrudgeUser {
 
 export interface GrudgeSession {
   user: GrudgeUser;
-  /** Durable session token; may be null if the exchange returned only a cookie. */
+  /** Durable session JWT for Bearer API calls. */
   sessionToken: string | null;
 }
 
@@ -79,14 +92,19 @@ function normalizeUser(raw: unknown): GrudgeUser | null {
     (root.user as Record<string, unknown> | undefined) ??
     (root.account as Record<string, unknown> | undefined) ??
     root;
-  const id = str(c.id) ?? str(c.userId) ?? str(c.sub);
+  const id =
+    str(c.id) ??
+    str(c.userId) ??
+    str(c.sub) ??
+    str(c.grudgeId) ??
+    str(c.grudge_id);
   if (!id) return null;
   return {
     id,
     username: str(c.username) ?? null,
     displayName:
       str(c.displayName) ?? str(c.username) ?? str(c.grudgeId) ?? id,
-    grudgeId: str(c.grudgeId) ?? null,
+    grudgeId: str(c.grudgeId) ?? str(c.grudge_id) ?? null,
     role: str(c.role) ?? null,
     needsProfile: c.needsProfile === true,
     isNew: c.isNew === true,
@@ -100,10 +118,11 @@ function detectSessionToken(raw: unknown): string | null {
   const nested = (d.session as Record<string, unknown> | undefined) ?? undefined;
   const candidates = [
     d.sessionToken,
+    d.sso_token,
     d.token,
+    d.access_token,
     d.accessToken,
     d.sid,
-    d.session,
     nested?.token,
     nested?.id,
   ];
@@ -114,26 +133,81 @@ function detectSessionToken(raw: unknown): string | null {
   return null;
 }
 
+/** JWT-ish with three segments and reasonable length (session vs short launch). */
+function looksLikeSessionJwt(token: string): boolean {
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  if (token.length < 80) return false;
+  try {
+    const json = atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"));
+    const payload = JSON.parse(json) as { exp?: number };
+    if (payload.exp && Date.now() / 1000 >= payload.exp - 30) return false;
+    return true;
+  } catch {
+    return token.length >= 80;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
 
+function writeFleetTokens(token: string | null): void {
+  try {
+    if (!token) {
+      for (const k of FLEET_TOKEN_KEYS) {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+      }
+      return;
+    }
+    for (const k of FLEET_TOKEN_KEYS) localStorage.setItem(k, token);
+  } catch {
+    /* private mode */
+  }
+}
+
 export function loadGrudgeSession(): GrudgeSession | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<GrudgeSession>;
-    const user = normalizeUser(parsed.user);
-    if (!user) return null;
-    return { user, sessionToken: str(parsed.sessionToken ?? undefined) ?? null };
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GrudgeSession>;
+      const user = normalizeUser(parsed.user);
+      if (user) {
+        const sessionToken =
+          str(parsed.sessionToken ?? undefined) ??
+          FLEET_TOKEN_KEYS.map((k) => localStorage.getItem(k)).find(Boolean) ??
+          null;
+        return { user, sessionToken };
+      }
+    }
+    // Fleet-only residual token (e.g. returned from Open) — no full session blob yet
+    for (const k of FLEET_TOKEN_KEYS) {
+      const t = localStorage.getItem(k) || sessionStorage.getItem(k);
+      if (t && looksLikeSessionJwt(t)) {
+        return {
+          user: { id: "pending", displayName: "Grudge Player" },
+          sessionToken: t,
+        };
+      }
+    }
   } catch {
-    return null;
+    /* */
   }
+  return null;
 }
 
 export function saveGrudgeSession(session: GrudgeSession): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    writeFleetTokens(session.sessionToken);
+    if (session.user.grudgeId) {
+      localStorage.setItem("grudge_id", session.user.grudgeId);
+      localStorage.setItem("grudge_account_id", session.user.grudgeId);
+    }
+    if (session.user.username) {
+      localStorage.setItem("grudge_username", session.user.username);
+    }
   } catch {
     /* ignore quota / private-mode failures */
   }
@@ -142,9 +216,85 @@ export function saveGrudgeSession(session: GrudgeSession): void {
 export function clearGrudgeSession(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    writeFleetTokens(null);
+    localStorage.removeItem("grudge_id");
+    localStorage.removeItem("grudge_account_id");
+    localStorage.removeItem("grudge_username");
+    sessionStorage.removeItem(AUTH_RETURN_KEY);
   } catch {
     /* ignore */
   }
+}
+
+// ---------------------------------------------------------------------------
+// Return-path stash (hash SPA)
+// ---------------------------------------------------------------------------
+
+/** Stash in-app hash route before leaving for Grudge ID. */
+export function stashAuthReturn(path?: string): void {
+  try {
+    const raw =
+      path ??
+      (typeof window !== "undefined"
+        ? window.location.hash.replace(/^#/, "") || "/"
+        : "/");
+    let clean = raw.startsWith("/") ? raw : `/${raw}`;
+    // Login root must not loop back to the sign-in card after SSO
+    if (clean === "/" || clean === "") clean = "/lobby";
+    sessionStorage.setItem(AUTH_RETURN_KEY, clean);
+  } catch {
+    /* */
+  }
+}
+
+/** Consume stashed route after handoff (defaults to /lobby). */
+export function consumeAuthReturn(fallback = "/lobby"): string {
+  try {
+    const v = sessionStorage.getItem(AUTH_RETURN_KEY);
+    sessionStorage.removeItem(AUTH_RETURN_KEY);
+    if (v && v.startsWith("/") && !v.startsWith("//") && v !== "/") return v;
+  } catch {
+    /* */
+  }
+  return fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Login URL + redirect
+// ---------------------------------------------------------------------------
+
+/**
+ * Canonical Grudge ID login URL.
+ * Always /login — sso-check is 404 on id-gateway.
+ * Dual-writes every return alias the gateway / auth-page accept.
+ */
+export function buildGrudgeLoginUrl(returnTo?: string): string {
+  const origin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "https://mine-loader.vercel.app";
+  // Origin-only return so ID can append ?sso_token= without breaking hash routes
+  const redirect = returnTo || `${origin}/`;
+  const q = new URLSearchParams({
+    redirect_uri: redirect,
+    redirect,
+    return: redirect,
+    return_to: redirect,
+    origin,
+    app: APP_ID,
+  });
+  return `${GRUDGE_ID_URL}/login?${q.toString()}`;
+}
+
+/** Navigate the whole tab to Grudge ID (canonical fleet path). */
+export function redirectToGrudge(returnTo?: string): void {
+  // Preserve an explicit stash (e.g. Join set `/join/<code>`) before defaulting.
+  try {
+    if (!sessionStorage.getItem(AUTH_RETURN_KEY)) stashAuthReturn();
+  } catch {
+    stashAuthReturn();
+  }
+  window.location.assign(buildGrudgeLoginUrl(returnTo));
 }
 
 // ---------------------------------------------------------------------------
@@ -152,115 +302,176 @@ export function clearGrudgeSession(): void {
 // ---------------------------------------------------------------------------
 
 function authHeaders(token: string | null): Record<string, string> {
-  const headers: Record<string, string> = { accept: "application/json" };
-  if (token) {
-    headers["x-session-token"] = token;
-    headers["authorization"] = `Bearer ${token}`;
-  }
+  const headers: Record<string, string> = { Accept: "application/json" };
+  // Bearer only — custom headers (x-session-token) trigger CORS preflight that
+  // some Railway origins do not allow from mine-loader.vercel.app.
+  if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
 
-/** Exchange a single-use launch token for a durable session token. */
+/** POST launch-token exchange / bridge across fleet auth hosts. */
 async function exchangeLaunchToken(launchToken: string): Promise<string | null> {
-  let res: Response;
-  try {
-    res = await fetch(`${GRUDGE_API_BASE}/api/auth/session/exchange`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ token: launchToken }),
-    });
-  } catch (err) {
-    throw new GrudgeAuthError(
-      `Could not reach Grudge ID: ${(err as Error).message}`,
-      "exchange_failed",
-    );
+  const audience =
+    typeof window !== "undefined" ? window.location.origin : "";
+  const bodies = [
+    JSON.stringify({ token: launchToken, audience }),
+    JSON.stringify({ launchToken, audience }),
+    JSON.stringify({ grudge_token: launchToken, audience }),
+    JSON.stringify({ token: launchToken }),
+  ];
+  const paths = ["/api/auth/session/exchange", "/api/auth/grudge-bridge"];
+
+  for (const base of GRUDGE_API_FALLBACKS) {
+    for (const path of paths) {
+      for (const body of bodies) {
+        try {
+          const res = await fetch(`${base}${path}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            credentials: "include",
+            body,
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!res.ok) continue;
+          const json = await res.json().catch(() => null);
+          const token = detectSessionToken(json);
+          if (token) return token;
+        } catch {
+          /* try next */
+        }
+      }
+    }
   }
-  if (!res.ok) {
+  return null;
+}
+
+/** Fetch the canonical profile for a session token (best effort). */
+async function fetchMe(token: string | null): Promise<GrudgeUser | null> {
+  if (!token) return null;
+  for (const base of GRUDGE_API_FALLBACKS) {
+    try {
+      const res = await fetch(`${base}/api/auth/me`, {
+        method: "GET",
+        headers: authHeaders(token),
+        credentials: "include",
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) continue;
+      const user = normalizeUser(await res.json().catch(() => null));
+      if (user) return user;
+    } catch {
+      /* try next host */
+    }
+  }
+  return null;
+}
+
+/** Best-effort logout on the Grudge backend. */
+export async function grudgeLogout(token: string | null): Promise<void> {
+  for (const base of GRUDGE_API_FALLBACKS) {
+    try {
+      await fetch(`${base}/api/auth/logout`, {
+        method: "POST",
+        headers: authHeaders(token),
+        credentials: "include",
+        signal: AbortSignal.timeout(5000),
+      });
+      return;
+    } catch {
+      /* try next */
+    }
+  }
+}
+
+/**
+ * Resolve a handoff token into a durable session.
+ * Session JWTs (sso_token) are used directly; launch tokens are exchanged.
+ */
+async function completeHandoff(
+  token: string,
+  handoffUser: GrudgeUser | null,
+  preferAsSession: boolean,
+): Promise<GrudgeSession> {
+  let sessionToken: string | null = null;
+
+  if (preferAsSession || looksLikeSessionJwt(token)) {
+    sessionToken = token;
+  } else {
+    sessionToken = await exchangeLaunchToken(token);
+    if (!sessionToken) {
+      // Last resort: some gateways already mint a usable JWT as grudge_token
+      if (looksLikeSessionJwt(token)) sessionToken = token;
+    }
+  }
+
+  if (!sessionToken) {
     throw new GrudgeAuthError(
       "Grudge ID rejected the sign-in token. Please try again.",
       "exchange_failed",
     );
   }
-  const body = await res.json().catch(() => null);
-  return detectSessionToken(body);
-}
 
-/** Fetch the canonical profile for a session token (best effort). */
-async function fetchMe(token: string | null): Promise<GrudgeUser | null> {
-  try {
-    const res = await fetch(`${GRUDGE_API_BASE}/api/auth/me`, {
-      method: "GET",
-      headers: authHeaders(token),
-      credentials: "include",
-    });
-    if (!res.ok) return null;
-    return normalizeUser(await res.json().catch(() => null));
-  } catch {
-    return null;
-  }
-}
-
-/** Best-effort logout on the Grudge backend. */
-export async function grudgeLogout(token: string | null): Promise<void> {
-  try {
-    await fetch(`${GRUDGE_API_BASE}/api/auth/logout`, {
-      method: "POST",
-      headers: authHeaders(token),
-      credentials: "include",
-    });
-  } catch {
-    /* ignore — local session is cleared regardless */
-  }
-}
-
-/** Turn a launch token + handoff user into a durable GrudgeSession. */
-async function completeHandoff(
-  launchToken: string,
-  handoffUser: GrudgeUser | null,
-): Promise<GrudgeSession> {
-  const sessionToken = await exchangeLaunchToken(launchToken);
   const me = await fetchMe(sessionToken);
-  const user = me ?? handoffUser;
-  if (!user) {
+  let user = me ?? handoffUser;
+
+  // Decode JWT claims if profile endpoints are down
+  if (!user || user.id === "pending") {
+    try {
+      const part = sessionToken.split(".")[1];
+      const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+      const payload = JSON.parse(json) as Record<string, unknown>;
+      user = normalizeUser(payload) ?? user;
+    } catch {
+      /* */
+    }
+  }
+
+  if (!user || user.id === "pending") {
     throw new GrudgeAuthError(
       "Signed in, but Grudge ID did not return a profile.",
       "exchange_failed",
     );
   }
+
   const session: GrudgeSession = { user, sessionToken };
   saveGrudgeSession(session);
   return session;
 }
 
 // ---------------------------------------------------------------------------
-// Popup + redirect entry points
+// Popup (optional) + full-page entry points
 // ---------------------------------------------------------------------------
 
-function grudgeUrl(returnTo: string): string {
-  const url = new URL(GRUDGE_ID_URL);
-  url.searchParams.set("origin", window.location.origin);
-  url.searchParams.set("redirect", returnTo);
-  url.searchParams.set("returnTo", returnTo);
-  return url.toString();
-}
-
-/** Navigate the whole tab to Grudge ID (used when the popup is blocked). */
-export function redirectToGrudge(returnTo: string = window.location.href): void {
-  window.location.assign(grudgeUrl(returnTo));
+/**
+ * Canonical sign-in: full-page redirect to Grudge ID.
+ * Promise rejects with `popup_blocked` so UI can keep the "Signing in…" state
+ * while the tab navigates (same code path as the old popup-blocked fallback).
+ *
+ * Popup-first is unreliable with hash routers and when the ID page does a
+ * full redirect handoff instead of postMessage.
+ */
+export function signInWithGrudge(): Promise<GrudgeSession> {
+  redirectToGrudge(`${window.location.origin}/`);
+  return Promise.reject(
+    new GrudgeAuthError("Redirecting to Grudge ID…", "popup_blocked"),
+  );
 }
 
 /**
- * Open the Grudge ID popup and resolve once the player has signed in. Falls back
- * to a full-page redirect when the popup is blocked (the returned promise then
- * never resolves because the tab navigates away).
+ * Optional popup attempt (e.g. embedded host). Prefer {@link signInWithGrudge}.
+ * Listens for legacy `grudge-auth:success` postMessage; falls back to redirect.
  */
-export function signInWithGrudge(): Promise<GrudgeSession> {
+export function signInWithGrudgePopup(): Promise<GrudgeSession> {
   return new Promise<GrudgeSession>((resolve, reject) => {
     const features = "width=480,height=760,menubar=no,toolbar=no,location=no";
-    const popup = window.open(grudgeUrl(window.location.href), "grudge-id", features);
+    stashAuthReturn();
+    const url = buildGrudgeLoginUrl(`${window.location.origin}/`);
+    const popup = window.open(url, "grudge-id", features);
     if (!popup) {
-      redirectToGrudge();
+      redirectToGrudge(`${window.location.origin}/`);
       reject(
         new GrudgeAuthError(
           "Popup was blocked — redirecting to Grudge ID…",
@@ -271,17 +482,22 @@ export function signInWithGrudge(): Promise<GrudgeSession> {
     }
 
     let settled = false;
+    const idOrigin = GRUDGE_ID_URL;
     const cleanup = () => {
       window.removeEventListener("message", onMessage);
       window.clearInterval(closedTimer);
       window.clearTimeout(timeoutTimer);
     };
-    const succeed = async (launchToken: string, handoffUser: GrudgeUser | null) => {
+    const succeed = async (
+      handoffToken: string,
+      handoffUser: GrudgeUser | null,
+      asSession: boolean,
+    ) => {
       if (settled) return;
       settled = true;
       cleanup();
       try {
-        resolve(await completeHandoff(launchToken, handoffUser));
+        resolve(await completeHandoff(handoffToken, handoffUser, asSession));
       } catch (err) {
         reject(
           err instanceof GrudgeAuthError
@@ -304,23 +520,62 @@ export function signInWithGrudge(): Promise<GrudgeSession> {
     };
 
     const onMessage = (ev: MessageEvent) => {
-      if (ev.origin !== GRUDGE_ID_ORIGIN) return;
-      const data = ev.data as Record<string, unknown> | null;
-      if (!data || data.type !== "grudge-auth:success") return;
-      const launchToken = str(data.token);
-      if (!launchToken) {
-        fail(new GrudgeAuthError("Grudge ID handoff was missing a token.", "unknown"));
+      if (ev.origin !== idOrigin && !ev.origin.endsWith("grudge-studio.com")) {
         return;
       }
-      void succeed(launchToken, normalizeUser(data.user));
+      const data = ev.data as Record<string, unknown> | null;
+      if (!data) return;
+      // Legacy popup success
+      if (data.type === "grudge-auth:success") {
+        const launchToken = str(data.token) ?? str(data.sso_token);
+        if (!launchToken) {
+          fail(
+            new GrudgeAuthError(
+              "Grudge ID handoff was missing a token.",
+              "unknown",
+            ),
+          );
+          return;
+        }
+        void succeed(
+          launchToken,
+          normalizeUser(data.user),
+          !!str(data.sso_token) || looksLikeSessionJwt(launchToken),
+        );
+      }
     };
     window.addEventListener("message", onMessage);
 
+    // If the ID page redirects the popup to our origin with tokens, detect URL
+    // and complete handoff from the opener (best-effort).
     const closedTimer = window.setInterval(() => {
-      if (popup.closed && !settled) {
-        fail(new GrudgeAuthError("Sign-in was cancelled.", "cancelled"));
+      try {
+        if (popup.closed && !settled) {
+          // User may have finished via redirect in popup — try main-window handoff
+          // won't have tokens. Treat as cancel; full-page is preferred path.
+          fail(new GrudgeAuthError("Sign-in was cancelled.", "cancelled"));
+          return;
+        }
+        // Cross-origin until return — access may throw
+        const href = popup.location.href;
+        if (href.startsWith(window.location.origin)) {
+          const u = new URL(href);
+          const sso =
+            u.searchParams.get("sso_token") ||
+            u.searchParams.get("token") ||
+            u.searchParams.get("access_token");
+          const launch =
+            u.searchParams.get("grudge_token") ||
+            u.searchParams.get("launch_token");
+          const t = sso || launch;
+          if (t) {
+            void succeed(t, null, !!sso);
+          }
+        }
+      } catch {
+        /* still on ID origin */
       }
-    }, 500);
+    }, 400);
 
     const timeoutTimer = window.setTimeout(() => {
       fail(new GrudgeAuthError("Sign-in timed out.", "timeout"));
@@ -329,27 +584,166 @@ export function signInWithGrudge(): Promise<GrudgeSession> {
       } catch {
         /* ignore */
       }
-    }, HANDOFF_TIMEOUT_MS);
+    }, 5 * 60_000);
   });
 }
 
+// ---------------------------------------------------------------------------
+// Redirect handoff capture (boot path)
+// ---------------------------------------------------------------------------
+
+function paramFromSearchOrHash(name: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const url = new URL(window.location.href);
+    const q = url.searchParams.get(name);
+    if (q) return q;
+
+    if (url.hash && url.hash.length > 1) {
+      const raw = url.hash.replace(/^#/, "");
+      // #/path?sso_token=… (token stuffed into hash path query)
+      if (raw.includes("?")) {
+        const qs = raw.slice(raw.indexOf("?") + 1);
+        const hp = new URLSearchParams(qs);
+        const v = hp.get(name);
+        if (v) return v;
+      }
+      // #sso_token=…&grudge_token=… (fleet preferred fragment handoff)
+      if (!raw.startsWith("/")) {
+        const hp = new URLSearchParams(raw);
+        const v = hp.get(name);
+        if (v) return v;
+      }
+    }
+  } catch {
+    /* */
+  }
+  return null;
+}
+
+function cleanHandoffParamsFromUrl(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    const keys = [
+      "grudge_token",
+      "launch_token",
+      "sso_token",
+      "token",
+      "access_token",
+      "jwt",
+      "grudge_id",
+      "grudgeId",
+      "username",
+      "grudge_username",
+      "provider",
+      "error",
+      "characterId",
+      "character_id",
+    ];
+    for (const k of keys) url.searchParams.delete(k);
+
+    if (url.hash && url.hash.length > 1) {
+      const raw = url.hash.replace(/^#/, "");
+      if (raw.includes("?")) {
+        const [pathPart, qs = ""] = raw.split("?");
+        const hp = new URLSearchParams(qs);
+        let changed = false;
+        for (const k of keys) {
+          if (hp.has(k)) {
+            hp.delete(k);
+            changed = true;
+          }
+        }
+        if (changed) {
+          const next = hp.toString();
+          url.hash = next ? `${pathPart}?${next}` : pathPart;
+        }
+      } else if (!raw.startsWith("/")) {
+        const hp = new URLSearchParams(raw);
+        let changed = false;
+        for (const k of keys) {
+          if (hp.has(k)) {
+            hp.delete(k);
+            changed = true;
+          }
+        }
+        if (changed) url.hash = hp.toString() || "";
+      }
+    }
+
+    const q = url.searchParams.toString();
+    window.history.replaceState(
+      {},
+      "",
+      url.pathname + (q ? `?${q}` : "") + (url.hash || ""),
+    );
+  } catch {
+    /* */
+  }
+}
+
 /**
- * If the page was loaded with a `?grudge_token=` redirect handoff, exchange it
- * and return the session. Strips the param from the URL on success/failure so a
- * refresh doesn't replay a now-consumed token. Returns null when not present.
+ * If the page was loaded with an SSO / launch handoff, exchange if needed and
+ * return the session. Strips tokens from the URL. Returns null when not present.
  */
 export async function consumeRedirectHandoff(): Promise<GrudgeSession | null> {
-  const params = new URLSearchParams(window.location.search);
-  const launchToken = str(params.get(REDIRECT_TOKEN_PARAM) ?? undefined);
-  if (!launchToken) return null;
+  const sso =
+    paramFromSearchOrHash("sso_token") ||
+    paramFromSearchOrHash("token") ||
+    paramFromSearchOrHash("access_token") ||
+    paramFromSearchOrHash("jwt");
+  const launch =
+    paramFromSearchOrHash("grudge_token") ||
+    paramFromSearchOrHash("launch_token");
 
-  params.delete(REDIRECT_TOKEN_PARAM);
-  const cleanedSearch = params.toString();
-  const cleanedUrl =
-    window.location.pathname +
-    (cleanedSearch ? `?${cleanedSearch}` : "") +
-    window.location.hash;
-  window.history.replaceState(null, "", cleanedUrl);
+  if (!sso && !launch) return null;
 
-  return completeHandoff(launchToken, null);
+  // Prefer full session JWT
+  const handoffToken = sso && sso.length > 20 ? sso : launch!;
+  const preferAsSession = !!(sso && sso.length > 20);
+
+  // Capture optional user hints before strip
+  const grudgeId =
+    paramFromSearchOrHash("grudge_id") || paramFromSearchOrHash("grudgeId");
+  const username =
+    paramFromSearchOrHash("username") ||
+    paramFromSearchOrHash("grudge_username");
+  const handoffUser: GrudgeUser | null = grudgeId
+    ? {
+        id: grudgeId,
+        grudgeId,
+        username: username ?? null,
+        displayName: username ?? grudgeId,
+      }
+    : null;
+
+  cleanHandoffParamsFromUrl();
+
+  return completeHandoff(handoffToken, handoffUser, preferAsSession);
+}
+
+/**
+ * Boot helper: consume URL handoff OR restore persisted session (refresh me).
+ */
+export async function initGrudgeAuth(): Promise<GrudgeSession | null> {
+  try {
+    const fromUrl = await consumeRedirectHandoff();
+    if (fromUrl) return fromUrl;
+  } catch (err) {
+    console.warn("[grudgeAuth] handoff failed", err);
+  }
+
+  const cached = loadGrudgeSession();
+  if (!cached?.sessionToken) return cached;
+
+  // Revalidate profile in background shape — if me fails, keep cached session
+  const me = await fetchMe(cached.sessionToken);
+  if (me) {
+    const next = { user: me, sessionToken: cached.sessionToken };
+    saveGrudgeSession(next);
+    return next;
+  }
+  if (cached.user.id === "pending") return null;
+  return cached;
 }

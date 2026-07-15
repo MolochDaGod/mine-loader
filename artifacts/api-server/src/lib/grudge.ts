@@ -11,8 +11,10 @@
  * from the same player doesn't hammer the Grudge backend.
  */
 
+/** Fleet SSOT: Railway gameData for /api/auth/me (not deprecated api.grudge-studio.com). */
 const GRUDGE_API_BASE = (
-  process.env.GRUDGE_API_BASE ?? "https://grudge-studio.com"
+  process.env.GRUDGE_API_BASE ??
+  "https://grudge-api-production-0d46.up.railway.app"
 ).replace(/\/+$/, "");
 
 /** How long a successful verification is trusted before we re-check. */
