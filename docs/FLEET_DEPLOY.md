@@ -10,8 +10,9 @@ This doc is the **Grudge Studio fleet** path:
 | **Edge domain** | **Cloudflare Worker** | `mine.grudge-studio.com` → Vercel |
 | **Optional assets** | **R2** | `OBJECT_STORAGE_PUBLIC_URL` for block icons |
 
-**Do not use Replit Publish** for production. Local source of truth:  
-`D:\GitHub\minegrudge\Mine-Loader` (also mirrored under `F:\GitHub\voxgrudge\Mine-Loader`).
+**Do not use Replit Publish** for production.  
+**Git source of truth:** [github.com/MolochDaGod/mine-loader](https://github.com/MolochDaGod/mine-loader) · branch **`main` only**.  
+Overview + fleet links: root [README.md](../README.md).
 
 ---
 
@@ -35,7 +36,7 @@ Same pattern as `open.grudge-studio.com` → gameopen.
 ## 0. Package a local release zip (optional)
 
 ```bash
-cd D:\GitHub\minegrudge\Mine-Loader
+# from repo root
 node scripts/package-local-release.mjs
 # → dist-release/mine-loader-YYYYMMDD.zip
 ```
@@ -47,15 +48,12 @@ Extract on any machine and continue from step 1.
 ## 1. GitHub (source of truth off Replit)
 
 ```bash
-cd D:\GitHub\minegrudge\Mine-Loader
-# One-time: create private repo + push (requires gh auth)
-gh repo create MolochDaGod/mine-loader --private --source=. --remote=github --push
-# or if repo exists:
-git remote add github https://github.com/MolochDaGod/mine-loader.git
-git push -u github main
+git clone https://github.com/MolochDaGod/mine-loader.git
+cd mine-loader
+git checkout main
+git pull --rebase origin main
+# deploy only from origin/main — no long-lived side branches on production
 ```
-
-Keep Replit remotes if you want, but **deploy only from `github`**.
 
 ---
 
@@ -242,5 +240,15 @@ Point browser at `http://localhost:5173`. Proxy `/api` via Vite if needed, or hi
 
 ## 9. Related
 
-- [SELF_HOSTING.md](../SELF_HOSTING.md) — single-VPS Docker Compose  
-- gameopen [VOXEL_CANONICAL.md](https://github.com/MolochDaGod/gameopen/blob/main/docs/VOXEL_CANONICAL.md) — block id contract  
+| Resource | Link |
+|----------|------|
+| README (fleet links) | [README.md](../README.md) |
+| Self-host Docker | [SELF_HOSTING.md](../SELF_HOSTING.md) |
+| Block id contract | [gameopen VOXEL_CANONICAL.md](https://github.com/MolochDaGod/gameopen/blob/main/docs/VOXEL_CANONICAL.md) |
+| VoxGrudge open world | [voxgrudge.vercel.app](https://voxgrudge.vercel.app) · [repo](https://github.com/MolochDaGod/voxgrudge) |
+| Game Open | [open.grudge-studio.com](https://open.grudge-studio.com) · [repo](https://github.com/MolochDaGod/gameopen) |
+| Voxel Realms agents platform | [MolochDaGod/voxel-realms](https://github.com/MolochDaGod/voxel-realms) |
+| Grudge ID | [id.grudge-studio.com](https://id.grudge-studio.com) |
+| Assets CDN | [assets.grudge-studio.com](https://assets.grudge-studio.com) |
+| Studio portal | [grudge-studio.com](https://grudge-studio.com) |
+

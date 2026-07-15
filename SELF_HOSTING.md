@@ -3,7 +3,7 @@
 This runs the whole game on a single Linux server you control — no Replit
 deployment involved. The Replit setup is untouched; everything here is additive.
 
-> **Grudge fleet (Vercel + Railway + Cloudflare):** see **[docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md)** — preferred production path for `mine.grudge-studio.com`.
+> **Grudge fleet (Vercel + Railway + Cloudflare):** see **[README.md](README.md)** and **[docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md)** — preferred production path for [`mine.grudge-studio.com`](https://mine.grudge-studio.com).
 
 ## What runs
 
@@ -168,7 +168,7 @@ sudo systemctl reload caddy
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | db | yes (compose) | `voxel` / — / `voxel` |
 | `NODE_ENV` | app | no | `production` |
 | `LOG_LEVEL` | app | no | `info` |
-| `GRUDGE_API_BASE` | app | no | `https://grudge-studio.com` |
+| `GRUDGE_API_BASE` | app | no | `https://id.grudge-studio.com` |
 | `OBJECT_STORAGE_PUBLIC_URL` | app | no | _(bundled icons)_ |
 
 Grudge ID sign-in talks to the external `GRUDGE_API_BASE` host — there is nothing

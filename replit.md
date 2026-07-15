@@ -2,6 +2,10 @@
 
 A Minecraft-style THREE.js voxel world wrapped in a full game UI: procedural terrain (biomes, caves, a negative-Y underground realm with lava & dungeons), AI villager NPCs, quests, 5×5 grid crafting with blueprint discovery, melee + ranged combat with PvP & parties, a World Editor + first-person Play mode, an in-game Creator (custom foes/bosses/missions/movement), P2P co-op AND a persistent multiplayer lobby, and a 250-block production Codex. A **Grudge Studio** title; players sign in with **Grudge ID**.
 
+> **Start here for fleet deploys & links:** [README.md](README.md) · [docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md)  
+> **Play:** [mine.grudge-studio.com](https://mine.grudge-studio.com) · [mine-loader.vercel.app](https://mine-loader.vercel.app)  
+> **Origin:** [github.com/MolochDaGod/mine-loader](https://github.com/MolochDaGod/mine-loader) (`main` only)
+
 **This file is the map for reviewing, debugging, and shipping.** Scan §1–§3 before touching anything, then read the §4/§5 entry for the system you're changing. Deep per-system detail lives in `.agents/memory/` — this file points, it doesn't duplicate.
 
 ---
