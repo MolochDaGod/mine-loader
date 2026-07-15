@@ -10,6 +10,10 @@
       "destination": "https://mine-loader-api-production.up.railway.app/api/:path*"
     },
     {
+      "source": "/favicon.ico",
+      "destination": "/favicon.png"
+    },
+    {
       "source": "/((?!assets/|favicon|robots|opengraph|apple-touch|loading|.*\\..*).*)",
       "destination": "/index.html"
     }
