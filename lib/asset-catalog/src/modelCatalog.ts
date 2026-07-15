@@ -121,6 +121,8 @@ export const PROPS: ModelDef[] = [
   { key: "lantern", kind: "prop", format: "fbx", dir: "props", file: "Lantern_1.fbx", targetHeight: 2.2 },
   { key: "boat", kind: "prop", format: "fbx", dir: "props", file: "Boat.fbx", targetHeight: 4 },
   { key: "rowboat", kind: "prop", format: "fbx", dir: "props", file: "Rowboat.fbx", targetHeight: 1.6 },
+  // Naval cannon (voxgrudge creatures/cannon.glb) — deck mount + E-fire + craftable
+  { key: "cannon", kind: "prop", format: "glb", dir: "creatures", file: "cannon.glb", targetHeight: 1.35 },
   // converted from a Blockbench .bbmodel via .local/convert_bbmodel.mjs (textures
   // baked into the GLB); deployed above the player in Play mode (P to glide).
   { key: "parachute", kind: "prop", format: "glb", dir: "props", file: "parachute.glb", targetHeight: 4.2 },

@@ -73,7 +73,7 @@ export const ACTION_DEFS: ActionDef[] = [
   { id: "spellHeal", label: "Cast Heal", group: "Magic", hint: "Restore your own health" },
   { id: "spellBarrier", label: "Cast Barrier", group: "Magic", hint: "Raise a shield that absorbs incoming damage" },
   { id: "spellPush", label: "Force Push", group: "Magic", hint: "Blast foes in front of you away" },
-  { id: "interact", label: "Interact", group: "Interaction", hint: "Open chests, use forges, board boats" },
+  { id: "interact", label: "Interact", group: "Interaction", hint: "Open chests, use forges, fire cannons, board boats" },
   { id: "camera", label: "Toggle Camera", group: "Interaction", hint: "First / third-person view" },
   { id: "parachute", label: "Parachute", group: "Interaction", hint: "Deploy / cut away while falling" },
   { id: "hotbar1", label: "Hotbar Slot 1", group: "Hotbar" },

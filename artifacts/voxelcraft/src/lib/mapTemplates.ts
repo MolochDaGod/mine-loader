@@ -138,6 +138,9 @@ function buildStarterVillage(): WorldFile {
     prop("palm", at(112, 76), -0.6),
     prop("rock3", at(78, 78), 1.2),
     prop("rock11", at(114, 52), 0.3),
+    // Naval cannon on the lakeshore — Press E to fire (cannon.glb)
+    prop("cannon", at(82, 56), Math.PI * 0.75),
+    prop("rowboat", at(86, 58), 0.2),
   ];
 
   const scene: SceneDoc = {

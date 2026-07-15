@@ -24,7 +24,7 @@ export type ItemKind =
 /** Trap behavior baked onto a placeable trap item. Read by the engine when the
  *  player places the trap in Play mode; pure data so it's unit-testable. */
 export interface TrapSpec {
-  type: "spike" | "fire" | "snare" | "bomb";
+  type: "spike" | "fire" | "snare" | "bomb" | "cannon";
   /** damage dealt per trigger (or per burn tick for fire) */
   damage: number;
   /** xz radius of effect (world units) */

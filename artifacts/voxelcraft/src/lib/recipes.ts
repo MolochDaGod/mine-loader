@@ -379,6 +379,15 @@ const TRAP_DEFS: TrapDef[] = [
     ingredients: [ing("gunpowder", 4), ing("sand", 3), ing("iron_ingot", 1)],
     blurb: "One-shot blast · 40 dmg AOE",
   },
+  {
+    id: "cannon",
+    name: "Cannon",
+    emoji: "💣",
+    spec: { type: "cannon", damage: 48, radius: 2.4 },
+    yield: 1,
+    ingredients: [ing("iron_ingot", 6), ing("gunpowder", 3), ing("oak_log", 2)],
+    blurb: "Placeable deck gun · Press E to fire · mounts on boats",
+  },
 ];
 
 function trapRecipes(): Recipe[] {
@@ -392,6 +401,8 @@ function trapRecipes(): Recipe[] {
       count: d.yield,
       kind: "trap" as const,
       trap: d.spec,
+      // 3D held/icon + placeable prop key (cannon.glb)
+      ...(d.id === "cannon" ? { model: "cannon" as const } : {}),
     },
     ingredients: d.ingredients,
     blurb: d.blurb,
