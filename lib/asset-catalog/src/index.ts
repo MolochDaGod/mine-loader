@@ -24,3 +24,9 @@ export {
   GRUDGE_ASSET_LICENSE,
   ASSET_CATALOG_VERSION,
 } from "./license";
+
+export {
+  type CreatureRegistryRow,
+  buildCreatureRegistry,
+  creatureRegistryJson,
+} from "./creatureRegistry";

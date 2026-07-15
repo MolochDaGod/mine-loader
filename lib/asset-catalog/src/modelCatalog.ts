@@ -363,13 +363,30 @@ export const ANIMALS: ModelDef[] = [
    NOT auto-spawned into the procedural world or wired into the foe/boss combat
    system (which uses the shared box_hero rig). */
 export const CREATURES: ModelDef[] = [
-  { key: "skeleton_warrior", kind: "character", format: "glb", dir: "creatures", file: "SkeletonWarrior.glb", targetHeight: 2.4 },
+  // Humanoid combatants — targetHeight is meters; loadTemplate applies decade unit fix
+  // so cm-scale exports (classic skeleton-warrior 100× bug) normalize to ~2.0–2.4 m.
+  { key: "skeleton_warrior", kind: "character", format: "glb", dir: "creatures", file: "skeleton-warrior.glb", targetHeight: 2.0 },
+  { key: "skeleton_warrior_alt", kind: "character", format: "glb", dir: "creatures", file: "SkeletonWarrior.glb", targetHeight: 2.0 },
   { key: "end_enforcer", kind: "character", format: "glb", dir: "creatures", file: "EndEnforcer.glb", targetHeight: 3.6 },
   { key: "iron_golem", kind: "character", format: "glb", dir: "creatures", file: "IronGolem.glb", targetHeight: 3.2 },
+  { key: "iron_golem_vox", kind: "character", format: "glb", dir: "creatures", file: "iron-golem.glb", targetHeight: 3.2 },
   { key: "tusker", kind: "character", format: "glb", dir: "creatures", file: "Tusker.glb", targetHeight: 2.6 },
   { key: "mini_dragon", kind: "character", format: "glb", dir: "creatures", file: "MiniDragon.glb", targetHeight: 1.4 },
+  { key: "mini_dragon_vox", kind: "character", format: "glb", dir: "creatures", file: "mini-dragon.glb", targetHeight: 1.4 },
   { key: "ender_dragon", kind: "character", format: "glb", dir: "creatures", file: "EnderDragon.glb", targetHeight: 5.0 },
+  { key: "ender_dragon_vox", kind: "character", format: "glb", dir: "creatures", file: "ender-dragon.glb", targetHeight: 5.0 },
   { key: "dragonkin", kind: "character", format: "glb", dir: "creatures", file: "Dragonkin.glb", targetHeight: 2.8 },
+  // voxgrudge Blockbench pack (models/creatures/*.glb)
+  { key: "cheetah", kind: "character", format: "glb", dir: "creatures", file: "cheetah.glb", targetHeight: 1.3 },
+  { key: "owl", kind: "character", format: "glb", dir: "creatures", file: "owl.glb", targetHeight: 0.9 },
+  { key: "crocodile", kind: "character", format: "glb", dir: "creatures", file: "crocodile.glb", targetHeight: 1.2 },
+  { key: "rhinoceros", kind: "character", format: "glb", dir: "creatures", file: "rhinoceros.glb", targetHeight: 2.2 },
+  { key: "werewolf", kind: "character", format: "glb", dir: "creatures", file: "werewolf.glb", targetHeight: 2.0 },
+  { key: "drake", kind: "character", format: "glb", dir: "creatures", file: "drake.glb", targetHeight: 3.2 },
+  { key: "karate_boss", kind: "character", format: "glb", dir: "creatures", file: "karate-boss.glb", targetHeight: 2.2 },
+  { key: "voxel_lava", kind: "character", format: "glb", dir: "creatures", file: "voxel-lava.glb", targetHeight: 2.4 },
+  // prop-class interactable also registered as creature path (cannon.glb)
+  { key: "cannon_creature", kind: "character", format: "glb", dir: "creatures", file: "cannon.glb", targetHeight: 1.35 },
   // onboarded monsters + static villagers (meshopt-compressed GLB). Editor NPC
   // palette + Codex only; not auto-spawned (same contract as the rest of CREATURES).
   { key: "indominus_rex", kind: "character", format: "glb", dir: "creatures", file: "IndominusRex.glb", targetHeight: 4.0 },

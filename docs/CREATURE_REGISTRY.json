@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "note": "Generated companion to lib/asset-catalog/src/creatureRegistry.ts. Seed into ObjectStore/D1 asset_registry with r2Key under assets/creatures/*.glb. Player heroes remain Builder Postgres — this is binary creature SSOT only.",
+  "sourcePack": "F:/GitHub/voxgrudge/models/creatures + mine-loader assets/creatures",
+  "skeletonFix": "skeleton-warrior.glb targetHeight 2.0m with skinned-body measure + decade unit fix (was ~100× oversized)",
+  "cannon": {
+    "key": "cannon",
+    "r2Key": "assets/creatures/cannon.glb",
+    "use": "boat deck mount + E fire + craftable placeable"
+  }
+}

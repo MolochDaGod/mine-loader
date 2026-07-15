@@ -171,11 +171,29 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
       }
     });
 
-    const box = new THREE.Box3().setFromObject(obj);
+    // Prefer skinned body AABB (props/weapons inflate full-object boxes → 100× scale).
+    obj.updateMatrixWorld(true);
+    let box = new THREE.Box3();
+    let skinned = 0;
+    obj.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh && o.visible) {
+        box.expandByObject(o);
+        skinned++;
+      }
+    });
+    if (skinned === 0) box = new THREE.Box3().setFromObject(obj);
     const size = new THREE.Vector3();
     box.getSize(size);
-    const h = size.y || 1;
-    const scale = def.targetHeight / h;
+    let h = size.y || 1;
+    // Decade unit fix (cm vs m) — skeleton-warrior shipped cm-tall and read 100×
+    const target = def.targetHeight || 2;
+    if (h < 0.05 || h > 50) {
+      const unitFix = Math.pow(10, Math.round(Math.log10(target / h)));
+      h *= unitFix;
+    }
+    let scale = target / h;
+    if (!Number.isFinite(scale) || scale <= 0) scale = 1;
+    scale = Math.min(12, Math.max(0.02, scale));
     const center = new THREE.Vector3();
     box.getCenter(center);
     // offset (in scaled world units) that puts the base at y=0 and centres x/z
