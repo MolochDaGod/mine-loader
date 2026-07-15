@@ -28,7 +28,14 @@ function inviteUrl(code: string): string {
 }
 
 export default function Lobby() {
-  const { account, setCurrentWorld, flushWorld } = useGame();
+  const {
+    account,
+    setCurrentWorld,
+    flushWorld,
+    fleetCharacters,
+    selectFleetCharacter,
+    refreshFleetCharacters,
+  } = useGame();
   const [, navigate] = useLocation();
   const [newName, setNewName] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -161,6 +168,50 @@ export default function Lobby() {
         >
           ← Sign out
         </button>
+      </div>
+
+      {/* Fleet character (Builder Postgres) — same roster as Open / Warlords */}
+      <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            Fleet character
+          </span>
+          <button
+            type="button"
+            onClick={() => void refreshFleetCharacters()}
+            className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
+          >
+            Refresh
+          </button>
+        </div>
+        {fleetCharacters.length === 0 ? (
+          <p className="font-mono text-[11px] text-muted-foreground">
+            No heroes yet — create one in{" "}
+            <a
+              href="https://character.grudge-studio.com?era=warlords"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent underline"
+            >
+              Character Studio
+            </a>{" "}
+            or Open Account. Realms still uses your Grudge ID for worlds.
+          </p>
+        ) : (
+          <select
+            className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
+            value={account?.characterId || fleetCharacters[0]?.id || ""}
+            onChange={(e) => selectFleetCharacter(e.target.value || null)}
+          >
+            {fleetCharacters.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {c.raceId ? ` · ${c.raceId}` : ""}
+                {typeof c.level === "number" ? ` · L${c.level}` : ""}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {worldsQuery.isLoading && (

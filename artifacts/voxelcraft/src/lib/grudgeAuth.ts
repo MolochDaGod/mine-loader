@@ -21,10 +21,13 @@ const GRUDGE_ID_URL = (
   .replace(/\/+$/, "");
 
 /**
- * Session exchange /me hosts — Railway gameData first (fleet SSOT).
- * Avoid deprecated api.grudge-studio.com for new flows.
+ * Auth hosts — same-origin first (Vercel rewrites → id / Railway), then absolute.
+ * Order matches grudge-production-wiring + open.grudge-studio.com.
+ * Never use deprecated api.grudge-studio.com as primary.
  */
 const GRUDGE_API_FALLBACKS: string[] = [
+  // Same-origin satellite rewrite (vercel.json /api/auth/* → id)
+  "",
   (
     import.meta.env.VITE_GRUDGE_API_BASE ??
     "https://grudge-api-production-0d46.up.railway.app"
@@ -32,20 +35,28 @@ const GRUDGE_API_FALLBACKS: string[] = [
     .toString()
     .replace(/\/+$/, ""),
   "https://id.grudge-studio.com",
-  "https://grudge-builder-production.up.railway.app",
-].filter((v, i, a) => v && a.indexOf(v) === i);
+].filter((v, i, a) => a.indexOf(v) === i);
 
 const APP_ID = "mine-loader";
 const STORAGE_KEY = "voxelrealms.grudge";
 /** Where to send the player after login (hash path, e.g. /lobby or /join/abc). */
 const AUTH_RETURN_KEY = "voxelrealms.authReturn";
-/** Fleet JWT keys — write all, read any (matches grudge-game-bootstrap / Open). */
+/**
+ * Fleet JWT keys — write all, read any.
+ * Includes Open's key so Open ↔ Realms share one login without re-auth.
+ */
 const FLEET_TOKEN_KEYS = [
   "grudge_auth_token",
   "grudge_session_token",
   "grudge.token",
   "sso_token",
   "grudge_token",
+  "grudge.open.token",
+] as const;
+/** Active fleet character (Builder Postgres UUID) — shared with Open. */
+const SELECTED_CHAR_KEYS = [
+  "grudge.open.selectedCharacterId",
+  "voxelrealms.selectedCharacterId",
 ] as const;
 
 export interface GrudgeUser {
@@ -167,6 +178,35 @@ function writeFleetTokens(token: string | null): void {
   }
 }
 
+/** Active character UUID for Open ↔ Realms ↔ Builder. */
+export function getSelectedCharacterId(): string | null {
+  try {
+    for (const k of SELECTED_CHAR_KEYS) {
+      const v = sessionStorage.getItem(k) || localStorage.getItem(k);
+      if (v) return v;
+    }
+  } catch {
+    /* */
+  }
+  return null;
+}
+
+export function setSelectedCharacterId(id: string | null): void {
+  try {
+    for (const k of SELECTED_CHAR_KEYS) {
+      if (id) {
+        sessionStorage.setItem(k, id);
+        localStorage.setItem(k, id);
+      } else {
+        sessionStorage.removeItem(k);
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    /* */
+  }
+}
+
 export function loadGrudgeSession(): GrudgeSession | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -217,6 +257,7 @@ export function clearGrudgeSession(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
     writeFleetTokens(null);
+    setSelectedCharacterId(null);
     localStorage.removeItem("grudge_id");
     localStorage.removeItem("grudge_account_id");
     localStorage.removeItem("grudge_username");
@@ -384,6 +425,38 @@ export async function grudgeLogout(token: string | null): Promise<void> {
       /* try next */
     }
   }
+}
+
+/**
+ * Authenticated same-origin fetch for fleet routes rewritten on Vercel
+ * (`/api/characters`, `/api/account`, `/api/wallet`) or Realms API (`/api/me`, worlds).
+ */
+export async function fleetApiFetch(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const token =
+    loadGrudgeSession()?.sessionToken ??
+    FLEET_TOKEN_KEYS.map((k) => {
+      try {
+        return localStorage.getItem(k);
+      } catch {
+        return null;
+      }
+    }).find(Boolean) ??
+    null;
+  const headers = new Headers(init.headers);
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const p = path.startsWith("/") ? path : `/${path}`;
+  return fetch(p, {
+    ...init,
+    headers,
+    credentials: "include",
+    signal: init.signal ?? AbortSignal.timeout(15000),
+  });
 }
 
 /**
@@ -703,12 +776,17 @@ export async function consumeRedirectHandoff(): Promise<GrudgeSession | null> {
   const handoffToken = sso && sso.length > 20 ? sso : launch!;
   const preferAsSession = !!(sso && sso.length > 20);
 
-  // Capture optional user hints before strip
+  // Capture optional user / character hints before strip (Open → Realms handoff)
   const grudgeId =
     paramFromSearchOrHash("grudge_id") || paramFromSearchOrHash("grudgeId");
   const username =
     paramFromSearchOrHash("username") ||
     paramFromSearchOrHash("grudge_username");
+  const characterId =
+    paramFromSearchOrHash("characterId") ||
+    paramFromSearchOrHash("character_id");
+  if (characterId) setSelectedCharacterId(characterId);
+
   const handoffUser: GrudgeUser | null = grudgeId
     ? {
         id: grudgeId,

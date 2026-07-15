@@ -11,11 +11,19 @@
  * from the same player doesn't hammer the Grudge backend.
  */
 
-/** Fleet SSOT: Railway gameData for /api/auth/me (not deprecated api.grudge-studio.com). */
-const GRUDGE_API_BASE = (
-  process.env.GRUDGE_API_BASE ??
-  "https://grudge-api-production-0d46.up.railway.app"
-).replace(/\/+$/, "");
+/**
+ * Fleet identity verification hosts (in order).
+ * Characters / wallet remain on Builder Postgres; this only validates JWT → user.
+ * Realms Postgres `players` is membership cache keyed by that user id — not a second identity SSOT.
+ */
+const GRUDGE_API_BASES = [
+  process.env.GRUDGE_API_BASE,
+  "https://grudge-api-production-0d46.up.railway.app",
+  "https://id.grudge-studio.com",
+]
+  .filter((v): v is string => !!v && v.trim() !== "")
+  .map((v) => v.replace(/\/+$/, ""))
+  .filter((v, i, a) => a.indexOf(v) === i);
 
 /** How long a successful verification is trusted before we re-check. */
 const CACHE_TTL_MS = 60_000;
@@ -109,29 +117,32 @@ export async function verifyGrudgeSession(
   const cached = readCache(clean);
   if (cached) return cached;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${GRUDGE_API_BASE}/api/auth/me`, {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        "x-session-token": clean,
-        authorization: `Bearer ${clean}`,
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const body = await res.json().catch(() => null);
-    const user = normalizeUser(body);
-    if (user) writeCache(clean, user);
-    return user;
-  } catch {
-    // Network error / timeout / abort → treat as unauthenticated.
-    return null;
-  } finally {
-    clearTimeout(timer);
+  for (const base of GRUDGE_API_BASES) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${base}/api/auth/me`, {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${clean}`,
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) continue;
+      const body = await res.json().catch(() => null);
+      const user = normalizeUser(body);
+      if (user) {
+        writeCache(clean, user);
+        return user;
+      }
+    } catch {
+      // try next host
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return null;
 }
 
 /** Pull a Grudge session token out of the request's auth headers. */

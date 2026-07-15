@@ -149,6 +149,11 @@ export interface AccountState {
   grudgeId?: string | null;
   /** Grudge session bearer token; sent to our API to identify the player. */
   sessionToken?: string;
+  /**
+   * Active fleet character UUID (Builder Postgres SSOT).
+   * Shared with Open via grudge.open.selectedCharacterId — not Realms-local only.
+   */
+  characterId?: string | null;
   /** localStorage save key. Defaults to `username` for offline accounts; for
    *  Grudge accounts it's keyed by the stable user id so the save follows the
    *  player even if they rename their display name. */

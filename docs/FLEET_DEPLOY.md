@@ -26,12 +26,17 @@ Overview + fleet links: root [README.md](../README.md).
 Browser
   └─ https://mine.grudge-studio.com          (Cloudflare Worker)
         └─ https://mine-loader.vercel.app    (static game)
-              ├─ /assets/*  static files
-              └─ /api/*  ──rewrite──►  Railway API (world + REST + WS)
-                                           └─ Railway Postgres
+              ├─ /assets/*              static files
+              ├─ /api/auth/*            → id.grudge-studio.com
+              ├─ /api/characters*       → Builder Railway (Postgres heroes)
+              ├─ /api/account|wallet*   → Builder Railway
+              ├─ /api/objectstore/*     → ObjectStore (D1 catalogs)
+              └─ /api/*                 → Mine-Loader Railway (worlds + WS)
+                                           └─ Realms Postgres (1 replica)
 ```
 
-Same pattern as `open.grudge-studio.com` → gameopen.
+Same **satellite rewrite** pattern as `open.grudge-studio.com` → gameopen.  
+**Do not** fold Builder characters into Realms Postgres — see [AUTH_GRUDGE.md](./AUTH_GRUDGE.md).
 
 **Critical:** run **exactly one** API replica — the world is authoritative **in memory** and flushes to Postgres.
 
@@ -77,7 +82,7 @@ git pull --rebase origin main
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | *(from Postgres)* |
 | `LOG_LEVEL` | `info` |
-| `GRUDGE_API_BASE` | `https://id.grudge-studio.com` |
+| `GRUDGE_API_BASE` | `https://grudge-api-production-0d46.up.railway.app` (JWT verify `/api/auth/me`; falls back to id) |
 | `OBJECT_STORAGE_PUBLIC_URL` | optional R2 public base |
 
 5. **Replicas: 1** only  

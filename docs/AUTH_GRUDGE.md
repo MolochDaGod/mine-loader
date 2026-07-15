@@ -1,57 +1,126 @@
-# Mine-Loader — Grudge ID login (best practices)
+# Mine-Loader — Grudge Studio identity & data integration
 
-**App:** https://mine-loader.vercel.app  
-**Login hub:** https://id.grudge-studio.com/login  
-**Client auth:** `artifacts/voxelcraft/src/lib/grudgeAuth.ts`
+**App:** https://mine-loader.vercel.app · edge `mine.grudge-studio.com`  
+**Login:** https://id.grudge-studio.com/login  
+**Client:** `artifacts/voxelcraft/src/lib/grudgeAuth.ts` · `fleetCharacters.ts`
 
-## Why popup/modal broke
+This document is the **fleet-aligned** contract. It does **not** invent a parallel identity
+or character database. It integrates Realms with the same systems as Open / Warlords.
 
-Mine-Loader is a **hash-router SPA** (`#/lobby`, `#/join/...`). The old flow:
+---
 
-1. Opened ID in a **popup** expecting `postMessage` `{ type: "grudge-auth:success" }`
-2. Built login URL with only `redirect` / `returnTo` (missing `redirect_uri` dual-write)
-3. Consumed only `?grudge_token=` (ignored **`sso_token`** and hash fragments)
-4. Always required session **exchange** even when a full JWT was already returned
+## 1. Canonical systems (do not abandon)
 
-In production the ID page does a **full redirect** with tokens. That signed in the **popup** (or nowhere), not the opener tab — so login looked broken.
+| Concern | Authority | Mine-Loader role |
+|---------|-----------|------------------|
+| **Login / JWT** | Grudge ID + Railway auth | Full-page `/login`; Bearer only |
+| **Account / heroes / wallet** | **Builder Postgres** (`grudge-api-production`) | `GET/PATCH /api/characters`, wallet rewrites |
+| **Definition catalogs** | ObjectStore **D1** + R2 JSON | `/api/objectstore/*` rewrite (optional) |
+| **Binary assets** | R2 `assets.grudge-studio.com` | Icons/models CDN when configured |
+| **Realms worlds / lobby / world WS** | **Mine-Loader Railway Postgres** (1 replica) | Own SSOT for world authority |
+| **Realms player row** | Mine-Loader `players` table | Cache of Grudge user id after JWT verify — **not** a second account SSOT |
 
-## Canonical flow (fleet-aligned)
+### What is local-only (device cache)
+
+| Key | Purpose |
+|-----|---------|
+| `voxelrealms.account` | UI session mirror (token + characterId) |
+| `voxelrealms.save.*` | Solo/offline inventory & scene cache |
+| `voxelrealms.grudge` | Session blob for stay-logged-in |
+
+These **never** replace Builder characters or Realms world rows.
+
+### Namespaced save blobs (no clobber)
+
+| Namespace | Owner app |
+|-----------|-----------|
+| `saveData.open` | gameopen (Danger Room loadout) |
+| `saveData.realms` | mine-loader (optional Realms bag) |
+| Warlords profession / progress keys | GrudgeBuilder clients |
+
+---
+
+## 2. Topology
 
 ```
-1. User clicks "Sign in with Grudge ID"
-2. Stash intended hash route (default /lobby; join keeps /join/:code)
-3. Full-page navigate → id.grudge-studio.com/login
-     ?redirect_uri=&redirect=&return=&return_to=&origin=&app=mine-loader
-     return URL = https://mine-loader.vercel.app/  (origin only — no hash)
-4. After login, ID returns with sso_token (prefer) and/or grudge_token
-     in query and/or hash
-5. Login page consumeRedirectHandoff():
-     - prefer sso_token as Bearer session JWT
-     - else exchange grudge_token via Railway session/exchange
-6. save session + fleet token keys → loginWithGrudge → /lobby or stashed route
-7. Refresh: voxelrealms.account + voxelrealms.grudge keep session (stay logged in)
+Browser  https://mine-loader.vercel.app
+  │
+  ├─ full-page login ──► id.grudge-studio.com/login
+  │     dual-write: redirect_uri, redirect, return, return_to, origin, app=mine-loader
+  │     return: origin only (hash SPA); stash #/lobby or #/join/:code
+  │
+  ├─ Vercel rewrites (order matters)
+  │     /api/auth/*      → id.grudge-studio.com
+  │     /api/characters* → grudge-api-production (Builder Postgres)
+  │     /api/account/*   → Builder
+  │     /api/wallet*     → Builder
+  │     /api/objectstore → objectstore.grudge-studio.com
+  │     /api/*           → mine-loader Railway (worlds, me, blocks, lobby)
+  │
+  └─ Railway Realms API
+        verify JWT via Builder/ID /api/auth/me
+        upsert players(id=grudge user id)
+        worlds authority → Realms Postgres
 ```
 
-## Rules
+---
 
-| Do | Don't |
-|----|--------|
-| Full-page `/login` redirect | Popup-first / modal-only |
-| Dual-write return params | Single `redirect` only |
-| Prefer `sso_token` | Prefer short `grudge_token` alone |
-| Origin-only `redirect_uri` + stash hash path | Put `#/join/...` in redirect_uri |
-| `Authorization: Bearer` only | `x-session-token` (CORS risk) |
-| Railway `grudge-api-production` for exchange/me | `api.grudge-studio.com` as primary |
+## 3. Auth flow (best practices)
 
-## Smoke
+1. Prefer **full-page** redirect (not popup-first) — reliable for hash routers.  
+2. Prefer **`sso_token`** over short `grudge_token`; exchange launch tokens when needed.  
+3. Capture tokens from **query + hash**; strip after capture.  
+4. Write fleet keys: `grudge_auth_token`, `sso_token`, `grudge.open.token`, …  
+5. Capture **`characterId`** handoff from Open deep links.  
+6. **Bearer only** — no custom identity headers (CORS).  
+7. Same-origin `/api/auth/*` first, then absolute Railway/ID.
 
-1. Open https://mine-loader.vercel.app/ → Sign in with Grudge ID  
-2. Complete login on id.grudge-studio.com  
-3. Land back on mine-loader → lobby (not stuck on login)  
-4. Hard refresh → still signed in  
-5. Invite `#/join/<code>` → Sign in → return to join and enter world  
+---
+
+## 4. Characters between apps
+
+```
+Open Account / Character Studio
+  → Builder Postgres characters
+  → selectedCharacterId (localStorage shared key names)
+  → Realms Lobby picker (fleetCharacters)
+  → world join still authenticated by Grudge account (players table)
+```
+
+- Creating heroes: **Character Studio** / Open Account (not a third creator in Realms).  
+- Realms without heroes: still play with Grudge ID; solo browser save is cache.  
+- Equipment cross-app: Open `saveData.open`; optional Realms `saveData.realms`.
+
+---
+
+## 5. Anti-patterns (reject)
+
+| Bad | Good |
+|-----|------|
+| Second character DB in Realms Postgres | Builder `/api/characters` |
+| D1 as player character store | D1 = catalogs only |
+| `api.grudge-studio.com` auth | `id.grudge-studio.com` + Railway |
+| Only `?grudge_token=` | Prefer `sso_token` |
+| Popup-only login | Full-page `/login` |
+| Put account inventory on character PATCH | `/api/account` / wallet routes |
+| Drop Realms world Postgres | Keep 1-replica world authority |
+
+---
+
+## 6. Smoke
 
 ```bash
-curl.exe -sI "https://id.grudge-studio.com/login?redirect_uri=https%3A%2F%2Fmine-loader.vercel.app%2F"
-curl.exe -s -o NUL -w "%{http_code}\n" "https://mine-loader.vercel.app/"
+# SPA
+curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.vercel.app/
+
+# After deploy: fleet rewrites
+curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.vercel.app/api/auth/me
+# expect 401 without token (not 404)
+
+curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.vercel.app/api/characters
+# expect 401 (Builder), not Realms 404
+
+curl.exe -s https://mine-loader-api-production.up.railway.app/api/healthz
 ```
+
+Manual: Sign in → lobby shows fleet character dropdown → worlds load → refresh stays logged in.

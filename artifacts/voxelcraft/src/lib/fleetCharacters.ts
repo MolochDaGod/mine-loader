@@ -1,0 +1,152 @@
+/**
+ * Fleet characters — GrudgeBuilder **Postgres** SSOT (not D1, not Realms DB).
+ *
+ * Realms keeps its own Railway Postgres for **worlds / lobby / players** (world
+ * membership keyed by Grudge account id). Hero roster, race, loadout, and
+ * cross-game save blobs live on Builder via `/api/characters` (Vercel rewrite).
+ *
+ * Namespaced progress for this app: `saveData.realms` (parallel to Open's
+ * `saveData.open`) so we never clobber Warlords/Open keys.
+ */
+import {
+  fleetApiFetch,
+  getSelectedCharacterId,
+  setSelectedCharacterId,
+  loadGrudgeSession,
+} from "./grudgeAuth";
+
+const REALMS_NS = "realms";
+
+export type FleetCharacter = {
+  id: string;
+  name: string;
+  raceId?: string;
+  classId?: string;
+  level?: number;
+  config?: Record<string, unknown>;
+  saveData?: Record<string, unknown>;
+};
+
+function mapCharacter(c: Record<string, unknown>): FleetCharacter | null {
+  const id = String(c.id || c.uuid || c.characterId || "");
+  if (!id) return null;
+  return {
+    id,
+    name: String(c.name || c.displayName || "Hero"),
+    raceId: c.raceId
+      ? String(c.raceId)
+      : c.race
+        ? String(c.race)
+        : c.race_id
+          ? String(c.race_id)
+          : undefined,
+    classId: c.classId
+      ? String(c.classId)
+      : c.class
+        ? String(c.class)
+        : c.class_id
+          ? String(c.class_id)
+          : undefined,
+    level: typeof c.level === "number" ? c.level : undefined,
+    config: (c.config as Record<string, unknown>) || undefined,
+    saveData:
+      (c.saveData as Record<string, unknown>) ||
+      (c.save_data as Record<string, unknown>) ||
+      undefined,
+  };
+}
+
+/**
+ * List heroes for the signed-in Grudge account (Builder Postgres).
+ * Prefers warlords era roster used across Open / Island / Realms.
+ */
+export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
+  if (!loadGrudgeSession()?.sessionToken) return [];
+  const paths = ["/api/characters?era=warlords", "/api/characters"];
+  for (const path of paths) {
+    try {
+      const r = await fleetApiFetch(path, { method: "GET" });
+      if (r.status === 401) return [];
+      if (!r.ok) continue;
+      const data = await r.json();
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.characters)
+          ? data.characters
+          : Array.isArray(data?.results)
+            ? data.results
+            : [];
+      const mapped = list
+        .map((c: Record<string, unknown>) => mapCharacter(c))
+        .filter((c: FleetCharacter | null): c is FleetCharacter => !!c);
+      if (mapped.length || path.endsWith("/characters")) return mapped;
+    } catch {
+      /* try next */
+    }
+  }
+  return [];
+}
+
+/** Resolve selection: URL/storage → first roster hero. */
+export function pickActiveCharacter(
+  roster: FleetCharacter[],
+  preferredId?: string | null,
+): FleetCharacter | null {
+  if (!roster.length) return null;
+  const want = preferredId || getSelectedCharacterId();
+  if (want) {
+    const hit = roster.find((c) => c.id === want);
+    if (hit) {
+      setSelectedCharacterId(hit.id);
+      return hit;
+    }
+  }
+  setSelectedCharacterId(roster[0].id);
+  return roster[0];
+}
+
+/** Read Realms bag from character.saveData without touching Open/Warlords keys. */
+export function realmsBagFromCharacter(
+  ch: FleetCharacter | null | undefined,
+): Record<string, unknown> {
+  if (!ch?.saveData) return {};
+  const bag = ch.saveData[REALMS_NS];
+  return bag && typeof bag === "object" ? (bag as Record<string, unknown>) : {};
+}
+
+/**
+ * Merge Realms progress into Builder character saveData (namespaced).
+ * Does not replace Open's `saveData.open` or Warlords profession progress.
+ */
+export async function saveRealmsCharacterBag(
+  characterId: string,
+  ch: FleetCharacter | null | undefined,
+  bagPatch: Record<string, unknown>,
+): Promise<boolean> {
+  if (!characterId || !loadGrudgeSession()?.sessionToken) return false;
+  const prev = realmsBagFromCharacter(ch);
+  const nextBag = { ...prev, ...bagPatch, updatedAt: Date.now() };
+  const saveData = { ...(ch?.saveData || {}), [REALMS_NS]: nextBag };
+  try {
+    const r = await fleetApiFetch(
+      `/api/characters/${encodeURIComponent(characterId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ saveData }),
+      },
+    );
+    if (r.ok) return true;
+    const r2 = await fleetApiFetch(
+      `/api/characters/${encodeURIComponent(characterId)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ saveData }),
+      },
+    );
+    return r2.ok;
+  } catch {
+    return false;
+  }
+}

@@ -66,8 +66,15 @@ import {
   clearGrudgeSession,
   grudgeLogout,
   loadGrudgeSession,
+  getSelectedCharacterId,
+  setSelectedCharacterId,
   type GrudgeSession,
 } from "@/lib/grudgeAuth";
+import {
+  fetchFleetCharacters,
+  pickActiveCharacter,
+  type FleetCharacter,
+} from "@/lib/fleetCharacters";
 import { setAuthTokenGetter } from "@workspace/api-client-react";
 
 /** The localStorage save id for an account: Grudge accounts key by stable id
@@ -142,6 +149,12 @@ interface GameContextValue {
    *  Grudge user id, migrating a legacy name-keyed save on first login. */
   loginWithGrudge: (session: GrudgeSession, initialWorld?: WorldFile) => void;
   logout: () => void;
+  /** Builder Postgres hero roster (fleet SSOT) — empty for guests. */
+  fleetCharacters: FleetCharacter[];
+  /** Refresh roster from `/api/characters` (same SSOT as Open / Warlords). */
+  refreshFleetCharacters: () => Promise<FleetCharacter[]>;
+  /** Select active fleet character (writes shared selectedCharacterId keys). */
+  selectFleetCharacter: (id: string | null) => void;
   setPlayer: (updater: (p: PlayerState) => PlayerState) => void;
   setWorld: (updater: (w: WorldState) => WorldState) => void;
   setInventory: (updater: (i: InventoryItem[]) => InventoryItem[]) => void;
@@ -160,7 +173,13 @@ interface GameContextValue {
 const GameContext = createContext<GameContextValue | null>(null);
 
 export function GameProvider({ children }: { children: ReactNode }) {
-  const [account, setAccount] = useState<AccountState | null>(() => loadAccount());
+  const [account, setAccount] = useState<AccountState | null>(() => {
+    const acct = loadAccount();
+    if (!acct) return null;
+    // Re-bind shared fleet character id if present
+    const cid = acct.characterId || getSelectedCharacterId();
+    return cid ? { ...acct, characterId: cid } : acct;
+  });
   const [save, setSave] = useState<GameSave>(() => {
     const acct = loadAccount();
     const base = acct
@@ -172,6 +191,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [currentWorld, setCurrentWorldState] = useState<CurrentWorld | null>(
     () => loadCurrentWorld(),
   );
+  const [fleetCharacters, setFleetCharacters] = useState<FleetCharacter[]>([]);
   const [heldSlot, setHeldSlot] = useState(0);
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -490,12 +510,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
       const { user, sessionToken } = session;
       const displayName = user.displayName || user.username || "Player";
       const saveKey = `grudge:${user.id}`;
+      const characterId = getSelectedCharacterId();
       const acct: AccountState = {
         username: displayName,
         guest: false,
         id: user.id,
         grudgeId: user.grudgeId ?? null,
         sessionToken: sessionToken ?? undefined,
+        characterId,
         saveKey,
       };
       saveAccount(acct);
@@ -503,6 +525,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
       // Prefer the Grudge-keyed save; on first login adopt any legacy save that
       // was keyed by the player's name so no progress is lost.
+      // Browser save remains a device cache — Builder characters are fleet SSOT.
       let existing = loadSaveByKey(saveKey);
       if (!existing) {
         existing =
@@ -517,8 +540,56 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setSave(next);
       writeSaveByKey(saveKey, { ...next, savedAt: Date.now() });
       setLastSavedAt(Date.now());
+
+      // Pull Builder Postgres roster (async; does not block play)
+      void fetchFleetCharacters().then((roster) => {
+        setFleetCharacters(roster);
+        const active = pickActiveCharacter(roster, characterId);
+        if (active) {
+          setAccount((prev) => {
+            if (!prev) return prev;
+            const nextAcct = { ...prev, characterId: active.id };
+            // Prefer character display name when roster has one
+            if (active.name && active.name !== "Hero") {
+              nextAcct.username = active.name;
+            }
+            saveAccount(nextAcct);
+            return nextAcct;
+          });
+        }
+      });
     },
     [applyInitialWorld],
+  );
+
+  const refreshFleetCharacters = useCallback(async () => {
+    const roster = await fetchFleetCharacters();
+    setFleetCharacters(roster);
+    const active = pickActiveCharacter(roster, account?.characterId);
+    if (active && account) {
+      const nextAcct = { ...account, characterId: active.id };
+      saveAccount(nextAcct);
+      setAccount(nextAcct);
+    }
+    return roster;
+  }, [account]);
+
+  const selectFleetCharacter = useCallback(
+    (id: string | null) => {
+      setSelectedCharacterId(id);
+      setAccount((prev) => {
+        if (!prev) return prev;
+        const ch = id ? fleetCharacters.find((c) => c.id === id) : null;
+        const nextAcct: AccountState = {
+          ...prev,
+          characterId: id,
+          username: ch?.name || prev.username,
+        };
+        saveAccount(nextAcct);
+        return nextAcct;
+      });
+    },
+    [fleetCharacters],
   );
 
   const logout = useCallback(() => {
@@ -533,6 +604,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     clearAccount();
     writeCurrentWorld(null);
     setCurrentWorldState(null);
+    setFleetCharacters([]);
     setAccount(null);
   }, [account]);
 
@@ -668,6 +740,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- boot once
   }, []);
 
+  // When already logged in on mount, hydrate Builder character roster once.
+  useEffect(() => {
+    if (!account?.sessionToken) return;
+    if (fleetCharacters.length) return;
+    void refreshFleetCharacters();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- boot roster once per session token
+  }, [account?.sessionToken]);
+
   const value = useMemo<GameContextValue>(
     () => ({
       account,
@@ -702,6 +782,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
       login,
       loginWithGrudge,
       logout,
+      fleetCharacters,
+      refreshFleetCharacters,
+      selectFleetCharacter,
       setPlayer,
       setWorld,
       setInventory,
@@ -713,7 +796,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       applyMissionUpdates,
       saveGame,
     }),
-    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame],
+    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, fleetCharacters, refreshFleetCharacters, selectFleetCharacter, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
