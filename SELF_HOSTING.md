@@ -127,7 +127,7 @@ WorkingDirectory=/opt/voxel-realms/artifacts/api-server
 Environment=NODE_ENV=production
 Environment=PORT=8080
 Environment=DATABASE_URL=postgres://USER:PASS@localhost:5432/voxel
-Environment=GRUDGE_API_BASE=https://grudge-studio.com
+Environment=GRUDGE_API_BASE=https://id.grudge-studio.com
 ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
 Restart=always
 RestartSec=3
