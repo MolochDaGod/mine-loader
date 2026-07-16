@@ -84,10 +84,24 @@ describe("resolveHeldItem — the held-item state manager", () => {
     expect(s.modelKey).toBe("tnt");
   });
 
-  it("inert materials stay bare-fist", () => {
+  it("inert non-block materials stay bare-fist", () => {
     const s = resolveHeldItem(item({ id: "iron_ingot" }));
     expect(s.behavior).toBe("none");
     expect(s.modelKey).toBeNull();
+    expect(s.placeType).toBeNull();
+  });
+
+  it("hotbar blocks resolve to place with engine cell types", () => {
+    expect(resolveHeldItem(item({ id: "grass_block", count: 64 })).behavior).toBe(
+      "place",
+    );
+    expect(resolveHeldItem(item({ id: "grass_block" })).placeType).toBe("grass");
+    expect(resolveHeldItem(item({ id: "dirt", count: 8 })).placeType).toBe("dirt");
+    expect(resolveHeldItem(item({ id: "stone" })).placeType).toBe("stone");
+    expect(resolveHeldItem(item({ id: "oak_log" })).placeType).toBe("log");
+    expect(resolveHeldItem(item({ id: "cat:iron-vein" })).placeType).toBe(
+      "cat:iron-vein",
+    );
   });
 
   it("every smart-mesh model key exists in the asset catalog", () => {

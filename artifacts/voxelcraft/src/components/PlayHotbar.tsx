@@ -25,16 +25,23 @@ function HotbarSlot({ item, active, index }: { item?: InventoryItem; active: boo
   );
 }
 
-/** Play-mode hotbar strip. The active slot's item (if it has a 3D model) is
- *  shown held in the player's hand. */
+/** Play-mode hotbar strip. Always 9 slots (empty cells shown). Active slot
+ *  drives held mesh / place / attack behavior via resolveHeldItem. */
 export function PlayHotbar() {
-  const { inventory, heldSlot } = useGame();
+  const { inventory, heldSlot, setHeldSlot } = useGame();
   const hotbar = inventory.slice(0, HOTBAR_SIZE);
 
   return (
-    <div className="pointer-events-none absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 gap-1">
-      {hotbar.map((item, i) => (
-        <HotbarSlot key={item.id} item={item} active={i === heldSlot} index={i} />
+    <div className="pointer-events-auto absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 gap-1">
+      {Array.from({ length: HOTBAR_SIZE }, (_, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => setHeldSlot(i)}
+          className="cursor-pointer border-0 bg-transparent p-0"
+        >
+          <HotbarSlot item={hotbar[i]} active={i === heldSlot} index={i} />
+        </button>
       ))}
     </div>
   );

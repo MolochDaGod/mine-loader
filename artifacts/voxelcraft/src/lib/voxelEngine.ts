@@ -1538,6 +1538,11 @@ export class VoxelEngine {
   // contract as onTrapPlaced).
   private heldUseItemId: string | null = null;
   private heldUseCount = 0;
+  // held placeable block (terrain / catalog) — LMB places one cell under the
+  // crosshair and consumes via onItemUsed (same contract as traps/consumables).
+  private heldPlaceType: string | null = null;
+  private heldPlaceItemId: string | null = null;
+  private heldPlaceCount = 0;
   // seconds left in the eat/drink raise (0 = idle); effect applies at 0
   private consumeT = 0;
   // throw rate-limit countdown (seconds)
@@ -5472,6 +5477,10 @@ export class VoxelEngine {
       /** inventory id + count backing a consumable/throwable stack */
       useItemId?: string | null;
       useCount?: number;
+      /** placeable terrain/catalog block type + inventory stack */
+      placeType?: string | null;
+      placeItemId?: string | null;
+      placeCount?: number;
     },
   ) {
     // Always refresh the gameplay metadata (count/damage can change without the
@@ -5484,6 +5493,9 @@ export class VoxelEngine {
     this.heldThrow = meta?.throwSpec ?? null;
     this.heldUseItemId = meta?.useItemId ?? null;
     this.heldUseCount = meta?.useCount ?? 0;
+    this.heldPlaceType = meta?.placeType ?? null;
+    this.heldPlaceItemId = meta?.placeItemId ?? null;
+    this.heldPlaceCount = meta?.placeCount ?? 0;
     // The bomb now maps to the TNT catalog model via SMART_HELD_MODEL; the
     // "__bomb__" sentinel remains as the fallback for any future modelless
     // throwable (builds the procedural round-bomb view-model below).
@@ -7995,10 +8007,11 @@ export class VoxelEngine {
   private held(action: GameAction): boolean {
     return !!this.playKeys[this.bindings[action]];
   }
-  // The primary attack input (LMB by default): deploy a held trap, fire a ranged
-  // weapon / while aiming, otherwise melee swing.
+  // The primary attack input (LMB by default): deploy a held trap, place a held
+  // block, throw/consume, fire a ranged weapon / while aiming, otherwise melee.
   private doAttackInput() {
     if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
+    else if (this.heldPlaceType && this.heldPlaceCount > 0) this.tryPlaceHeldBlock();
     else if (this.heldThrow) this.throwHeldItem();
     else if (this.heldConsume) this.consumeHeldItem();
     else if (this.heldRanged || this.adsActive) this.fireProjectile();
@@ -10333,9 +10346,10 @@ export class VoxelEngine {
       fit: ATTACK_DUR,
       fade: 0.08,
     });
-    // a mining tool (pickaxe/shovel/axe) gathers the block under the crosshair
-    // on the same swing — combat weapons leave the world intact.
-    if (this.isMiningTool()) this.tryMineBlock();
+    // Harvest: mining tools / bare hands on soft blocks break under the
+    // crosshair. Combat-only weapons (sword/mace without dig affinity) skip
+    // terrain so they don't gobble harvestable ground mid-fight.
+    this.tryMineBlock();
     // co-op: let other players see the swing animation
     if (this.coopActive) this.onCoopAction?.({ kind: "melee" });
     // the swing is loud — nearby foes notice and start investigating
@@ -10343,16 +10357,42 @@ export class VoxelEngine {
     this.emitCombat(true);
   }
 
-  /** True when the held item is a gathering tool (pickaxe/shovel/axe). These
-   *  break terrain blocks on a swing; combat weapons (sword/mace/…) do not. */
-  private isMiningTool(): boolean {
+  /** Held tool family for harvest gating. */
+  private heldToolFamily(): "pick" | "shovel" | "axe" | "sword" | "hand" {
     const k = (this.heldKey ?? "").toLowerCase();
-    return (
-      k.includes("pickaxe") ||
-      k.includes("pick") ||
-      k.includes("shovel") ||
-      k.includes("axe")
-    );
+    if (k.includes("pickaxe") || k.includes("pick")) return "pick";
+    if (k.includes("shovel")) return "shovel";
+    if (k.includes("axe")) return "axe";
+    if (
+      k.includes("sword") ||
+      k.includes("mace") ||
+      k.includes("hammer") ||
+      k.includes("dagger") ||
+      k.includes("spear") ||
+      k.includes("saber") ||
+      k.includes("scimitar")
+    )
+      return "sword";
+    return "hand";
+  }
+
+  /** True when the held item (or bare hand) can harvest this block type. */
+  private canHarvestType(type: string): boolean {
+    const fam = this.heldToolFamily();
+    const soft =
+      type === "dirt" ||
+      type === "grass" ||
+      type === "sand" ||
+      type === "snow" ||
+      type === "torch";
+    if (soft) return fam === "shovel" || fam === "hand" || fam === "pick" || fam === "axe";
+    if (type === "log" || type === "pinelog") return fam === "axe" || fam === "sword";
+    // stone, deep, brick, catalog ores, etc. need a pick
+    if (type.startsWith("cat:") || type === "stone" || type === "deep" || type === "brick")
+      return fam === "pick";
+    // glass / planks / misc — pick or axe or hand
+    if (type === "planks" || type === "glass") return fam !== "sword";
+    return fam === "pick" || fam === "axe" || fam === "shovel";
   }
 
   /** Cast a short ray from the eye along the crosshair and return the first
@@ -10410,6 +10450,8 @@ export class VoxelEngine {
    *  onLoot. Returns true when a block was broken. */
   private tryMineBlock(): boolean {
     if (this.mode !== "play" || this.playDead || !this.getBlockFn) return false;
+    // holding a placeable block stack → place path owns LMB
+    if (this.heldPlaceType && this.heldPlaceCount > 0) return false;
     const hit = this.raycastVoxel(MINE_REACH);
     if (!hit) return false;
     const { x, y, z } = hit;
@@ -10441,6 +10483,12 @@ export class VoxelEngine {
     }
     const type = this.getBlockFn(x, y, z);
     if (!type) return false;
+    // Tool gate: soft dirt/sand with hands/shovel; logs with axe; stone/ore with pick.
+    // Combat swords do not strip harvestable ground (except wood as emergency).
+    if (!this.canHarvestType(type)) {
+      this.spawnHitFx(x + 0.5, y + 0.5, z + 0.5, 0.15);
+      return false;
+    }
     // Hardness gate: harder (catalog) blocks take several swings to break. We
     // track progress on the targeted cell and reset it the moment the player
     // aims at any other block (even a 1-hit one), so partial mining never
@@ -10463,15 +10511,105 @@ export class VoxelEngine {
       this.mineProgress = null;
     }
     this.mutateCell(x, y, z, null);
-    // co-op: mirror the (non-persisted) terrain change for everyone
+    // persist dig into scene edits when a scene is loaded (shared / lobby worlds)
+    if (this.scene_) this.setBlockEdit(x, y, z, null);
+    // co-op: mirror the terrain change for everyone
     if (this.coopActive) this.onCoopTransient?.({ x, y, z, type: null });
     // Minecraft liquids: water/lava fall and flow into the hole (and channels).
-    this.applyFluidFlowAfterBreak(x, y, z, { persist: false, remesh: true });
+    this.applyFluidFlowAfterBreak(x, y, z, {
+      persist: !!this.scene_,
+      remesh: true,
+    });
     for (const [tox, toz] of this.tileOriginsForCell(x, z))
       this.remeshTile(tox, toz);
     const drops = this.filterLoot(rollBlockDrops(type));
     if (drops.length) this.onLoot?.(drops);
     return true;
+  }
+
+  /**
+   * Play-mode place: put the held placeable block in the empty cell adjacent to
+   * the crosshair hit (Minecraft-style). Consumes one from inventory via
+   * onItemUsed. Returns true when a block was placed.
+   */
+  private tryPlaceHeldBlock(): boolean {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return false;
+    if (!this.heldPlaceType || this.heldPlaceCount < 1 || !this.getBlockFn)
+      return false;
+    const target = this.raycastVoxelPlace(MINE_REACH);
+    if (!target) return false;
+    const { x, y, z } = target;
+    if (x < 0 || x >= this.genCHUNK || z < 0 || z >= this.genCHUNK) return false;
+    if (y < WORLD_FLOOR + 1 || y > 200) return false;
+    // don't place inside the player capsule
+    const px = Math.floor(this.playPos.x);
+    const py = Math.floor(this.playPos.y);
+    const pz = Math.floor(this.playPos.z);
+    if (x === px && z === pz && (y === py || y === py + 1)) return false;
+    if (this.getBlockFn(x, y, z)) return false; // occupied
+    const type = this.heldPlaceType;
+    this.mutateCell(x, y, z, type);
+    if (this.scene_) {
+      this.setBlockEdit(x, y, z, type);
+      this.commitScene();
+    }
+    if (this.coopActive) this.onCoopTransient?.({ x, y, z, type });
+    for (const [tox, toz] of this.tileOriginsForCell(x, z))
+      this.remeshTile(tox, toz);
+    this.spawnHitFx(x + 0.5, y + 0.5, z + 0.5, 0.2);
+    this.heldPlaceCount -= 1;
+    if (this.heldPlaceItemId) this.onItemUsed?.(this.heldPlaceItemId);
+    if (this.heldPlaceCount < 1) {
+      this.heldPlaceType = null;
+      this.heldPlaceItemId = null;
+    }
+    return true;
+  }
+
+  /**
+   * Raycast for place: return the empty cell just before the first solid hit
+   * (face-adjacent), within reach of the player eye.
+   */
+  private raycastVoxelPlace(
+    reach: number,
+  ): { x: number; y: number; z: number } | null {
+    if (!this.getBlockFn) return null;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    if (dir.lengthSq() < 1e-6) return null;
+    dir.normalize();
+    const ox = this.camera.position.x;
+    const oy = this.camera.position.y;
+    const oz = this.camera.position.z;
+    const ex = this.playPos.x;
+    const ey = this.playPos.y + PLAYER_EYE;
+    const ez = this.playPos.z;
+    const maxT = reach + this.camDistCur + 2;
+    const reachSq = reach * reach;
+    const step = 0.08;
+    let prev: { x: number; y: number; z: number } | null = null;
+    let px = NaN,
+      py = NaN,
+      pz = NaN;
+    for (let t = 0; t <= maxT; t += step) {
+      const x = Math.floor(ox + dir.x * t);
+      const y = Math.floor(oy + dir.y * t);
+      const z = Math.floor(oz + dir.z * t);
+      if (x === px && y === py && z === pz) continue;
+      px = x;
+      py = y;
+      pz = z;
+      if (this.solidAtCell(x, y, z)) {
+        if (!prev) return null;
+        const ddx = prev.x + 0.5 - ex;
+        const ddy = prev.y + 0.5 - ey;
+        const ddz = prev.z + 0.5 - ez;
+        if (ddx * ddx + ddy * ddy + ddz * ddz <= reachSq) return prev;
+        return null;
+      }
+      prev = { x, y, z };
+    }
+    return null;
   }
 
   /** Apply the swing's hit to every foe inside the reach + arc cone (cleave). */

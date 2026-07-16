@@ -576,8 +576,14 @@ export default function Game() {
         consume: held.consume,
         throwSpec: held.throwSpec,
         useItemId:
-          held.consume || held.throwSpec ? held.itemId : null,
-        useCount: held.consume || held.throwSpec ? held.count : 0,
+          held.consume || held.throwSpec || held.placeType
+            ? held.itemId
+            : null,
+        useCount:
+          held.consume || held.throwSpec || held.placeType ? held.count : 0,
+        placeType: held.placeType,
+        placeItemId: held.placeType ? held.itemId : null,
+        placeCount: held.placeType ? held.count : 0,
       });
     } else {
       eng.setHeldItem(null);
@@ -994,19 +1000,22 @@ export default function Game() {
           {/* image crosshair — shape follows context (melee / precise ADS),
               color follows the player's choice (red when an enemy is in arc) */}
           {(() => {
-            // weapons/tools carry a 3D model; blocks/food don't — a non-weapon
-            // held item shows a minimal placing pointer instead of the reticle
-            const heldIsTool = !!inventory[heldSlot]?.model;
+            // weapons/tools carry a 3D model; blocks use place reticle; food none
+            const heldResolved = resolveHeldItem(inventory[heldSlot]);
+            const heldIsTool = heldResolved.behavior === "melee" || heldResolved.behavior === "magic";
             const heldIsRanged = isRangedItem(inventory[heldSlot]);
+            const heldIsPlace = heldResolved.behavior === "place";
             const ctx = combat?.ads
               ? "ads"
               : heldIsRanged
                 ? "ranged"
                 : combat?.aiming
                   ? "hot"
-                  : heldIsTool
-                    ? "default"
-                    : "place";
+                  : heldIsPlace
+                    ? "place"
+                    : heldIsTool
+                      ? "default"
+                      : "place";
             const { style, color } = resolveCrosshair(crosshair, ctx);
             return (
               <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">

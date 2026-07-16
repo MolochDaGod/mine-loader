@@ -250,6 +250,8 @@ export function reduceDamageByDefense(amount: number, defense: number): number {
 export const MATERIALS: Record<string, { name: string; emoji: string }> = {
   oak_log: { name: "Oak Log", emoji: "🪵" },
   stone: { name: "Stone", emoji: "🪨" },
+  dirt: { name: "Dirt", emoji: "🟫" },
+  grass_block: { name: "Grass Block", emoji: "🟩" },
   stick: { name: "Stick", emoji: "🥢" },
   iron_ingot: { name: "Iron Ingot", emoji: "⚙️" },
   gold_ingot: { name: "Gold Ingot", emoji: "🥇" },
@@ -260,6 +262,9 @@ export const MATERIALS: Record<string, { name: string; emoji: string }> = {
   gunpowder: { name: "Gunpowder", emoji: "💥" },
   sand: { name: "Sand", emoji: "🟨" },
   feather: { name: "Feather", emoji: "🪶" },
+  torch: { name: "Torch", emoji: "🔦" },
+  planks: { name: "Planks", emoji: "🪵" },
+  glass: { name: "Glass", emoji: "⬜" },
 };
 
 /** Build a material InventoryItem stack (kind "material"). */
@@ -491,6 +496,10 @@ export interface BlockDrop {
  *  (iron/gold/diamond) are found, so the underground realm is the place to mine
  *  rarer materials. Tree trunks ("log"/"pinelog") give wood (oak_log). */
 export const BLOCK_DROPS: Record<string, BlockDrop[]> = {
+  // Soft terrain — shovel harvest returns the block itself for re-place.
+  dirt: [{ id: "dirt", chance: 1, min: 1, max: 1 }],
+  grass: [{ id: "dirt", chance: 1, min: 1, max: 1 }],
+  snow: [{ id: "dirt", chance: 0.85, min: 1, max: 1 }],
   stone: [{ id: "stone", chance: 1, min: 1, max: 1 }],
   deep: [
     { id: "stone", chance: 1, min: 1, max: 1 },
@@ -501,6 +510,11 @@ export const BLOCK_DROPS: Record<string, BlockDrop[]> = {
   log: [{ id: "oak_log", chance: 1, min: 1, max: 2 }],
   pinelog: [{ id: "oak_log", chance: 1, min: 1, max: 2 }],
   sand: [{ id: "sand", chance: 1, min: 1, max: 1 }],
+  // Decorative / player-placed
+  torch: [{ id: "torch", chance: 1, min: 1, max: 1 }],
+  brick: [{ id: "stone", chance: 1, min: 1, max: 1 }],
+  planks: [{ id: "oak_log", chance: 1, min: 1, max: 1 }],
+  glass: [], // breaks
 };
 
 /** Turn a slug into a human-readable Title Case label (fallback display name

@@ -19,7 +19,8 @@ export const NPC_DEFS: NpcDef[] = [
     color: "#FF6B35",
     colorRgb: "255,107,53",
     bg: "linear-gradient(135deg, #3a1a0a, #5a2a0a)",
-    greeting: "Hmph. Another adventurer. What do you want? I'm busy forging.",
+    greeting:
+      "Hmph. Another adventurer. Step up to the forge and press E — I'll open the craft bench.",
     quests: ["Find 5 Iron Ingots", "Bring me a Diamond", "Defeat the Cave Spider Boss"],
   },
   {

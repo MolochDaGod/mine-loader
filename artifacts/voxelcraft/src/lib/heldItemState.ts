@@ -19,7 +19,8 @@ export type HeldBehavior =
   | "magic" // melee + unlocks the spell bar
   | "trap" // place a trap charge on the ground
   | "throw" // hurl the held item as an arcing projectile
-  | "consume"; // eat/drink the held item
+  | "consume" // eat/drink the held item
+  | "place"; // place a terrain / catalog block from inventory
 
 /** Thrown-item flight/impact behavior (pure data, engine reads it). */
 export interface ThrowSpec {
@@ -53,6 +54,11 @@ export interface HeldItemState {
   trap: TrapSpec | null;
   consume: ConsumeSpec | null;
   throwSpec: ThrowSpec | null;
+  /**
+   * Engine terrain / catalog block type to place (e.g. `stone`, `dirt`,
+   * `cat:iron-vein`). Null when the item is not placeable.
+   */
+  placeType: string | null;
 }
 
 export const EMPTY_HELD: HeldItemState = {
@@ -67,7 +73,56 @@ export const EMPTY_HELD: HeldItemState = {
   trap: null,
   consume: null,
   throwSpec: null,
+  placeType: null,
 };
+
+/**
+ * Map inventory item ids → engine cell types for Play-mode place.
+ * Catalog loot uses `cat:<slug>` and places as itself.
+ */
+export const PLACEABLE_BLOCK_TYPES: Record<string, string> = {
+  grass_block: "grass",
+  grass: "grass",
+  dirt: "dirt",
+  stone: "stone",
+  sand: "sand",
+  oak_log: "log",
+  log: "log",
+  pinelog: "pinelog",
+  snow: "snow",
+  deep: "deep",
+  water_bucket: "water",
+  lava_bucket: "lava",
+  torch: "torch",
+  brick: "brick",
+  planks: "planks",
+  glass: "glass",
+};
+
+/** True when this inventory id can be placed as a world block. */
+export function isPlaceableItem(item: InventoryItem | undefined | null): boolean {
+  if (!item || item.count < 1) return false;
+  if (item.kind === "tool" || item.kind === "weapon" || item.kind === "armor")
+    return false;
+  if (item.kind === "cosmetic" || item.trap || item.ranged || item.magic)
+    return false;
+  if (item.id.startsWith("cat:")) return true;
+  if (item.id.startsWith("blueprint:")) return false;
+  if (PLACEABLE_BLOCK_TYPES[item.id]) return true;
+  // materials that are also blocks (stone, sand, oak_log, …)
+  if (item.kind === "material" && PLACEABLE_BLOCK_TYPES[item.id]) return true;
+  // starting hotbar uses bare ids without kind: grass_block, dirt, stone, torch
+  return item.id in PLACEABLE_BLOCK_TYPES;
+}
+
+/** Resolve the engine cell type for a placeable inventory item. */
+export function placeTypeForItem(
+  item: InventoryItem | undefined | null,
+): string | null {
+  if (!item || !isPlaceableItem(item)) return null;
+  if (item.id.startsWith("cat:")) return item.id;
+  return PLACEABLE_BLOCK_TYPES[item.id] ?? null;
+}
 
 /* ---------- smart-mesh tables (id → hand model) ----------
    Items with no explicit `model` field still get the right mesh in hand.
@@ -110,6 +165,7 @@ export function resolveHeldItem(
   const consume = SMART_CONSUME[item.id] ?? null;
   const throwSpec = SMART_THROW[item.id] ?? null;
   const trap = item.trap ?? null;
+  const placeType = placeTypeForItem(item);
 
   const behavior: HeldBehavior = trap
     ? "trap"
@@ -117,13 +173,15 @@ export function resolveHeldItem(
       ? "throw"
       : consume
         ? "consume"
-        : item.magic
-          ? "magic"
-          : item.ranged || item.id === "crossbow"
-            ? "ranged"
-            : typeof item.damage === "number" || modelKey
-              ? "melee"
-              : "none";
+        : placeType
+          ? "place"
+          : item.magic
+            ? "magic"
+            : item.ranged || item.id === "crossbow"
+              ? "ranged"
+              : typeof item.damage === "number" || modelKey
+                ? "melee"
+                : "none";
 
   return {
     modelKey,
@@ -137,5 +195,6 @@ export function resolveHeldItem(
     trap,
     consume,
     throwSpec,
+    placeType,
   };
 }

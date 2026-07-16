@@ -90,7 +90,11 @@ function Ingredient({
 
 export function InventoryPanel() {
   const { inventory, heldSlot, setHeldSlot, setInventory } = useGame();
-  const hotbar = inventory.slice(0, HOTBAR_SIZE);
+  // Always render HOTBAR_SIZE cells so empty slots stay clickable/visible.
+  const hotbar = Array.from(
+    { length: HOTBAR_SIZE },
+    (_, i) => inventory[i] as InventoryItem | undefined,
+  );
   const rest = inventory.slice(HOTBAR_SIZE);
   const emptyMain = Math.max(0, INVENTORY_SIZE - rest.length);
 
@@ -242,18 +246,16 @@ export function InventoryPanel() {
         <div className="grid grid-cols-9 gap-1">
           {hotbar.map((item, i) => (
             <Slot
-              key={item.id}
+              key={`hb${i}`}
               item={item}
               active={i === heldSlot}
               onClick={() => setHeldSlot(i)}
             />
           ))}
-          {Array.from({ length: Math.max(0, HOTBAR_SIZE - hotbar.length) }).map((_, i) => (
-            <Slot key={`he${i}`} />
-          ))}
         </div>
         <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
-          Select a slot to equip — held in your hand in Play mode (keys 1–9 / scroll).
+          Select a slot (1–9 / scroll). Blocks place with LMB in Play; pick/shovel/axe
+          harvest; swords fight. E at a forge opens the crafting bench.
         </p>
       </section>
     </div>

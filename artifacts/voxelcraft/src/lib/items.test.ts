@@ -142,8 +142,9 @@ describe("reduceDamageByDefense", () => {
 
 describe("rollBlockDrops", () => {
   it("yields nothing for terrain with no drop table (dirt/grass)", () => {
-    expect(rollBlockDrops("dirt")).toEqual([]);
-    expect(rollBlockDrops("grass")).toEqual([]);
+    // soft terrain now drops re-placeable dirt (shovel harvest loop)
+    expect(rollBlockDrops("dirt").map((d) => d.id)).toEqual(["dirt"]);
+    expect(rollBlockDrops("grass").map((d) => d.id)).toEqual(["dirt"]);
     expect(rollBlockDrops("leaves:oak")).toEqual([]);
     expect(rollBlockDrops("water")).toEqual([]);
   });
