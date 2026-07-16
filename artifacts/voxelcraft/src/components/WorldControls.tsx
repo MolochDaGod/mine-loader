@@ -1,5 +1,5 @@
 import { useGame } from "@/hooks/useGame";
-import { CHUNK_SIZES } from "@/lib/voxelEngine";
+import { CHUNK_SIZES, MC_CHUNK_SIZE, chunksAlong } from "@/lib/voxelEngine";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 
@@ -58,6 +58,12 @@ export function WorldControls({ onRegenerate, onTod, onToggleRotate, onToggleWir
           value={[world.chunkIdx]}
           onValueChange={([v]) => setWorld((w) => ({ ...w, chunkIdx: v }))}
         />
+        <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+          Seed field · {chunksAlong(CHUNK_SIZES[world.chunkIdx] ?? 16)}×
+          {chunksAlong(CHUNK_SIZES[world.chunkIdx] ?? 16)} Minecraft chunks (
+          {MC_CHUNK_SIZE}×{MC_CHUNK_SIZE} blocks each). Same seed ⇒ same terrain
+          window; larger size loads more of the field.
+        </p>
       </div>
 
       <div>

@@ -129,8 +129,9 @@ See **[SELF_HOSTING.md](SELF_HOSTING.md)** — Postgres + app + Caddy in one com
 
 ## Deploy
 
-1. **Railway** — API Dockerfile target `api` or `Dockerfile.api`, Postgres plugin, **1 replica**, health `/api/healthz`.  
-2. **Vercel** — root `vercel.json` builds SPA; rewrite `/api/*` → Railway host.  
+1. **Railway** — `Dockerfile.api` (API-only, no SPA bake), Postgres plugin, **1 replica**, health `/api/healthz`.  
+   Schema: `DATABASE_URL=… node scripts/migrate-railway.mjs` or `pnpm --filter @workspace/db run push`.  
+2. **Vercel** — root `vercel.json` builds SPA; rewrite `/api/*` → `mine-loader-api-production.up.railway.app`.  
 3. **Cloudflare** — `pnpm run deploy:edge` (or `cd infra/cloudflare/mine && npx wrangler deploy`).
 
 Full steps: **[docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md)**.
@@ -138,16 +139,44 @@ Full steps: **[docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md)**.
 Smoke:
 
 ```bash
-curl -I https://mine-loader.vercel.app/
-curl https://mine-loader.vercel.app/api/healthz
-curl "https://mine-loader.vercel.app/api/blocks?limit=1"
+curl -I https://mine.grudge-studio.com/
+curl https://mine-loader-api-production.up.railway.app/api/healthz
+curl "https://mine-loader-api-production.up.railway.app/api/blocks?limit=1"
+curl https://mine-loader.vercel.app/api/healthz   # SPA rewrite → Railway
 ```
+
+Open collection proxies the same Railway API at `open.grudge-studio.com/api/{blocks,worlds,healthz}`.
+
+---
+
+## Seed worlds & chunk sizes
+
+| `chunkIdx` | Side length (blocks) |
+|-----------:|---------------------:|
+| 0…7 | 16, 32, 64, 96, 128, **256**, **512**, **1024** |
+
+`chunkIdx` **must be 0..7** (engine `CHUNK_SIZES`). Catalog SSOT for Open:  
+`gameopen` → `content/worlds/seed-deployments.json` (query params `seed`, `chunkIdx`, `deploymentId`, `mode=seed-overworld`, `api=` Railway).
+
+Default playable seeds use **idx 5 (256²)**; large exploration uses **idx 6–7**. Invalid idx ≥ 8 is clamped by Open `clampChunkIdx`.
+
+---
+
+## Dungeon liquids (Minecraft-style)
+
+| Feature | Behavior |
+|---------|----------|
+| Water / lava pools | **4 blocks deep** (`LIQUID_POOL_DEPTH`) |
+| Wells | Same depth |
+| Break adjacent block | Fluid **falls** and **spreads** (water 4 hops, lava 3) |
+| Module | `artifacts/voxelcraft/src/lib/fluidFlow.ts` + `dungeonBuilder.ts` |
 
 ---
 
 ## Auth & assets
 
 - **Grudge ID:** `GRUDGE_API_BASE` / `VITE_GRUDGE_ID_URL` → [id.grudge-studio.com](https://id.grudge-studio.com). Guest path works offline for local play.
+- **AI (optional):** Anthropic client is lazy (`anthropicConfigured`) so Railway boots without Replit AI env.
 - **Block icons:** bundled under `/assets/block-icons` or R2 via `OBJECT_STORAGE_PUBLIC_URL`.
 - **Asset license:** [LICENSE-ASSETS.md](LICENSE-ASSETS.md) · [grudge-studio.com/legal/asset-license](https://grudge-studio.com/legal/asset-license).
 
@@ -158,24 +187,24 @@ curl "https://mine-loader.vercel.app/api/blocks?limit=1"
 | Doc | Audience |
 |-----|----------|
 | [docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md) | Production deploy (Vercel / Railway / CF) |
+| [docs/WORLD_PRODUCTION.md](docs/WORLD_PRODUCTION.md) | Persistent worlds |
 | [SELF_HOSTING.md](SELF_HOSTING.md) | VPS Docker / bare metal |
 | [replit.md](replit.md) | Engine invariants, systems map, agent notes |
 | [docs/team-vs-boss-design.md](docs/team-vs-boss-design.md) | Combat design |
 | [LICENSE-ASSETS.md](LICENSE-ASSETS.md) | Asset attribution |
+| Open seed contract | [gameopen SEED_WORLD_DEPLOY](https://github.com/MolochDaGod/gameopen/blob/main/docs/SEED_WORLD_DEPLOY.md) |
 
 ---
 
-## Review notes (origin `main` @ fleet deploy)
-
-Synced with **`origin/main`** only (no open PRs or extra branches as of this README).
+## Review notes (origin `main`)
 
 | Area | Status |
 |------|--------|
 | Default branch | `main` → deploy source of truth |
-| Fleet config | `vercel.json`, `railway.toml`, `infra/cloudflare/mine` present |
-| Replit | Legacy workflows / `replit.md` kept for invariants; **not** production publish |
-| Related platform | [voxel-realms](https://github.com/MolochDaGod/voxel-realms) for agentic provider/deployer (separate repo) |
-| Sister open-world | [voxgrudge](https://github.com/MolochDaGod/voxgrudge) for TerraForge TPS survival |
+| Fleet config | `vercel.json`, `railway.toml` → `Dockerfile.api`, `infra/cloudflare/mine` |
+| API | Railway `mine-loader-api-production` — **1 replica** |
+| Replit | Legacy invariants only; **not** production publish |
+| Sister apps | [gameopen](https://github.com/MolochDaGod/gameopen) · [voxgrudge](https://github.com/MolochDaGod/voxgrudge) · [voxel-realms](https://github.com/MolochDaGod/voxel-realms) |
 
 ---
 

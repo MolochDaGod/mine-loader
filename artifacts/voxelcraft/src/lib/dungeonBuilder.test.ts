@@ -104,17 +104,26 @@ describe("dungeonColumn", () => {
     expect(col.segs.some((s) => s.y === d.floorY)).toBe(true);
   });
 
-  it("sinks a water pool (swimmable: surface below player) for '~'", () => {
+  it("sinks a water pool 4 blocks deep (swimmable: surface below player) for '~'", () => {
     const col = colAtCell(1, 2); // '~' water at grid (1,2)
-    expect(col.segs.some((s) => s.block === "water")).toBe(true);
+    const waterYs = col.segs.filter((s) => s.block === "water").map((s) => s.y);
+    expect(waterYs.length).toBe(4);
+    expect(Math.max(...waterYs)).toBe(d.floorY);
+    expect(Math.min(...waterYs)).toBe(d.floorY - 3);
     // water reports the pool floor (below floorY) so swim detection triggers
-    expect(col.height).toBeLessThan(d.floorY);
+    expect(col.height).toBe(d.floorY - 4);
+    // never collides with unbreakable bedrock
+    expect(Math.min(...waterYs)).toBeGreaterThan(d.bedrockTop);
   });
 
-  it("renders lava flush with the floor (non-solid collision, DoT later)", () => {
+  it("renders lava 4 blocks deep, surface flush with the floor", () => {
     const col = colAtCell(2, 2); // 'L' lava at grid (2,2)
-    expect(col.segs.some((s) => s.block === "lava")).toBe(true);
+    const lavaYs = col.segs.filter((s) => s.block === "lava").map((s) => s.y);
+    expect(lavaYs.length).toBe(4);
+    expect(Math.max(...lavaYs)).toBe(d.floorY);
+    expect(Math.min(...lavaYs)).toBe(d.floorY - 3);
     expect(col.height).toBe(d.floorY);
+    expect(Math.min(...lavaYs)).toBeGreaterThan(d.bedrockTop);
   });
 });
 

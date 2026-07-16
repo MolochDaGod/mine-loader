@@ -59,6 +59,7 @@ import {
   type ResolvedDungeon,
   type DungeonSpike,
 } from "./dungeonBuilder";
+import { computeFluidFills } from "./fluidFlow";
 import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
 import {
   DEFAULT_MOVEMENT,
@@ -99,6 +100,12 @@ import {
   type SiteCell,
   type WorldSite,
 } from "./worldSites";
+import {
+  assembleWorldFromMcChunks,
+  MC_CHUNK_SIZE,
+  NOISE_REF,
+  chunksAlong,
+} from "./chunkWorld";
 
 /* ---- first-person play-mode player capsule ---- */
 const PLAYER_R = 0.3;
@@ -361,6 +368,8 @@ interface Foe {
    CONSTANTS & DEFAULTS
 ===================================================== */
 export const CHUNK_SIZES = [16, 32, 64, 96, 128, 256, 512, 1024];
+/** Minecraft-style generation unit (re-export for UI). */
+export { MC_CHUNK_SIZE, chunksAlong, NOISE_REF } from "./chunkWorld";
 const TILE = 64;
 // How far the camera can see. Geometry past the fog wall is faded out and the
 // near-clip + frustum culling stop it from being drawn, so big worlds only pay
@@ -847,88 +856,32 @@ export function computeWorldOverview(
   const pOcean = makeNoise(seed + 5150);
   const hasOcean = CHUNK >= OCEAN_MIN_CHUNK;
 
-  const heights = new Int32Array(CHUNK * CHUNK);
-  const mountMask = new Float32Array(CHUNK * CHUNK);
-  for (let z = 0; z < CHUNK; z++)
-    for (let x = 0; x < CHUNK; x++) {
-      const nx = x / CHUNK,
-        nz = z / CHUNK;
-      const base = fbm(
-        pBase,
-        nx * cfg.scale + 10,
-        nz * cfg.scale + 7,
-        cfg.oct,
-        cfg.lac,
-        cfg.gain,
-      );
-      const detail =
-        fbm(
-          pDetail,
-          nx * cfg.dscale + 30,
-          nz * cfg.dscale + 20,
-          Math.min(4, cfg.oct),
-          2.0,
-          0.5,
-        ) * cfg.dmix;
-      let ridge =
-        1 -
-        Math.abs(
-          fbm(
-            pRidge,
-            nx * cfg.rscale + 60,
-            nz * cfg.rscale + 50,
-            3,
-            2.0,
-            0.5,
-          ) *
-            2 -
-            1,
-        );
-      ridge = Math.pow(ridge, 2) * cfg.rmix;
-      const mraw = fbm(pMount, nx * 1.4 + 5, nz * 1.4 + 9, 3, 2.0, 0.5);
-      const mountain = Math.max(0, (mraw - 0.52) / 0.48);
-      mountMask[z * CHUNK + x] = mountain;
-      let h = base * cfg.basemix + detail + ridge;
-      h += mountain * mountain * 0.9;
-      h = Math.pow(Math.max(0, h), cfg.exp);
-      let hi = Math.max(1, Math.min(MAXH, Math.round(h * (MAXH - 2) + 2)));
-      // OCEAN: sink large basins below the water line on bigger worlds —
-      // the smooth blend band gives sloping seafloor + beach shores, and
-      // the existing sand/beach/water column logic does the rest for free.
-      if (hasOcean) {
-        const o = fbm(pOcean, nx * 1.3 + 21, nz * 1.3 + 13, 3, 2.0, 0.5);
-        hi = oceanHeight(hi, o, WATER);
-      }
-      heights[z * CHUNK + x] = hi;
-    }
-
   const snowLine = Math.round(MAXH * (cfg.snowPct / 100));
   const treeLine = Math.round(MAXH * (cfg.treeline / 100));
   const pineLine = Math.round(MAXH * (cfg.pineline / 100));
   const sandLine = Math.round(WATER * (cfg.sandPct / 100));
 
-  const beachLine = sandLine + 2;
-  const biome = new Uint8Array(CHUNK * CHUNK);
-  for (let z = 0; z < CHUNK; z++)
-    for (let x = 0; x < CHUNK; x++) {
-      const idx = z * CHUNK + x;
-      const h = heights[idx];
-      let b: number;
-      if (h <= beachLine && h > WATER - 1) b = 3;
-      else if (mountMask[idx] > 0.32 || h >= snowLine - 6) b = 2;
-      else {
-        const bn = fbm(
-          pBiome,
-          (x / CHUNK) * 2.2 + 3,
-          (z / CHUNK) * 2.2 + 11,
-          3,
-          2.0,
-          0.5,
-        );
-        b = bn > 0.52 ? 1 : 0;
-      }
-      biome[idx] = b;
-    }
+  // Minecraft-style 16×16 chunks: terrain is assembled from seed+chunkCoords
+  // with size-independent noise (NOISE_REF), so any seed creates a coherent
+  // infinite field and world size only chooses the loaded window.
+  const assembled = assembleWorldFromMcChunks(CHUNK, {
+    pBase,
+    pDetail,
+    pRidge,
+    pMount,
+    pBiome,
+    pOcean,
+    hasOcean,
+    water: WATER,
+    maxH: MAXH,
+    snowLine,
+    sandLine,
+    cfg,
+    noiseRef: NOISE_REF,
+  });
+  const heights = assembled.heights;
+  const biome = assembled.biome;
+  const mountMask = assembled.mountMask;
 
   /* ---- zones: village + enemy region centres (PRNG stream seed+70707) ---- */
   const zrng = PRNG(seed + 70707);
@@ -6204,9 +6157,72 @@ export class VoxelEngine {
     this.pushUndo();
     this.setBlockEdit(x, y, z, null);
     this.mutateCell(x, y, z, null);
+    // Flow first (may remesh neighbors); always remesh the dug cell tiles after.
+    this.applyFluidFlowAfterBreak(x, y, z, { persist: true, remesh: true });
     for (const [ox, oz] of this.tileOriginsForCell(x, z))
       this.remeshTile(ox, oz);
     this.commitScene();
+  }
+
+  /**
+   * Minecraft-style liquid fill after a cell becomes air: water/lava fall and
+   * spread horizontally (water 4 hops, lava 3). Used by play mining + editor dig.
+   * When `persist` is set, new fluid cells are written as scene.blockEdits.
+   */
+  private applyFluidFlowAfterBreak(
+    x: number,
+    y: number,
+    z: number,
+    opts?: { persist?: boolean; remesh?: boolean },
+  ) {
+    if (!this.getBlockFn || !this.colMap) return;
+    const persist = !!opts?.persist;
+    const remesh = opts?.remesh !== false;
+    const yMax = this.dungeon?.capTop ?? Math.max(80, this.waterLevel + 8);
+    const yMin = this.dungeon
+      ? this.dungeon.bedrockTop + 1
+      : WORLD_FLOOR + 1;
+    const fills = computeFluidFills(
+      (bx, by, bz) => this.getBlockFn!(bx, by, bz),
+      { x, y, z },
+      {
+        minX: 0,
+        minZ: 0,
+        maxX: this.genCHUNK,
+        maxZ: this.genCHUNK,
+        minY: yMin,
+        maxY: yMax,
+      },
+    );
+    if (!fills.length) return;
+
+    const dirty = new Set<string>();
+    const markTile = (cx: number, cz: number) => {
+      for (const [ox, oz] of this.tileOriginsForCell(cx, cz))
+        dirty.add(`${ox},${oz}`);
+    };
+    markTile(x, z);
+
+    for (const f of fills) {
+      // Skip if something already occupies the cell (race / overlapping fills).
+      if (this.getBlockFn(f.x, f.y, f.z) != null) continue;
+      this.mutateCell(f.x, f.y, f.z, f.type);
+      if (persist) this.setBlockEdit(f.x, f.y, f.z, f.type);
+      // Swim detection uses heights < waterLevel for water columns.
+      if (f.type === "water" && this.heights) {
+        const idx = f.z * this.genCHUNK + f.x;
+        if (this.heights[idx] >= f.y) this.heights[idx] = f.y - 1;
+      }
+      if (this.coopActive) this.onCoopTransient?.({ x: f.x, y: f.y, z: f.z, type: f.type });
+      markTile(f.x, f.z);
+    }
+
+    if (remesh) {
+      for (const key of dirty) {
+        const [ox, oz] = key.split(",").map(Number) as [number, number];
+        this.remeshTile(ox, oz);
+      }
+    }
   }
 
   /* ---------- object placement ---------- */
@@ -10447,10 +10463,12 @@ export class VoxelEngine {
       this.mineProgress = null;
     }
     this.mutateCell(x, y, z, null);
-    for (const [tox, toz] of this.tileOriginsForCell(x, z))
-      this.remeshTile(tox, toz);
     // co-op: mirror the (non-persisted) terrain change for everyone
     if (this.coopActive) this.onCoopTransient?.({ x, y, z, type: null });
+    // Minecraft liquids: water/lava fall and flow into the hole (and channels).
+    this.applyFluidFlowAfterBreak(x, y, z, { persist: false, remesh: true });
+    for (const [tox, toz] of this.tileOriginsForCell(x, z))
+      this.remeshTile(tox, toz);
     const drops = this.filterLoot(rollBlockDrops(type));
     if (drops.length) this.onLoot?.(drops);
     return true;

@@ -38,6 +38,13 @@ export interface CellInfo {
   role: DungeonRole | null;
 }
 
+/**
+ * Minecraft-style dungeon liquid depth: water/lava pools are this many blocks
+ * deep (surface flush with the floor, body sunk below). Wells use the same
+ * depth so all fluids share one vertical band for flow sim + bedrock clearance.
+ */
+export const LIQUID_POOL_DEPTH = 4;
+
 interface KitEntry {
   /** Fill the carved cell with a fluid (sunken pool flush with the floor). */
   fill?: "lava" | "water";
@@ -56,9 +63,9 @@ interface KitEntry {
  * that exist in the asset catalog (dungeon OBJ props + a few GLB props).
  */
 const KIT: Record<DungeonFeature, KitEntry> = {
-  lava: { fill: "lava", fillDepth: 2 },
-  water: { fill: "water", fillDepth: 2 },
-  well: { fill: "water", fillDepth: 4, floorBlock: "brickGrey" },
+  lava: { fill: "lava", fillDepth: LIQUID_POOL_DEPTH },
+  water: { fill: "water", fillDepth: LIQUID_POOL_DEPTH },
+  well: { fill: "water", fillDepth: LIQUID_POOL_DEPTH, floorBlock: "brickGrey" },
   spike: { spike: { damage: 8, radius: 1.8 }, prop: { model: "bear_trap" } },
   chest: { prop: { model: "dungeon_chest" } },
   crystal: { floorBlock: "ice" },
@@ -194,7 +201,9 @@ export function resolveDungeon(spec: DungeonSpec): ResolvedDungeon {
     }
   }
 
-  const bedrockTop = floorY - 3;
+  // Leave room under the floor for LIQUID_POOL_DEPTH fluid + a stone buffer so
+  // pools never collide with unbreakable bedrock (was floorY-3 → only ~2 deep).
+  const bedrockTop = floorY - LIQUID_POOL_DEPTH - 1;
   const bedrockBottom = bedrockTop - bedrockLayers + 1;
   const capTop = floorY + maxCeil + 1;
 
@@ -274,11 +283,13 @@ export function dungeonColumn(
   let height: number;
 
   if (kit?.fill) {
-    const depth = kit.fillDepth ?? 2;
+    const depth = Math.max(1, kit.fillDepth ?? LIQUID_POOL_DEPTH);
     const poolFloor = d.floorY - depth;
+    // Stone buffer under the pool (never overlaps bedrock; bedrockTop is below poolFloor).
     for (let y = d.bedrockTop + 1; y <= poolFloor; y++)
       segs.push({ y, block: "stone" });
     const fluid = kit.fill === "lava" ? "lava" : "water";
+    // `depth` full fluid cells: poolFloor+1 … floorY (inclusive) = depth blocks.
     for (let y = poolFloor + 1; y <= d.floorY; y++) segs.push({ y, block: fluid });
     // Water swims (surface below the player) — report the pool floor so the
     // water test triggers. Lava is non-solid for collision but its DoT/buoyancy
