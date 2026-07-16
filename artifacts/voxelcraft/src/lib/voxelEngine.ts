@@ -8468,10 +8468,10 @@ export class VoxelEngine {
   }
 
   private nearestCannon(): {
-    entry: (typeof this.cannons)[number];
+    entry: (typeof this.cannons)[0];
     d: number;
   } | null {
-    let best: { entry: (typeof this.cannons)[number]; d: number } | null = null;
+    let best: { entry: (typeof this.cannons)[0]; d: number } | null = null;
     const px = this.playPos.x;
     const pz = this.playPos.z;
     for (const c of this.cannons) {

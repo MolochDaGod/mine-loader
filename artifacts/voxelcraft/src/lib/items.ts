@@ -704,6 +704,3 @@ export const STARTING_INVENTORY: InventoryItem[] = [
   materialItem("sand", 12),
   materialItem("feather", 6),
 ];
-
-export const HOTBAR_SIZE = 9;
-export const INVENTORY_SIZE = 27;
