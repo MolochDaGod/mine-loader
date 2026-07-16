@@ -10,10 +10,12 @@ import blocksRouter from "./blocks";
 import assetsRouter from "./assets";
 import meRouter from "./me";
 import lobbyRouter from "./lobby";
+import ssotRouter from "./ssot";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(ssotRouter);
 router.use(runtimeRouter);
 router.use(jobsRouter);
 router.use(npcRouter);

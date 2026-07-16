@@ -83,7 +83,9 @@ git pull --rebase origin main
 | `DATABASE_URL` | *(from Postgres)* |
 | `LOG_LEVEL` | `info` |
 | `GRUDGE_API_BASE` | `https://grudge-api-production-0d46.up.railway.app` (JWT verify `/api/auth/me`; falls back to id) |
-| `OBJECT_STORAGE_PUBLIC_URL` | optional R2 public base |
+| `OBJECT_STORAGE_PUBLIC_URL` | `https://assets.grudge-studio.com` (Codex block icons) |
+| `PUBLIC_API_URL` | optional — advertised on `GET /api/ssot` |
+| `ASSET_CDN_BASE_URL` | optional 3D CDN root |
 
 5. **Replicas: 1** only  
 6. Generate public domain, e.g. `mine-loader-api-production.up.railway.app`  
@@ -231,7 +233,9 @@ Point browser at `http://localhost:5173`. Proxy `/api` via Vite if needed, or hi
 | `PORT` | build only | `8080` | Railway sets public port |
 | `DATABASE_URL` | — | **required** | Postgres |
 | `VITE_GRUDGE_ID_URL` | optional | — | default id.grudge-studio.com |
-| `OBJECT_STORAGE_PUBLIC_URL` | — | optional | R2 icons; empty = `/assets` same-origin |
+| `OBJECT_STORAGE_PUBLIC_URL` | — | preferred `https://assets.grudge-studio.com` | Codex icons |
+| `PUBLIC_API_URL` | — | optional | `/api/ssot` advertisement |
+| `ASSET_CDN_BASE_URL` | — | optional | 3D model CDN |
 
 ---
 

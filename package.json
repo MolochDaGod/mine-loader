@@ -2,8 +2,14 @@
   "name": "workspace",
   "version": "0.0.0",
   "license": "MIT",
+  "private": true,
+  "packageManager": "pnpm@10.26.1",
+  "engines": {
+    "node": ">=22",
+    "pnpm": ">=10.26.0"
+  },
   "scripts": {
-    "preinstall": "sh -c 'rm -f package-lock.json yarn.lock; case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
+    "preinstall": "node -e \"const fs=require('fs');try{fs.unlinkSync('package-lock.json')}catch{};try{fs.unlinkSync('yarn.lock')}catch{};const ua=process.env.npm_config_user_agent||'';if(!ua.includes('pnpm/')){console.error('Use pnpm (corepack enable && corepack prepare pnpm@10.26.1 --activate)');process.exit(1)}\"",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "build:web": "node scripts/vercel-build.mjs",
     "build:api": "pnpm --filter @workspace/api-server run build",
@@ -12,7 +18,6 @@
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
   },
-  "private": true,
   "devDependencies": {
     "prettier": "^3.9.5",
     "sharp": "^0.34.5",

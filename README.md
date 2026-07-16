@@ -29,7 +29,18 @@
 | **Assets CDN (R2)** | [assets.grudge-studio.com](https://assets.grudge-studio.com) | — |
 | **AI Hub** | [ai.grudge-studio.com](https://ai.grudge-studio.com) | — |
 
+**Nexus-era voxel SSOT:** [docs/NEXUS_VOXEL_SSOT.md](docs/NEXUS_VOXEL_SSOT.md) · live `GET /api/ssot`  
 Block catalog contract used across titles: [gameopen `VOXEL_CANONICAL.md`](https://github.com/MolochDaGod/gameopen/blob/main/docs/VOXEL_CANONICAL.md).
+
+### Stack pins
+
+| | |
+|--|--|
+| Node | **24** |
+| pnpm | **10.26.1** |
+| Three.js | **0.184.x** (workspace catalog) |
+| Postgres | Railway (Mine-Loader) for blocks/worlds; Builder for characters |
+| Identity | Grudge ID + `GRUDGE_API_BASE` JWT verify |
 
 ---
 

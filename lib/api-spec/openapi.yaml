@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: ssot
+    description: Nexus-era voxel source-of-truth discovery
   - name: npc
     description: NPC AI chat operations
   - name: dungeon
@@ -18,11 +20,31 @@ tags:
     description: Shared world storage
   - name: definitions
     description: Game definitions / codex reference
+  - name: blocks
+    description: Codex placeable block catalog
+  - name: assets
+    description: 3D model and icon distribution
   - name: auth
     description: Authenticated player identity
   - name: lobby
     description: World lobby (public + private worlds, invites)
 paths:
+  /ssot:
+    get:
+      operationId: getVoxelSsot
+      tags: [ssot]
+      summary: Nexus voxel SSOT discovery
+      description: >-
+        Public JSON contract for Mine-Loader as the Nexus-era voxel source of
+        truth (Codex blocks, assets, seed/chunk protocol, lobby, fleet hosts).
+      responses:
+        "200":
+          description: SSOT document
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /me:
     get:
       operationId: getMe
