@@ -1,0 +1,19 @@
+# Keep Vercel Git/CLI uploads under size limits (SPA only needs voxelcraft public + sources)
+attached_assets
+artifacts/api-server
+artifacts/mockup-sandbox
+artifacts/api-server/dist
+**/*.tsbuildinfo
+**/.tsbuildinfo
+.git
+docs
+infra
+SELF_HOSTING.md
+Dockerfile
+Dockerfile.api
+docker-compose.yml
+railway.toml
+replit.md
+replit.nix
+# node_modules reinstalled on Vercel
+**/node_modules
