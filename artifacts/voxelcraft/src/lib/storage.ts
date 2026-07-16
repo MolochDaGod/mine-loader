@@ -103,7 +103,9 @@ export function defaultWorld(): WorldState {
   return {
     name: "Puter World",
     seed: 9043158,
-    chunkIdx: 7,
+    // idx 5 = 256 blocks = 16×16 Minecraft chunks (playable seed window).
+    // idx 7 (1024) is exploration-only and felt like a "miniaturized planet".
+    chunkIdx: 5,
     tod: 6,
     weather: "Clear",
     biome: "Plains",

@@ -593,7 +593,8 @@ export interface EngineConfig {
 }
 
 export const DEFAULTS: EngineConfig = {
-  chunkIdx: 7,
+  // 256² = 16×16 MC chunks — matches docs/SEED_WORLD_CHUNKS.md playable default
+  chunkIdx: 5,
   waterLvl: 36,
   maxHeight: 128,
   noiseType: "simplex",

@@ -47,6 +47,12 @@ export interface ModelDef {
   /** large placeable buildings only: footprint + door metadata used by the
    *  site-preparation / smart-placement system. */
   structure?: StructureMeta;
+  /**
+   * Showcase / atlas mesh (whole village sheet, block display pack, hat pack).
+   * Never auto-scatter; normalize by max AABB so it stays a small diorama, not
+   * a broken full-size map or 100× prop.
+   */
+  displayOnly?: boolean;
 }
 
 /* ---------- CATALOG ---------- */
@@ -168,11 +174,11 @@ export const PROPS: ModelDef[] = [
   { key: "survival_house", kind: "prop", format: "glb", dir: "structures", file: "survival_house.glb", targetHeight: 9, structure: { footprint: { w: 5, d: 6 }, door: { side: "-z", offset: 0 } } },
   { key: "taiga_house", kind: "prop", format: "glb", dir: "structures", file: "taiga_house.glb", targetHeight: 10, structure: { footprint: { w: 21, d: 21 }, door: { side: "-z", offset: 0 } } },
   { key: "houses", kind: "prop", format: "glb", dir: "structures", file: "houses.glb", targetHeight: 8, structure: { footprint: { w: 10, d: 17 }, door: { side: "-z", offset: 0 } } },
-  { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 6, structure: { footprint: { w: 6, d: 6 }, door: { side: "-z", offset: 0 } } },
-  { key: "water_taiga_village", kind: "prop", format: "glb", dir: "structures", file: "water_taiga_village.glb", targetHeight: 12, structure: { footprint: { w: 52, d: 41 }, door: { side: "-z", offset: 0 } } },
-  // block_assets is a whole display sheet (~94×118 blocks) — deliberately no
-  // structure meta so the site-prep system never tries to flatten that much land.
-  { key: "block_assets", kind: "prop", format: "glb", dir: "structures", file: "block_assets.glb", targetHeight: 4 },
+  // Showcase packs — not live buildings (displayOnly: diorama scale only)
+  { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 4, displayOnly: true },
+  { key: "water_taiga_village", kind: "prop", format: "glb", dir: "structures", file: "water_taiga_village.glb", targetHeight: 14, structure: { footprint: { w: 52, d: 41 }, door: { side: "-z", offset: 0 } } },
+  // Whole block atlas sheet — never flatten land under this; diorama only
+  { key: "block_assets", kind: "prop", format: "glb", dir: "structures", file: "block_assets.glb", targetHeight: 4, displayOnly: true },
   // modular building kit — grid-snapping construction pieces baked at world
   // scale by voxelcraft/scripts/build_kit_pieces.mjs. targetHeight equals each
   // piece's real bbox height so normalisation resolves to scale 1, letting the
@@ -187,12 +193,12 @@ export const PROPS: ModelDef[] = [
   { key: "tnt", kind: "prop", format: "glb", dir: "props", file: "tnt.glb", targetHeight: 1 },
   // flat minecart rail tile (1.6:0.2 W:H — targetHeight 0.25 ≈ a 2-block tile)
   { key: "rail", kind: "prop", format: "glb", dir: "props", file: "rail.glb", targetHeight: 0.25 },
-  // merged Sketchfab block packs — each onboards as ONE decorative display
-  { key: "blocks_pack_ores", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_ores.glb", targetHeight: 2 },
-  { key: "blocks_collection", kind: "prop", format: "glb", dir: "props", file: "blocks_collection.glb", targetHeight: 2 },
-  { key: "blocks_pack_2", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_2.glb", targetHeight: 1 },
+  // merged Sketchfab block packs — showcase sheets (not placeable terrain blocks)
+  { key: "blocks_pack_ores", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_ores.glb", targetHeight: 3, displayOnly: true },
+  { key: "blocks_collection", kind: "prop", format: "glb", dir: "props", file: "blocks_collection.glb", targetHeight: 3, displayOnly: true },
+  { key: "blocks_pack_2", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_2.glb", targetHeight: 3, displayOnly: true },
   // decorative weapon-rack display (merged spear pack, not a held weapon)
-  { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2 },
+  { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2, displayOnly: true },
   { key: "dungeon_potion", kind: "prop", format: "glb", dir: "props", file: "dungeon_potion.glb", targetHeight: 0.6 },
   // cosmetic wearables — rendered on the avatar rig when equipped (also
   // editor-placeable as decor). Singles extracted from the hat packs by
@@ -207,8 +213,8 @@ export const PROPS: ModelDef[] = [
   { key: "chef_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "chef_hat.glb", targetHeight: 0.55 },
   { key: "miner_helmet", kind: "prop", format: "glb", dir: "cosmetics", file: "miner_helmet.glb", targetHeight: 0.3 },
   { key: "traffic_cone", kind: "prop", format: "glb", dir: "cosmetics", file: "traffic_cone.glb", targetHeight: 0.6 },
-  { key: "hats_pack_4", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_4.glb", targetHeight: 2 },
-  { key: "hats_pack_5", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_5.glb", targetHeight: 2 },
+  { key: "hats_pack_4", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_4.glb", targetHeight: 2, displayOnly: true },
+  { key: "hats_pack_5", kind: "prop", format: "glb", dir: "cosmetics", file: "hats_pack_5.glb", targetHeight: 2, displayOnly: true },
   // TVS voxel packs (Village/Knights/Farm/Palace/Cathedral/Wizards/Rangers),
   // baked offline by voxelcraft/scripts/bake_tvs_packs.mjs (FBX -> meshopt GLB,
   // per-model webp texture, rig-shared Human_* clips bound by name). Dims &

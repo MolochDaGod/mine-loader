@@ -87,6 +87,45 @@ function pixelateTextures(obj: THREE.Object3D) {
   });
 }
 
+/**
+ * Uniform scale so a mesh's AABB matches catalog targetHeight (and optional
+ * structure footprint). Units cancel: cm- or m-authored meshes both work via
+ * `target / measured` — do NOT pre-multiply measured height by a decade
+ * "unitFix" (that zeroed the scale and left raw 100-unit meshes unscaled).
+ *
+ * `displayOnly` packs (block atlas sheets, hat packs) normalize by max axis
+ * so they stay tabletop dioramas instead of continent-sized mini-maps.
+ */
+export function computePlacementScale(
+  size: { x: number; y: number; z: number },
+  def: Pick<ModelDef, "targetHeight" | "structure" | "displayOnly">,
+): number {
+  const target = def.targetHeight > 0 ? def.targetHeight : 2;
+  const sx = Math.max(size.x, 1e-6);
+  const sy = Math.max(size.y, 1e-6);
+  const sz = Math.max(size.z, 1e-6);
+
+  let scale: number;
+  if (def.displayOnly) {
+    const maxDim = Math.max(sx, sy, sz);
+    scale = Math.max(target, 2) / maxDim;
+  } else {
+    scale = target / sy;
+    // Buildings: also fit the catalog footprint so wide villages aren't 100×
+    // in X/Z when height alone looks "correct".
+    const fp = def.structure?.footprint;
+    if (fp && fp.w > 0 && fp.d > 0) {
+      const scaleW = fp.w / sx;
+      const scaleD = fp.d / sz;
+      scale = Math.min(scale, scaleW * 1.02, scaleD * 1.02);
+    }
+  }
+
+  if (!Number.isFinite(scale) || scale <= 0) scale = 1;
+  // Characters ~2.4, big keeps ~16–26; allow a little headroom for bosses
+  return Math.min(32, Math.max(0.01, scale));
+}
+
 async function loadRaw(
   def: ModelDef,
 ): Promise<{ obj: THREE.Object3D; animations: THREE.AnimationClip[] }> {
@@ -184,19 +223,12 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     if (skinned === 0) box = new THREE.Box3().setFromObject(obj);
     const size = new THREE.Vector3();
     box.getSize(size);
-    let h = size.y || 1;
-    // Decade unit fix (cm vs m) — skeleton-warrior shipped cm-tall and read 100×
-    const target = def.targetHeight || 2;
-    if (h < 0.05 || h > 50) {
-      const unitFix = Math.pow(10, Math.round(Math.log10(target / h)));
-      h *= unitFix;
-    }
-    let scale = target / h;
-    if (!Number.isFinite(scale) || scale <= 0) scale = 1;
-    scale = Math.min(12, Math.max(0.02, scale));
+    const scale = computePlacementScale(size, def);
     const center = new THREE.Vector3();
     box.getCenter(center);
     // offset (in scaled world units) that puts the base at y=0 and centres x/z
+    // Must use the same scale as model.scale — never "unit-fix" height alone
+    // (that cancelled scale and left cm meshes 100× tall).
     const offset = new THREE.Vector3(-center.x * scale, -box.min.y * scale, -center.z * scale);
 
     return { raw: obj, scale, offset, animations };

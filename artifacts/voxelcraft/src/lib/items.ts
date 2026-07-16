@@ -659,20 +659,62 @@ export function rollChestLoot(dungeon: boolean): LootStack[] {
   return loot;
 }
 
-/** Hotbar (first 9 slots) leads with blocks + the diamond-tier tools so the
- *  held-in-hand view-model works out of the box; the remaining tiers live in
- *  the backpack. */
+/** Hotbar (first 9 slots) leads with terrain + Codex catalog blocks + tools.
+ *  Codex blocks use `cat:<slug>` so Play-mode place resolves via heldItemState. */
 export const STARTING_INVENTORY: InventoryItem[] = [
   { id: "grass_block", name: "Grass Block", emoji: "🟩", count: 64, kind: "material" },
   { id: "dirt", name: "Dirt", emoji: "🟫", count: 64, kind: "material" },
   { id: "stone", name: "Stone", emoji: "🪨", count: 48, kind: "material" },
   { id: "torch", name: "Torch", emoji: "🔦", count: 16, kind: "material" },
+  // Codex (API / block catalog) placeables — same atlas as Codex UI
+  {
+    id: "cat:acoustic-dampener-block",
+    name: "Acoustic Dampener",
+    emoji: "🧱",
+    count: 32,
+    kind: "material",
+  },
+  {
+    id: "cat:plasma-core-block",
+    name: "Plasma Core",
+    emoji: "🧱",
+    count: 32,
+    kind: "material",
+  },
+  {
+    id: "cat:boss-arena-floor",
+    name: "Boss Arena Floor",
+    emoji: "⬛",
+    count: 48,
+    kind: "material",
+  },
   tool("sword_diamond"),
   tool("pickaxe_diamond"),
+  // backpack
   tool("axe_diamond"),
   tool("crossbow"),
-  // backpack
   { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32, kind: "material" },
+  {
+    id: "cat:energy-barrier-block",
+    name: "Energy Barrier",
+    emoji: "🧱",
+    count: 24,
+    kind: "material",
+  },
+  {
+    id: "cat:shield-projector-block",
+    name: "Shield Projector",
+    emoji: "🧱",
+    count: 24,
+    kind: "material",
+  },
+  {
+    id: "cat:ore-scanner-block",
+    name: "Ore Scanner",
+    emoji: "🧱",
+    count: 16,
+    kind: "material",
+  },
   { ...BOLT_ITEM, count: 48 },
   { ...ARROW_ITEM, count: 24 },
   tool("shovel_diamond"),
