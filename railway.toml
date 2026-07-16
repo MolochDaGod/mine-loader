@@ -24,9 +24,8 @@
 
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
-# Uses stage "api" — set in Railway UI as Docker target "api"
-# (or use nixpacks fallback below if Dockerfile target is unsupported)
+# API-only image (no SPA / Caddy). Avoids rebuilding voxelcraft on Railway.
+dockerfilePath = "Dockerfile.api"
 
 [deploy]
 startCommand = "node --enable-source-maps dist/index.mjs"

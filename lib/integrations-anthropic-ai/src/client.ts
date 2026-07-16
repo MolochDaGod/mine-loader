@@ -1,18 +1,27 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-if (!process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL) {
-  throw new Error(
-    "AI_INTEGRATIONS_ANTHROPIC_BASE_URL must be set. Did you forget to provision the Anthropic AI integration?",
-  );
-}
+/**
+ * Lazy Anthropic client. Fleet Railway deploys do not always provision the
+ * Replit AI integration env vars — Codex / worlds / health must still boot.
+ * AI routes fail at call-time if keys are missing.
+ */
+const baseURL = process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL || "";
+const apiKey = process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || "";
 
-if (!process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY) {
-  throw new Error(
-    "AI_INTEGRATIONS_ANTHROPIC_API_KEY must be set. Did you forget to provision the Anthropic AI integration?",
-  );
-}
+export const anthropicConfigured = Boolean(baseURL && apiKey);
 
+/** Shared client (may be unconfigured; check `anthropicConfigured` before use). */
 export const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+  // SDK requires a non-empty apiKey string; real calls still need a valid key.
+  apiKey: apiKey || "missing-ai-key",
+  ...(baseURL ? { baseURL } : {}),
 });
+
+export function requireAnthropic(): Anthropic {
+  if (!anthropicConfigured) {
+    throw new Error(
+      "AI_INTEGRATIONS_ANTHROPIC_BASE_URL and AI_INTEGRATIONS_ANTHROPIC_API_KEY must be set for AI features",
+    );
+  }
+  return anthropic;
+}
