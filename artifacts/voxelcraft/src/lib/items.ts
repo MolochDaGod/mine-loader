@@ -1,6 +1,10 @@
 import type { AmmoKind, CosmeticSlot, InventoryItem, ItemKind } from "./gameTypes";
 import { blockMeta } from "./blockCatalogMeta";
 
+/** Fixed hotbar length (keys 1–9). Declared early so inventory helpers can use it. */
+export const HOTBAR_SIZE = 9;
+export const INVENTORY_SIZE = 27;
+
 /** Tool/weapon items backed by 3D models (modelLibrary TOOLS keys). The emoji
  *  is the fallback icon when WebGL can't render the model thumbnail. */
 export const TOOL_ITEMS: InventoryItem[] = [
@@ -77,11 +81,6 @@ export function countBolts(inv: InventoryItem[]): number {
 /** Total arrows the player is carrying across inventory slots. */
 export function countArrows(inv: InventoryItem[]): number {
   return inv.reduce((n, it) => (it.id === ARROW_ITEM_ID ? n + it.count : n), 0);
-}
-
-/** Total count of a given item id across all inventory slots. */
-export function countItem(inv: InventoryItem[], id: string): number {
-  return inv.reduce((n, it) => (it.id === id ? n + it.count : n), 0);
 }
 
 /** Bolt crafting recipe: a wooden shaft (oak log) + a hard tip (stone) yield a
@@ -172,13 +171,26 @@ export function withAmmoCount(
    armor/defense system. Kept pure + side-effect-free for unit testing.
 ===================================================== */
 
+/** Sentinel for an empty fixed hotbar/backpack cell (keeps slot indices stable). */
+export const EMPTY_SLOT_ID = "__empty__";
+
+export function emptySlot(): InventoryItem {
+  return { id: EMPTY_SLOT_ID, name: "", emoji: "", count: 0 };
+}
+
+export function isEmptySlot(it?: InventoryItem | null): boolean {
+  return !it || it.count < 1 || it.id === EMPTY_SLOT_ID || it.id === "";
+}
+
 /** Add a stack to the inventory, folding into an existing slot of the same id
- *  (preserving that slot's metadata) or appending a copy when none exists.
- *  Returns a new array; never mutates the input. */
+ *  (preserving that slot's metadata) or filling an empty hotbar cell first, else
+ *  appending. Returns a new array; never mutates the input. */
 export function addItem(inv: InventoryItem[], stack: InventoryItem): InventoryItem[] {
-  if (stack.count <= 0) return inv.map((it) => ({ ...it }));
+  if (stack.count <= 0 || stack.id === EMPTY_SLOT_ID)
+    return inv.map((it) => ({ ...it }));
   const next = inv.map((it) => ({ ...it }));
-  const slot = next.find((it) => it.id === stack.id);
+  // Prefer merging into an existing non-empty stack of the same id.
+  const slot = next.find((it) => it.id === stack.id && !isEmptySlot(it));
   if (slot) {
     const total = slot.count + stack.count;
     // Refresh gameplay metadata from the incoming stack so a crafted item
@@ -187,32 +199,59 @@ export function addItem(inv: InventoryItem[], stack: InventoryItem): InventoryIt
     // crafted stats would be silently dropped on merge.
     Object.assign(slot, stack);
     slot.count = total;
-  } else {
-    next.push({ ...stack });
+    return next;
   }
+  // Prefer a free hotbar cell (0..HOTBAR_SIZE-1) so pickups land on the bar.
+  const emptyHb = next.findIndex(
+    (it, i) => i < HOTBAR_SIZE && isEmptySlot(it),
+  );
+  if (emptyHb >= 0) {
+    next[emptyHb] = { ...stack };
+    return next;
+  }
+  // Any other empty sentinel further in the bag.
+  const emptyAny = next.findIndex((it) => isEmptySlot(it));
+  if (emptyAny >= 0) {
+    next[emptyAny] = { ...stack };
+    return next;
+  }
+  next.push({ ...stack });
   return next;
 }
 
-/** Remove up to `count` of an item id from the inventory. Slots that hit zero
- *  are dropped. Returns a new array; never mutates the input. */
+/** Remove up to `count` of an item id from the inventory. Hotbar cells that hit
+ *  zero keep a fixed empty sentinel so keys 1–9 do not shift. Backpack cells
+ *  that hit zero are dropped. Returns a new array; never mutates the input. */
 export function removeItem(
   inv: InventoryItem[],
   id: string,
   count: number,
 ): InventoryItem[] {
+  if (id === EMPTY_SLOT_ID) return inv.map((it) => ({ ...it }));
   let remaining = Math.max(0, Math.floor(count));
   const next: InventoryItem[] = [];
-  for (const it of inv) {
-    if (it.id === id && remaining > 0) {
+  inv.forEach((it, index) => {
+    if (it.id === id && remaining > 0 && !isEmptySlot(it)) {
       const take = Math.min(remaining, it.count);
       remaining -= take;
       const left = it.count - take;
       if (left > 0) next.push({ ...it, count: left });
+      else if (index < HOTBAR_SIZE) next.push(emptySlot());
+      // backpack: drop emptied stacks so the bag stays dense
     } else {
       next.push({ ...it });
     }
-  }
+  });
   return next;
+}
+
+/** Count only real stacks (ignores empty hotbar sentinels). */
+export function countItem(inv: InventoryItem[], id: string): number {
+  if (id === EMPTY_SLOT_ID) return 0;
+  return inv.reduce(
+    (n, it) => (it.id === id && !isEmptySlot(it) ? n + it.count : n),
+    0,
+  );
 }
 
 /** Sum the defense of the equipped armor pieces. */
@@ -624,16 +663,16 @@ export function rollChestLoot(dungeon: boolean): LootStack[] {
  *  held-in-hand view-model works out of the box; the remaining tiers live in
  *  the backpack. */
 export const STARTING_INVENTORY: InventoryItem[] = [
-  { id: "grass_block", name: "Grass Block", emoji: "🟩", count: 64 },
-  { id: "dirt", name: "Dirt", emoji: "🟫", count: 64 },
-  { id: "stone", name: "Stone", emoji: "🪨", count: 48 },
-  { id: "torch", name: "Torch", emoji: "🔦", count: 16 },
+  { id: "grass_block", name: "Grass Block", emoji: "🟩", count: 64, kind: "material" },
+  { id: "dirt", name: "Dirt", emoji: "🟫", count: 64, kind: "material" },
+  { id: "stone", name: "Stone", emoji: "🪨", count: 48, kind: "material" },
+  { id: "torch", name: "Torch", emoji: "🔦", count: 16, kind: "material" },
   tool("sword_diamond"),
   tool("pickaxe_diamond"),
   tool("axe_diamond"),
   tool("crossbow"),
   // backpack
-  { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32 },
+  { id: "oak_log", name: "Oak Log", emoji: "🪵", count: 32, kind: "material" },
   { ...BOLT_ITEM, count: 48 },
   { ...ARROW_ITEM, count: 24 },
   tool("shovel_diamond"),

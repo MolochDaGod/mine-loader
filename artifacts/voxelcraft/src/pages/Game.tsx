@@ -33,6 +33,7 @@ import {
   withBoltCount,
   countArrows,
   withArrowCount,
+  addItem,
   removeItem,
   BOLT_ITEM_ID,
   ARROW_ITEM_ID,
@@ -435,11 +436,9 @@ export default function Game() {
   const onLoot = (loot: LootStack[]) => {
     if (!loot.length) return;
     setInventory((inv) => {
-      const next = inv.map((it) => ({ ...it }));
+      let next = inv;
       for (const stack of loot) {
-        const slot = next.find((it) => it.id === stack.id);
-        if (slot) slot.count += stack.count;
-        else next.push({ ...stack });
+        next = addItem(next, { ...stack });
       }
       return next;
     });

@@ -9,6 +9,7 @@ import {
   craftBolts,
   countBolts,
   countItem,
+  isEmptySlot,
 } from "@/lib/items";
 import { useModelIcon } from "@/lib/modelIcon";
 import type { InventoryItem } from "@/lib/gameTypes";
@@ -22,19 +23,20 @@ function Slot({
   active?: boolean;
   onClick?: () => void;
 }) {
-  const icon = useModelIcon(item?.model);
+  const live = item && !isEmptySlot(item) ? item : undefined;
+  const icon = useModelIcon(live?.model);
   const Tag = onClick ? "button" : "div";
   return (
     <Tag
       onClick={onClick}
-      title={item?.name}
+      title={live?.name}
       className={`group relative flex aspect-square items-center justify-center rounded-md border-2 bg-gradient-to-br from-black/10 to-black/40 transition-all ${
         active
           ? "border-accent shadow-[0_0_0_1px_var(--color-accent),0_0_12px_-2px_var(--color-accent)]"
           : "border-black/40"
       } ${onClick ? "hover:-translate-y-0.5 hover:border-accent/70 active:translate-y-0" : ""}`}
     >
-      {item &&
+      {live &&
         (icon ? (
           <img
             src={icon}
@@ -43,12 +45,12 @@ function Slot({
           />
         ) : (
           <span className="text-xl leading-none transition-transform group-hover:scale-110">
-            {item.emoji}
+            {live.emoji}
           </span>
         ))}
-      {item && item.count > 1 && (
+      {live && live.count > 1 && (
         <span className="absolute bottom-0 right-0 rounded-tl-md rounded-br-[3px] bg-black/70 px-1 font-mono text-[10px] font-black leading-tight text-white">
-          {item.count}
+          {live.count}
         </span>
       )}
     </Tag>

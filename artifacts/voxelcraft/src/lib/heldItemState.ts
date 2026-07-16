@@ -159,7 +159,8 @@ export const SMART_THROW: Record<string, ThrowSpec> = {
 export function resolveHeldItem(
   item: InventoryItem | undefined | null,
 ): HeldItemState {
-  if (!item || item.count < 1) return EMPTY_HELD;
+  if (!item || item.count < 1 || item.id === "__empty__" || item.id === "")
+    return EMPTY_HELD;
 
   const modelKey = item.model ?? SMART_HELD_MODEL[item.id] ?? null;
   const consume = SMART_CONSUME[item.id] ?? null;

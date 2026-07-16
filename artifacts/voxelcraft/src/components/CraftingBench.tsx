@@ -14,6 +14,12 @@ import {
   type Cell,
   type GridRecipe,
 } from "@/lib/gridCraft";
+import {
+  RECIPES,
+  canCraft,
+  type Recipe,
+  type RecipeCategory,
+} from "@/lib/recipes";
 import type { ArmorSlot, CosmeticSlot, InventoryItem } from "@/lib/gameTypes";
 import { GameIcon } from "@/components/GameIcon";
 
@@ -23,6 +29,17 @@ type Props = {
    *  unified grid bench regardless of where it was opened from. */
   initialCategory?: string;
 };
+
+type BenchTab = "grid" | "book";
+
+const BOOK_CATS: { id: RecipeCategory | "all"; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "weapon", label: "Weapons" },
+  { id: "forged", label: "Forged" },
+  { id: "tool", label: "Tools" },
+  { id: "armor", label: "Armor" },
+  { id: "trap", label: "Traps" },
+];
 
 const ARMOR_SLOTS: { slot: ArmorSlot; label: string; icon: string; iconKey: string }[] = [
   { slot: "helmet", label: "Helmet", icon: "⛑️", iconKey: "safety-helmet" },
@@ -58,11 +75,12 @@ function nameFor(id: string): string {
  * locked until their blueprint is found as loot. All state flows through useGame
  * so crafted items + discoveries persist per-user.
  */
-export function CraftingBench({ onClose }: Props) {
+export function CraftingBench({ onClose, initialCategory }: Props) {
   const {
     inventory,
     discovered,
     craftGrid,
+    craftItem,
     equipment,
     totalDefense,
     equipArmor,
@@ -72,9 +90,34 @@ export function CraftingBench({ onClose }: Props) {
     unequipCosmetic,
   } = useGame();
 
+  const [tab, setTab] = useState<BenchTab>(
+    initialCategory === "forged" || initialCategory === "weapon" ? "book" : "grid",
+  );
+  const [bookCat, setBookCat] = useState<RecipeCategory | "all">(
+    initialCategory === "forged" ||
+      initialCategory === "weapon" ||
+      initialCategory === "armor" ||
+      initialCategory === "trap" ||
+      initialCategory === "tool"
+      ? (initialCategory as RecipeCategory)
+      : "all",
+  );
   const [board, setBoard] = useState<Grid>(() => emptyGrid());
   const [brush, setBrush] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+
+  const bookRecipes = useMemo(() => {
+    const list =
+      bookCat === "all" ? RECIPES : RECIPES.filter((r) => r.category === bookCat);
+    return list;
+  }, [bookCat]);
+
+  const doBookCraft = (recipe: Recipe) => {
+    if (!canCraft(recipe, inventory)) return;
+    craftItem(recipe);
+    setFlash(`✅ Crafted ${recipe.output.name}`);
+    window.setTimeout(() => setFlash(null), 2200);
+  };
 
   // Distinct ingredient ids the player holds (the bench palette). Stable order
   // by inventory position so the tray doesn't jump around.
@@ -194,19 +237,125 @@ export function CraftingBench({ onClose }: Props) {
                 Crafting Bench
               </h2>
               <p className="font-mono text-[10px] text-muted-foreground">
-                Arrange ingredients — the shape matters. Experiment to discover.
+                {tab === "grid"
+                  ? "Arrange ingredients — the shape matters. Experiment to discover."
+                  : "List recipes: weapons, tools, armor, traps (uses bag materials)."}
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close crafting"
-            className="rounded-md px-2 py-1 font-mono text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-lg border border-card-border bg-black/20 p-0.5">
+              {(
+                [
+                  { id: "grid" as const, label: "Grid" },
+                  { id: "book" as const, label: "Book" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`rounded-md px-3 py-1 font-mono text-[11px] font-black uppercase tracking-wide ${
+                    tab === t.id
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={onClose}
+              aria-label="Close crafting"
+              className="rounded-md px-2 py-1 font-mono text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
+        {flash && (
+          <div className="border-b border-accent/30 bg-accent/10 px-4 py-2 text-center font-mono text-xs font-bold text-accent">
+            {flash}
+          </div>
+        )}
+
+        {tab === "book" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4 sm:p-5">
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              {BOOK_CATS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setBookCat(c.id)}
+                  className={`rounded-md px-2.5 py-1 font-mono text-[10px] font-black uppercase tracking-wide ${
+                    bookCat === c.id
+                      ? "bg-accent text-accent-foreground"
+                      : "bg-muted text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              {bookRecipes.map((r) => {
+                const ok = canCraft(r, inventory);
+                return (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-card-border bg-black/20 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xl leading-none">
+                          {r.output.emoji}
+                        </span>
+                        <div className="leading-tight">
+                          <div className="font-mono text-sm font-bold text-foreground">
+                            {r.output.name}
+                            {r.output.count > 1 ? ` ×${r.output.count}` : ""}
+                          </div>
+                          <div className="font-mono text-[10px] text-muted-foreground">
+                            {r.blurb}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {r.ingredients.map((g) => {
+                          const have = countItem(inventory, g.id);
+                          const enough = have >= g.count;
+                          return (
+                            <span
+                              key={g.id}
+                              title={`${g.name}: ${have}/${g.count}`}
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                                enough
+                                  ? "border-black/40 text-foreground"
+                                  : "border-destructive/50 text-destructive"
+                              }`}
+                            >
+                              {g.emoji} {have}/{g.count}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={!ok}
+                      onClick={() => doBookCraft(r)}
+                      className="shrink-0 font-mono text-[11px] font-black uppercase"
+                    >
+                      Craft
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-hidden lg:grid-cols-[1fr_minmax(0,360px)]">
           {/* LEFT: board + palette + craft */}
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-5">
@@ -540,6 +689,7 @@ export function CraftingBench({ onClose }: Props) {
             </div>
           </div>
         </div>
+        )}
 
         <div className="border-t border-card-border p-3 text-center">
           <Button onClick={onClose}>Done</Button>
