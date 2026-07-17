@@ -19,6 +19,9 @@
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
   },
   "devDependencies": {
+    "@rollup/rollup-win32-x64-msvc": "^4.62.2",
+    "@tailwindcss/oxide-win32-x64-msvc": "^4.3.2",
+    "lightningcss-win32-x64-msvc": "^1.32.0",
     "prettier": "^3.9.5",
     "sharp": "^0.34.5",
     "typescript": "~5.9.3"

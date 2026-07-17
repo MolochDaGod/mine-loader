@@ -1,5 +1,6 @@
 import type { ArmorSlot, InventoryItem, TrapSpec } from "./gameTypes";
 import { MATERIALS, addItem, countItem, removeItem } from "./items";
+import { resolveModelKey } from "./content/modelMap";
 
 /* =====================================================
    CRAFTING RECIPES (pure, data-driven, unit-testable)
@@ -77,9 +78,6 @@ const WEAPON_TIERS: WeaponTier[] = [
   { id: "diamond", name: "Diamond", mat: "diamond", matCount: 2, mult: 1.5 },
 ];
 
-/** Weapon families/tiers that have a baked 3D held model (modelLibrary TOOLS). */
-const MODELED_WEAPON_TIERS = new Set(["wood", "stone", "gold", "diamond"]);
-
 /** The crossbow is the lone ranged weapon: it has a baked held view-model
  *  (model key "crossbow") and fires bolts in Play mode. Crafted from sticks,
  *  iron, and string. */
@@ -108,7 +106,8 @@ function weaponRecipes(): Recipe[] {
     for (const tier of WEAPON_TIERS) {
       const id = `${type.id}_${tier.id}`;
       const damage = Math.round(type.base * tier.mult);
-      const hasModel = type.hasModel && MODELED_WEAPON_TIERS.has(tier.id);
+      // Content modelMap covers iron/mace/spear/dagger stand-ins + pixel tools.
+      const model = resolveModelKey(id) ?? (type.hasModel ? id : null);
       const output: InventoryItem = {
         id,
         name: `${tier.name} ${type.name}`,
@@ -117,7 +116,7 @@ function weaponRecipes(): Recipe[] {
         kind: "weapon",
         tier: tier.id,
         damage,
-        ...(hasModel ? { model: id } : {}),
+        ...(model ? { model } : {}),
       };
       out.push({
         id: `craft_${id}`,
@@ -414,6 +413,7 @@ function trapRecipes(): Recipe[] {
 const TOOL_TIERS: { id: string; name: string; mat: string }[] = [
   { id: "wood", name: "Wooden", mat: "oak_log" },
   { id: "stone", name: "Stone", mat: "stone" },
+  { id: "iron", name: "Iron", mat: "iron_ingot" },
   { id: "gold", name: "Golden", mat: "gold_ingot" },
   { id: "diamond", name: "Diamond", mat: "diamond" },
 ];
@@ -452,6 +452,7 @@ function toolRecipes(): Recipe[] {
   for (const fam of TOOL_FAMILIES) {
     for (const tier of TOOL_TIERS) {
       const id = `${fam.id}_${tier.id}`;
+      const model = resolveModelKey(id) ?? id;
       out.push({
         id: `craft_${id}`,
         category: "tool",
@@ -462,7 +463,7 @@ function toolRecipes(): Recipe[] {
           count: 1,
           kind: "tool",
           tier: tier.id,
-          model: id,
+          model,
         },
         ingredients: [ing("stick", 2), ing(tier.mat, 3)],
         blurb: `${tier.name} ${fam.name.toLowerCase()}`,

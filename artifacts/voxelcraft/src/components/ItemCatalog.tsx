@@ -1,7 +1,7 @@
 /* Browseable item catalog for the Codex — renders all 550 ingested icons (22
    packs) with their metadata (kind/slot/tier/set/use/crafting/resource/mining).
-   Pure client-side reference; reads the generated itemCatalogData via itemCatalog
-   helpers. Real PNG icons are resolved through ASSET_BASE and lazily loaded. */
+   Create / Grant wires inventoriable rows through the content SSOT into the
+   live inventory (create → assign). Icons via ASSET_BASE. */
 import { useMemo, useState } from "react";
 import {
   PACK_META,
@@ -12,6 +12,8 @@ import {
   itemIconUrl,
   type CatalogItem,
 } from "@/lib/itemCatalog";
+import { getContent } from "@/lib/content";
+import { useGame } from "@/hooks/useGame";
 
 /** Color accent per rarity/tier so legendary/epic pieces read at a glance. */
 function tierClass(tier: string): string {
@@ -163,6 +165,18 @@ function FilterChips({
 }
 
 function CatalogCard({ item }: { item: CatalogItem }) {
+  const { grantContent, account } = useGame();
+  const [flash, setFlash] = useState<string | null>(null);
+  const def = getContent(item.id);
+  const canGrant = !!account && !!def?.creatable && !!def?.inventoriable;
+
+  const onGrant = () => {
+    if (!canGrant) return;
+    const granted = grantContent(item.id, 1);
+    setFlash(granted ? `+1 ${granted.name}` : "Not inventoriable");
+    window.setTimeout(() => setFlash(null), 1600);
+  };
+
   return (
     <article className="flex flex-col rounded-xl border border-card-border bg-card/85 p-3 shadow-lg backdrop-blur transition hover:border-accent/60">
       <div className="flex items-start gap-3">
@@ -199,6 +213,11 @@ function CatalogCard({ item }: { item: CatalogItem }) {
                 {item.slot}
               </span>
             )}
+            {def?.model && (
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-300">
+                3D
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -216,7 +235,38 @@ function CatalogCard({ item }: { item: CatalogItem }) {
         <MetaRow label="Resource" value={item.resourceInfo} />
         <MetaRow label="Mining" value={item.miningInfo} />
         <MetaRow label="Pack" value={item.theme} />
+        {def?.combat?.damage != null && (
+          <MetaRow label="Dmg" value={String(def.combat.damage)} />
+        )}
+        {def?.model && <MetaRow label="Model" value={def.model} />}
       </dl>
+
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={!canGrant}
+          onClick={onGrant}
+          title={
+            !account
+              ? "Sign in to grant items"
+              : !canGrant
+                ? "Browse-only (not inventoriable)"
+                : "Create & add to inventory"
+          }
+          className={`btn-pop flex-1 px-2 py-1.5 font-mono text-[10px] font-black uppercase tracking-wide ${
+            canGrant
+              ? "bg-primary text-primary-foreground hover:opacity-90"
+              : "cursor-not-allowed bg-muted text-muted-foreground opacity-60"
+          }`}
+        >
+          {canGrant ? "Create / Grant" : "Browse only"}
+        </button>
+        {flash && (
+          <span className="font-mono text-[10px] font-bold text-emerald-400">
+            {flash}
+          </span>
+        )}
+      </div>
     </article>
   );
 }

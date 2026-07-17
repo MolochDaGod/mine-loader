@@ -11,6 +11,7 @@
 import { TOOL_ITEMS, BOLT_ITEM, MATERIALS } from "./items";
 import { BLOCK_META_LIST } from "./blockCatalogMeta";
 import { ITEM_CATALOG } from "./itemCatalogData";
+import { inventoriableContent } from "./content";
 
 export interface KnownItem {
   id: string;
@@ -108,6 +109,18 @@ function buildKnownItems(): KnownItem[] {
       emoji: CATEGORY_EMOJI[c.category] ?? "📦",
       group: "Item Catalog",
     });
+
+  // 4) Content SSOT inventoriable ids (recipes, orphan models, cosmetics) not
+  //    already covered above — so Creator loot pickers can grant anything.
+  for (const d of inventoriableContent()) {
+    push({
+      id: d.id,
+      name: d.name,
+      emoji: d.emoji,
+      model: d.model ?? undefined,
+      group: "Content SSOT",
+    });
+  }
 
   return out;
 }

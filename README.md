@@ -190,6 +190,49 @@ Default playable seeds use **idx 5 (256²)**; large exploration uses **idx 6–7
 
 ---
 
+## Harvest system (definitions, colliders, anims)
+
+Production harvest pipeline for trees, ore, herbs, scrap, fauna, fishing — **UUID identity**, **collider layers**, **profession-gated rewards**, **tool hit cone**, **TwoBone IK**, **instanced debris**, **respawn / regrow / wash-up**.
+
+| Piece | Location |
+|-------|----------|
+| **Catalog defs** | `artifacts/voxelcraft/src/lib/harvest/defs.ts` (`hrvd_*`) |
+| **World runtime** | `artifacts/voxelcraft/src/lib/harvest/world.ts` |
+| **Professions** | `artifacts/voxelcraft/src/lib/harvest/professions.ts` → `GameSave.professions` |
+| **Tool hit / IK / debris** | `toolHit.ts`, `twoBoneIk.ts`, `debrisPool.ts`, `animation.ts` |
+| **Engine deploy** | `voxelEngine.ts` — `ensureHarvestField`, `tryHarvestNodeSwing`, `spawnHarvestDebris`, `updateHarvestIk` |
+| **Play HUD** | `components/play/PlayModeHud.tsx` (harvest/build vs combat bars) |
+| **Contract** | [docs/HARVEST_SYSTEM.md](docs/HARVEST_SYSTEM.md) · UI chrome [docs/HUD_MMO_UI.md](docs/HUD_MMO_UI.md) · content SSOT [docs/CONTENT_SSOT.md](docs/CONTENT_SSOT.md) |
+
+**IDs:** `hrvl_` location (stable map pin) · `hrvi_` instance · `hrvd_` definition · `hrva_` animal · `hrvs_` scrap.
+
+**Animation usage (every def):**
+
+| Field | Used for |
+|-------|----------|
+| `anim.playerSwing` | Player one-shot via `CharacterAnimator` on harvest hit |
+| `anim.hit` / `destroy` / `idle` | Node react / break / regrow intents |
+| `anim.chunkCount` + `breakFx` | Debris InstancedMesh burst + palette |
+| Hit `IkHandHint` | TwoBone right-arm IK after mixer update |
+
+**Verify (local):**
+
+```bash
+cd artifacts/voxelcraft
+pnpm exec vitest run src/lib/harvest --pool=forks
+# includes full def deployment check: every catalog entry → swing/destroy intents + colliders
+```
+
+Scene authoring: `scene.harvestables[]` (`editorTypes.HarvestableObject`). Voxel blocks map through `BLOCK_TO_HARVEST` (e.g. `log` → oak, `stone` → stone_node).
+
+---
+
+## Content SSOT (items / blocks inventoriable)
+
+Unified **create → assign → render → script** for tools, weapons, armor, blocks, consumables: `artifacts/voxelcraft/src/lib/content/` · Codex **Create / Grant** · held resolve via `resolveHeldFromContent`. Details: [docs/CONTENT_SSOT.md](docs/CONTENT_SSOT.md).
+
+---
+
 ## Auth & assets
 
 - **Grudge ID:** `GRUDGE_API_BASE` / `VITE_GRUDGE_ID_URL` → [id.grudge-studio.com](https://id.grudge-studio.com). Guest path works offline for local play.
@@ -204,6 +247,11 @@ Default playable seeds use **idx 5 (256²)**; large exploration uses **idx 6–7
 | Doc | Audience |
 |-----|----------|
 | [docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md) | Production deploy (Vercel / Railway / CF) |
+| [docs/HARVEST_SYSTEM.md](docs/HARVEST_SYSTEM.md) | Harvest UUIDs, colliders, professions, IK, debris, respawn |
+| [docs/HUD_MMO_UI.md](docs/HUD_MMO_UI.md) | Craftpix HUD / MMO UI 4 / part_3–5 play chrome |
+| [docs/CONTENT_SSOT.md](docs/CONTENT_SSOT.md) | Inventoriable content create/assign/render/script |
+| [docs/NEXUS_VOXEL_SSOT.md](docs/NEXUS_VOXEL_SSOT.md) | Nexus-era voxel REST / fleet contract |
+| [docs/PIPELINE_VERIFY.md](docs/PIPELINE_VERIFY.md) | Scale / chunk / pipeline verification |
 | [docs/WORLD_PRODUCTION.md](docs/WORLD_PRODUCTION.md) | Persistent worlds |
 | [SELF_HOSTING.md](SELF_HOSTING.md) | VPS Docker / bare metal |
 | [replit.md](replit.md) | Engine invariants, systems map, agent notes |

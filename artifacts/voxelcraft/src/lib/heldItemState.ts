@@ -10,6 +10,7 @@
 ===================================================== */
 
 import type { AmmoKind, InventoryItem, TrapSpec } from "./gameTypes";
+import { resolveModelKey } from "./content/modelMap";
 
 /** What the primary action does while this item is held. */
 export type HeldBehavior =
@@ -154,15 +155,26 @@ export const SMART_THROW: Record<string, ThrowSpec> = {
   bomb: { damage: 45, radius: 3.2, explode: true },
 };
 
-/** Resolve an inventory item (the selected hotbar slot) into the full held
- *  state. Undefined/empty slots resolve to the bare fist. */
+/**
+ * Resolve an inventory item (the selected hotbar slot) into the full held
+ * state. Undefined/empty slots resolve to the bare fist.
+ *
+ * Model fallback: item.model → SMART_HELD_MODEL → content modelMap (iron /
+ * mace / spear stand-ins). Full ContentDef combat scripting is in
+ * `resolveHeldFromContent` (content/registry) — Game prefers that path.
+ * This stays cycle-free (no registry import).
+ */
 export function resolveHeldItem(
   item: InventoryItem | undefined | null,
 ): HeldItemState {
   if (!item || item.count < 1 || item.id === "__empty__" || item.id === "")
     return EMPTY_HELD;
 
-  const modelKey = item.model ?? SMART_HELD_MODEL[item.id] ?? null;
+  const modelKey =
+    item.model ??
+    SMART_HELD_MODEL[item.id] ??
+    resolveModelKey(item.id) ??
+    null;
   const consume = SMART_CONSUME[item.id] ?? null;
   const throwSpec = SMART_THROW[item.id] ?? null;
   const trap = item.trap ?? null;

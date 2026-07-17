@@ -13,6 +13,8 @@ import {
 } from "@/lib/items";
 import { useModelIcon } from "@/lib/modelIcon";
 import type { InventoryItem } from "@/lib/gameTypes";
+import { MmoButton, MmoSlot, MmoTheme } from "@/components/mmo/MmoChrome";
+import "@/components/mmo/mmo-ui.css";
 
 function Slot({
   item,
@@ -25,35 +27,26 @@ function Slot({
 }) {
   const live = item && !isEmptySlot(item) ? item : undefined;
   const icon = useModelIcon(live?.model);
-  const Tag = onClick ? "button" : "div";
   return (
-    <Tag
-      onClick={onClick}
+    <MmoSlot
+      inventory
+      active={active}
+      count={live?.count}
       title={live?.name}
-      className={`group relative flex aspect-square items-center justify-center rounded-md border-2 bg-gradient-to-br from-black/10 to-black/40 transition-all ${
-        active
-          ? "border-accent shadow-[0_0_0_1px_var(--color-accent),0_0_12px_-2px_var(--color-accent)]"
-          : "border-black/40"
-      } ${onClick ? "hover:-translate-y-0.5 hover:border-accent/70 active:translate-y-0" : ""}`}
+      onClick={onClick}
     >
       {live &&
         (icon ? (
           <img
             src={icon}
             alt=""
-            className="h-full w-full object-contain p-0.5 transition-transform group-hover:scale-110 [image-rendering:auto]"
+            className="h-[75%] w-[75%] object-contain"
+            draggable={false}
           />
         ) : (
-          <span className="text-xl leading-none transition-transform group-hover:scale-110">
-            {live.emoji}
-          </span>
+          <span className="text-xl leading-none">{live.emoji}</span>
         ))}
-      {live && live.count > 1 && (
-        <span className="absolute bottom-0 right-0 rounded-tl-md rounded-br-[3px] bg-black/70 px-1 font-mono text-[10px] font-black leading-tight text-white">
-          {live.count}
-        </span>
-      )}
-    </Tag>
+    </MmoSlot>
   );
 }
 
@@ -137,13 +130,14 @@ export function InventoryPanel() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <MmoTheme>
+    <div className="mmo-panel flex flex-col gap-4 p-3">
       {/* Crafting bench */}
       <section>
-        <h3 className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-accent">
+        <h3 className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-amber-200/80">
           <span>⚒️</span> Crafting
         </h3>
-        <div className="relative overflow-hidden rounded-xl border border-accent/30 bg-gradient-to-br from-card/60 to-black/30 p-3 shadow-inner">
+        <div className="relative overflow-hidden rounded-md border border-amber-900/40 bg-black/40 p-3 shadow-inner">
           {/* success flash */}
           {flash > 0 && (
             <div
@@ -196,14 +190,14 @@ export function InventoryPanel() {
 
           {/* actions */}
           <div className="mt-2 flex gap-2">
-            <button
+            <MmoButton
               onClick={() => doCraft(1)}
               disabled={!craftable}
-              className="btn-pop flex-1 bg-primary px-3 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex-1"
             >
               Craft Bolts
-            </button>
-            <button
+            </MmoButton>
+            <MmoButton
               onClick={() => doCraft(maxCraftable)}
               disabled={maxCraftable < 2}
               title={
@@ -211,10 +205,9 @@ export function InventoryPanel() {
                   ? `Craft ${maxCraftable}× (${maxCraftable * BOLT_CRAFT_YIELD} bolts)`
                   : undefined
               }
-              className="btn-pop bg-card px-3 py-1.5 font-mono text-[11px] font-black uppercase tracking-wide text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
             >
               All{maxCraftable >= 2 ? ` ×${maxCraftable}` : ""}
-            </button>
+            </MmoButton>
           </div>
 
           {!craftable && (
@@ -255,11 +248,12 @@ export function InventoryPanel() {
             />
           ))}
         </div>
-        <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
+        <p className="mt-1.5 font-mono text-[10px] text-amber-100/50">
           Select a slot (1–9 / scroll). Blocks place with LMB in Play; pick/shovel/axe
           harvest; swords fight. E at a forge opens the crafting bench.
         </p>
       </section>
     </div>
+    </MmoTheme>
   );
 }

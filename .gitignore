@@ -8,3 +8,14 @@ dist-release/
 .DS_Store
 .vercel
 .wrangler
+
+# Designer PSD sources (large) — keep local; public/ has exports
+artifacts/voxelcraft/asset-src/
+# Designer PSDs must not ship in SPA public (use asset-src/)
+**/*.psd
+artifacts/**/dist/
+artifacts/**/.tsbuildinfo
+**/*.tsbuildinfo
+
+Thumbs.db
+**/Thumbs.db

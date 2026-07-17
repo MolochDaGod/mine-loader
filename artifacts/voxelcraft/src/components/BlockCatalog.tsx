@@ -2,11 +2,12 @@
    the API (GET /api/blocks) with their rich, production-valid metadata
    (job/stats/resources/rpg/mission). Block images are the real sliced PNGs
    served from Cloudflare R2 (imageUrl), with a graceful fallback to the bundled
-   local icon if the CDN image fails to load. */
+   local icon if the CDN image fails to load. Grant creates `cat:<id>` stacks. */
 import { useMemo, useState } from "react";
 import { useGetBlocks, type BlockDef } from "@workspace/api-client-react";
 import { blockIconUrl } from "@/lib/blockIcons";
 import { Button } from "@/components/ui/button";
+import { useGame } from "@/hooks/useGame";
 
 /** Color accent per rarity so legendary/epic blocks read at a glance. */
 function rarityClass(rarity: string): string {
@@ -173,6 +174,19 @@ export function BlockCatalog({ query }: { query: string }) {
 }
 
 function BlockCard({ block: b }: { block: BlockDef }) {
+  const { grantContent, account } = useGame();
+  const [flash, setFlash] = useState<string | null>(null);
+  // API BlockDef.id is a uuid; inventoriable place id is always cat:<slug>.
+  const contentId = `cat:${b.slug}`;
+  const canGrant = !!account;
+
+  const onGrant = () => {
+    if (!canGrant) return;
+    const granted = grantContent(contentId, 16);
+    setFlash(granted ? `+${granted.count} ${granted.name}` : "Grant failed");
+    window.setTimeout(() => setFlash(null), 1600);
+  };
+
   return (
     <article className="flex flex-col rounded-xl border border-card-border bg-card/85 p-3 shadow-lg backdrop-blur transition hover:border-accent/60">
       <div className="flex items-start gap-3">
@@ -248,6 +262,31 @@ function BlockCard({ block: b }: { block: BlockDef }) {
           ))}
         </div>
       )}
+
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={!canGrant}
+          onClick={onGrant}
+          title={
+            canGrant
+              ? `Grant 16× ${contentId} to inventory`
+              : "Sign in to grant blocks"
+          }
+          className={`btn-pop flex-1 px-2 py-1.5 font-mono text-[10px] font-black uppercase tracking-wide ${
+            canGrant
+              ? "bg-primary text-primary-foreground hover:opacity-90"
+              : "cursor-not-allowed bg-muted text-muted-foreground opacity-60"
+          }`}
+        >
+          {canGrant ? "Create / Grant ×16" : "Sign in to grant"}
+        </button>
+        {flash && (
+          <span className="font-mono text-[10px] font-bold text-emerald-400">
+            {flash}
+          </span>
+        )}
+      </div>
     </article>
   );
 }

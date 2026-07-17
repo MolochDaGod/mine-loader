@@ -76,6 +76,12 @@ import {
   type FleetCharacter,
 } from "@/lib/fleetCharacters";
 import { setAuthTokenGetter } from "@workspace/api-client-react";
+import { assignItemToInventory, createInventoryItem } from "@/lib/content";
+import {
+  normalizeProfessions,
+  type ProfessionBag,
+} from "@/lib/harvest";
+import type { HarvestWorldSnapshot } from "@/lib/harvest";
 
 /** The localStorage save id for an account: Grudge accounts key by stable id
  *  (`grudge:<id>`), offline accounts reproduce the legacy lowercased username. */
@@ -168,6 +174,16 @@ interface GameContextValue {
   /** Fold custom-mission progress/completions + rewards into one save write. */
   applyMissionUpdates: (updates: MissionUpdate[]) => void;
   saveGame: () => void;
+  /**
+   * Create + assign a content registry id into inventory (Codex Grant / Create).
+   * Returns the granted stack, or null if the id is not inventoriable.
+   */
+  grantContent: (id: string, count?: number) => InventoryItem | null;
+  /** Harvest profession levels (mining, woodcutting, …). */
+  professions: ProfessionBag;
+  setProfessions: (next: ProfessionBag) => void;
+  /** Persist harvest world snapshot (nodes + timers). */
+  setHarvestWorldSnapshot: (snap: HarvestWorldSnapshot | null) => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -617,6 +633,42 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const setInventory = useCallback((updater: (i: InventoryItem[]) => InventoryItem[]) => {
     setSave((s) => ({ ...s, inventory: updater(s.inventory) }));
   }, []);
+
+  const professions = useMemo(
+    () => normalizeProfessions(save.professions),
+    [save.professions],
+  );
+
+  const setProfessions = useCallback((next: ProfessionBag) => {
+    setSave((s) => ({ ...s, professions: next }));
+  }, []);
+
+  const setHarvestWorldSnapshot = useCallback(
+    (snap: HarvestWorldSnapshot | null) => {
+      setSave((s) => ({
+        ...s,
+        harvestWorld: snap ?? undefined,
+      }));
+    },
+    [],
+  );
+
+  /** Codex / Creator grant path — content SSOT create → assign. */
+  const grantContent = useCallback((id: string, count = 1): InventoryItem | null => {
+    const template = createInventoryItem(id, count);
+    if (!template) return null;
+    // Use saveRef so callers get a synchronous return value (setState is async).
+    const { inventory, item, ok } = assignItemToInventory(
+      saveRef.current.inventory,
+      id,
+      count,
+    );
+    if (!ok || !item) return null;
+    const merged = { ...saveRef.current, inventory };
+    saveRef.current = merged;
+    setSave(merged);
+    return item;
+  }, []);
   const setScene = useCallback((next: SceneDoc) => {
     setSave((s) => ({ ...s, scene: next }));
   }, []);
@@ -795,8 +847,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
       completeQuest,
       applyMissionUpdates,
       saveGame,
+      grantContent,
+      professions,
+      setProfessions,
+      setHarvestWorldSnapshot,
     }),
-    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, fleetCharacters, refreshFleetCharacters, selectFleetCharacter, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame],
+    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, fleetCharacters, refreshFleetCharacters, selectFleetCharacter, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame, grantContent, professions, setProfessions, setHarvestWorldSnapshot],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

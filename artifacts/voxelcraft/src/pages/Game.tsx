@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
-import { HUD } from "@/components/HUD";
-import { PlayHotbar } from "@/components/PlayHotbar";
 import { InventoryPanel } from "@/components/InventoryPanel";
+import { PlayModeHud } from "@/components/play/PlayModeHud";
 import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
@@ -15,6 +14,10 @@ import { CraftingBench } from "@/components/CraftingBench";
 import { ContainerPanel } from "@/components/ContainerPanel";
 import { blueprintRecipeId } from "@/lib/gridCraft";
 import { CombatHUD } from "@/components/CombatHUD";
+import { CharacterCard } from "@/components/mmo/CharacterCard";
+import { SkillTreePanel } from "@/components/mmo/SkillTreePanel";
+import { MmoTheme } from "@/components/mmo/MmoChrome";
+import { MMO } from "@/lib/mmoUi";
 import { GameIcon } from "@/components/GameIcon";
 import { CoopPanel } from "@/components/CoopPanel";
 import { WorldServerPanel } from "@/components/WorldServerPanel";
@@ -39,7 +42,8 @@ import {
   ARROW_ITEM_ID,
   type LootStack,
 } from "@/lib/items";
-import { resolveHeldItem } from "@/lib/heldItemState";
+import { resolveHeldFromContent } from "@/lib/content";
+import type { HarvestSwingResult } from "@/lib/harvest";
 import { Crosshair } from "@/components/Crosshair";
 import {
   CROSSHAIR_HEX,
@@ -57,12 +61,14 @@ import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 import { applyMissionEvent, type MissionEvent } from "@/lib/missions";
 import { summarizeEquipment } from "@/lib/characterEquipment";
 
-type Tab = "world" | "chat" | "inventory" | "quests";
+type Tab = "world" | "chat" | "inventory" | "quests" | "character" | "skills";
 
 const TABS: { id: Tab; label: string; icon: string; iconKey: string }[] = [
   { id: "world", label: "World", icon: "🌍", iconKey: "explore" },
   { id: "chat", label: "Villagers", icon: "💬", iconKey: "trade" },
   { id: "inventory", label: "Inventory", icon: "🎒", iconKey: "inventory" },
+  { id: "character", label: "Hero", icon: "🛡️", iconKey: "equip" },
+  { id: "skills", label: "Skills", icon: "✨", iconKey: "scriptable-skills" },
   { id: "quests", label: "Quests", icon: "📜", iconKey: "mission-log" },
 ];
 
@@ -148,6 +154,9 @@ export default function Game() {
     cosmetics,
     takeContainerLoot,
     currentWorld,
+    professions,
+    setProfessions,
+    setHarvestWorldSnapshot,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -429,6 +438,35 @@ export default function Game() {
     getProgress: buildWorldProgress,
   });
 
+  // Harvest profession + anim feedback (nodes + profession-mapped blocks).
+  const onHarvest = (result: HarvestSwingResult) => {
+    if (!result.hit) {
+      if (result.reason === "skill_gate") {
+        showToast("🔒 Profession level too low for that node");
+      } else if (result.reason === "wrong_tool") {
+        showToast("🔧 Wrong tool for this harvestable");
+      } else if (result.reason === "time_gate") {
+        showToast("🌙 Only available at certain hours");
+      }
+      return;
+    }
+    if (result.professions) {
+      setProfessions(result.professions);
+      const eng = canvasRef.current?.engine;
+      eng?.setHarvestState(result.professions);
+    }
+    if (result.levelsGained && result.levelsGained > 0 && result.professionId) {
+      showToast(
+        `⭐ ${result.professionId} +${result.levelsGained} level${result.levelsGained > 1 ? "s" : ""}`,
+      );
+    }
+    // Anim intent is applied in-engine (IK / swing); post FX can hook later
+    if (result.broken && result.locationId) {
+      // Map pin identity for debugging / future minimap
+      console.debug("[harvest] broken", result.locationId, result.defId);
+    }
+  };
+
   // Loot from mining a block — fold each stack into the inventory. Bolts also
   // re-sync the engine's live ammo (the Play-mode authority) so the crossbow can
   // use them immediately without the onCombat mirror fighting back. (Chest loot
@@ -557,13 +595,13 @@ export default function Game() {
   }, [account, navigate]);
 
   // Show the selected hotbar item in the player's hand during Play mode; clear
-  // it in any other mode. resolveHeldItem is the single source of truth for
-  // what any item looks like in hand and what the primary action does.
+  // it in any other mode. Content SSOT (create→assign→render→script) resolves
+  // model, place type, combat, consume, and throw for every inventoriable id.
   useEffect(() => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
     if (mode === "play") {
-      const held = resolveHeldItem(inventory[heldSlot]);
+      const held = resolveHeldFromContent(inventory[heldSlot]);
       eng.setHeldItem(held.modelKey, {
         damage: held.damage ?? undefined,
         ranged: held.ranged,
@@ -583,6 +621,7 @@ export default function Game() {
         placeType: held.placeType,
         placeItemId: held.placeType ? held.itemId : null,
         placeCount: held.placeType ? held.count : 0,
+        itemId: held.itemId,
       });
     } else {
       eng.setHeldItem(null);
@@ -596,6 +635,27 @@ export default function Game() {
     if (!eng) return;
     eng.setArmorDefense(totalDefense);
   }, [mode, totalDefense]);
+
+  // Sync harvest professions + snapshot into the engine on enter Play.
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng || mode !== "play") return;
+    eng.setHarvestState(professions);
+    eng.ensureHarvestField(world.seed);
+    // Persist snapshot periodically via save is handled on logout/saveGame;
+    // push current world into save when leaving play.
+  }, [mode, professions, world.seed]);
+
+  useEffect(() => {
+    if (mode === "play") return;
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    try {
+      setHarvestWorldSnapshot(eng.getHarvestWorld().toSnapshot());
+    } catch {
+      /* engine may be mid-dispose */
+    }
+  }, [mode, setHarvestWorldSnapshot]);
 
   // Mirror the visual equipment (armor tiers + cosmetics) onto the engine so
   // the third-person avatar — and co-op/shared-world peers — show what's worn.
@@ -791,6 +851,7 @@ export default function Game() {
         onCombat={onCombat}
         onPrompt={setPrompt}
         onLoot={onLoot}
+        onHarvest={onHarvest}
         onOpenContainer={onOpenContainer}
         onTrapPlaced={onTrapPlaced}
         onItemUsed={onItemUsed}
@@ -979,8 +1040,9 @@ export default function Game() {
         </div>
       </div>
 
-      {mode === "play" && <HUD />}
-      {mode === "play" && <PlayHotbar />}
+      {/* Production play HUD — craftpix 896711 part_3 harvest/combat bars */}
+      {mode === "play" && <PlayModeHud combat={combat} />}
+      {/* Boss / hurt / spell overlay keeps sitting above the part_3 chrome */}
       {mode === "play" && <CombatHUD combat={combat} />}
 
       {/* Play-mode crosshair + hint */}
@@ -1000,7 +1062,7 @@ export default function Game() {
               color follows the player's choice (red when an enemy is in arc) */}
           {(() => {
             // weapons/tools carry a 3D model; blocks use place reticle; food none
-            const heldResolved = resolveHeldItem(inventory[heldSlot]);
+            const heldResolved = resolveHeldFromContent(inventory[heldSlot]);
             const heldIsTool = heldResolved.behavior === "melee" || heldResolved.behavior === "magic";
             const heldIsRanged = isRangedItem(inventory[heldSlot]);
             const heldIsPlace = heldResolved.behavior === "place";
@@ -1104,34 +1166,50 @@ export default function Game() {
             />
           ) : (
             <>
-              <div className="flex gap-2">
+              <MmoTheme>
+              <div className="flex flex-wrap gap-1.5">
                 {visibleTabs.map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setTab(t.id)}
-                    className={`btn-pop relative flex-1 px-2 py-2 text-xs font-black uppercase tracking-wide ${
-                      tab === t.id
-                        ? "btn-pop-active bg-primary text-primary-foreground"
-                        : "bg-card text-foreground hover:bg-muted"
+                    className={`relative min-w-[4.5rem] flex-1 px-2 py-2 font-mono text-[10px] font-black uppercase tracking-wide ${
+                      tab === t.id ? "brightness-110" : "opacity-80 hover:opacity-100"
                     }`}
+                    style={{
+                      backgroundImage: `url(${
+                        tab === t.id ? MMO.menuBtnHover : MMO.menuBtn
+                      })`,
+                      backgroundSize: "100% 100%",
+                      color: "#1a1208",
+                      border: 0,
+                      minHeight: "2.1rem",
+                    }}
                   >
                     <GameIcon
                       name={t.iconKey}
                       fallback={t.icon}
-                      size={18}
+                      size={16}
                       className="mr-1 inline-block align-middle"
                     />
                     <span className="hidden sm:inline align-middle">{t.label}</span>
                     {t.id === "quests" && activeQuests > 0 && (
-                      <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-black text-accent-foreground">
+                      <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[9px] font-black text-black">
                         {activeQuests}
                       </span>
                     )}
                   </button>
                 ))}
               </div>
+              </MmoTheme>
 
-              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-card-border bg-card/85 p-4 backdrop-blur">
+              <div
+                className="min-h-0 flex-1 overflow-y-auto rounded-md border border-amber-900/40 p-3 backdrop-blur"
+                style={{
+                  backgroundImage: `url(${MMO.windowBg})`,
+                  backgroundSize: "100% 100%",
+                  backgroundColor: "rgba(12,10,8,0.88)",
+                }}
+              >
                 {tab === "world" && (
                   <WorldControls
                     onRegenerate={regenerate}
@@ -1170,6 +1248,8 @@ export default function Game() {
                   />
                 )}
                 {tab === "inventory" && <InventoryPanel />}
+                {tab === "character" && <CharacterCard />}
+                {tab === "skills" && <SkillTreePanel />}
                 {tab === "quests" && (
                   <QuestLog
                     missions={liveScene.current?.custom?.missions ?? []}

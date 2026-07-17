@@ -195,6 +195,23 @@ export const BONE_CANDIDATES: Record<AttachPoint, string[]> = {
   footR: ["mixamorigRightFoot", "mixamorig:RightFoot", "RightFoot"],
 };
 
+/** Right-arm chain for two-bone IK (shoulder → elbow → hand). */
+export const ARM_CHAIN_CANDIDATES = {
+  upper: [
+    "mixamorigRightArm",
+    "mixamorig:RightArm",
+    "RightArm",
+    "mixamorigRightUpperArm",
+  ],
+  mid: [
+    "mixamorigRightForeArm",
+    "mixamorig:RightForeArm",
+    "RightForeArm",
+    "mixamorigRightLowerArm",
+  ],
+  end: ["mixamorigRightHand", "mixamorig:RightHand", "RightHand"],
+} as const;
+
 /** Minimal Object3D shape needed for bone lookup (keeps this module free of a
  *  hard three.js dependency so tests stay headless). */
 export interface BoneLike {

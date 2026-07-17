@@ -36,6 +36,7 @@ interface Props {
   onCombat?: (s: CombatState) => void;
   onPrompt?: (text: string | null) => void;
   onLoot?: (loot: LootStack[]) => void;
+  onHarvest?: (result: import("@/lib/harvest").HarvestSwingResult) => void;
   onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
   onTrapPlaced?: (itemId: string) => void;
   onItemUsed?: (itemId: string) => void;
@@ -79,6 +80,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onCombat,
     onPrompt,
     onLoot,
+    onHarvest,
     onOpenContainer,
     onTrapPlaced,
     onItemUsed,
@@ -125,6 +127,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onCombat = onCombat;
     engine.onPrompt = onPrompt;
     engine.onLoot = onLoot;
+    engine.onHarvest = onHarvest;
     engine.onOpenContainer = onOpenContainer;
     engine.onTrapPlaced = onTrapPlaced;
     engine.onItemUsed = onItemUsed;

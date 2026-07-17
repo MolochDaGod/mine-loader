@@ -16,16 +16,23 @@ Last verified: 2026-07-16 (local unit tests + live API probes).
 ## Unit tests (local)
 
 ```
-85 passed (8 files)
-- modelLibrary.scale.test.ts (scale / footprint / displayOnly)
-- chunkWorld/mcChunk.test.ts (16×16 MC seed tiles)
-- heldItemState.test.ts (place/cat:/combat behaviors)
-- characterEquipment.test.ts (box_hero attach points)
-- allyRoles.test.ts
-- epicFightLoader.test.ts (skeleton build)
-- dungeonNav.test.ts
-- worldSites.test.ts
+content SSOT + held + recipes (2026-07-16):
+- content/content.test.ts (10) — create/assign/render/script registry
+- heldItemState.test.ts (11) — place/cat:/combat behaviors + modelMap
+- recipes.test.ts + itemPicker.test.ts (19)
+Also: modelLibrary.scale, chunkWorld, characterEquipment, allyRoles, epicFight, dungeonNav, worldSites
 ```
+
+## Content pipeline (create → assign → render → script)
+
+| Step | API | Surface |
+|------|-----|---------|
+| Create | `createInventoryItem` / `createItem` | Codex Grant, loot, missions |
+| Assign | `assignItemToInventory` · `grantContent` | useGame + Codex cards |
+| Render | `resolveHeldFromContent` → `modelKey` | Game.tsx `setHeldItem` |
+| Script | `HeldBehavior` + placeType/trap/throw/consume | engine primary action |
+
+See `docs/CONTENT_SSOT.md`.
 
 ## Subsystem matrix
 

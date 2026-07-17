@@ -16,6 +16,24 @@ import {
 } from "./items";
 import type { TrapSpec } from "./gameTypes";
 import {
+  HarvestWorld,
+  getHarvestSession,
+  BLOCK_TO_HARVEST,
+  getHarvestDef,
+  DebrisPool,
+  debrisPaletteForFx,
+  solveTwoBone,
+  quatFromYToDir,
+  slerpQuat,
+  ikWeightEnvelope,
+  findNamedBone,
+  ARM_BONE_CANDIDATES,
+  type ProfessionBag,
+  type HarvestSwingResult,
+  type HarvestAnimIntent,
+  type IkHandHint,
+} from "./harvest";
+import {
   BLOCK_CATALOG,
   CATALOG_ATLAS_COLS,
   CATALOG_TILE,
@@ -1395,6 +1413,28 @@ export class VoxelEngine {
   // cell; resets when the player targets a different cell. Catalog blocks need
   // `blockMineHits()` swings before they break.
   private mineProgress: { key: string; hits: number } | null = null;
+  /** Harvest world (nodes, colliders layers, respawn). Shared with React session. */
+  private harvestWorld: HarvestWorld = getHarvestSession();
+  private harvestProfessions: ProfessionBag = {};
+  private heldToolItemId: string | null = null;
+  private harvestTickAcc = 0;
+  private lastHarvestAnim: HarvestAnimIntent | null = null;
+  /** Active two-bone IK strike (third-person arm → hit point). */
+  private harvestIk: {
+    target: THREE.Vector3;
+    peak: number;
+    blendIn: number;
+    hold: number;
+    blendOut: number;
+    elapsed: number;
+    poleSign: 1 | -1;
+  } | null = null;
+  /** Instanced harvest debris + pure collider sim. */
+  private debrisPool = new DebrisPool({ max: 256, planeY: 0, gravity: 18, substeps: 4 });
+  private debrisMesh: THREE.InstancedMesh | null = null;
+  private debrisDummy = new THREE.Object3D();
+  private debrisColors: number[] = debrisPaletteForFx("dust");
+  private debrisMat: THREE.MeshStandardMaterial | null = null;
 
   private authoredGroup: THREE.Group | null = null; // authored props + npcs
   private gizmoGroup: THREE.Group | null = null; // colliders / triggers / paths
@@ -1813,6 +1853,11 @@ export class VoxelEngine {
   onPrompt?: (text: string | null) => void;
   /** Loot rolled from mining a block — React folds it into inventory directly. */
   onLoot?: (loot: LootStack[]) => void;
+  /**
+   * Harvest system event (node swing / block profession resolve) — professions,
+   * anim intent, location UUIDs. React updates save + VFX.
+   */
+  onHarvest?: (result: HarvestSwingResult) => void;
   /** An opened world chest's contents — React shows a container window to take
    *  from (instead of silent auto-loot). `dungeon` flags richer chests. */
   onOpenContainer?: (loot: LootStack[], dungeon: boolean) => void;
@@ -5332,6 +5377,8 @@ export class VoxelEngine {
     // advance short-lived impact FX (trap bursts / weapon-hit sparks). Ticked
     // here so they finish smoothly regardless of on-foot vs. boat play.
     if (this.fxBits.length || this.fxFlashes.length) this.updateFx(dt);
+    // Harvest debris (instanced + sphere colliders / ground substeps)
+    this.updateHarvestDebris(dt);
 
     if (this.cfg.cloudSpeed > 0 && this.cloudGroup.children.length > 0) {
       const WORLD = CHUNK_SIZES[this.cfg.chunkIdx];
@@ -5482,10 +5529,13 @@ export class VoxelEngine {
       placeType?: string | null;
       placeItemId?: string | null;
       placeCount?: number;
+      /** inventory item id for harvest tool family resolution */
+      itemId?: string | null;
     },
   ) {
     // Always refresh the gameplay metadata (count/damage can change without the
     // model key changing — e.g. placing one trap from a stack).
+    this.heldToolItemId = meta?.itemId ?? meta?.useItemId ?? meta?.placeItemId ?? modelKey;
     this.heldDamage = meta?.damage ?? null;
     this.heldTrap = meta?.trap ?? null;
     this.heldTrapItemId = meta?.trapItemId ?? null;
@@ -7167,6 +7217,8 @@ export class VoxelEngine {
       );
     }
     anim.update(dt);
+    // Harvest two-bone IK must win over the mixer pose this frame.
+    this.updateHarvestIk(dt);
   }
 
   /* ---------- co-op (WebRTC P2P) ---------- */
@@ -7831,6 +7883,8 @@ export class VoxelEngine {
     // Creator: apply the scene's active movement preset (defaults when none)
     // and reset per-session reach-mission state.
     this.movement = resolveMovement(this.scene_?.custom);
+    // Harvest field: seed default nodes (or authored scene.harvestables)
+    this.ensureHarvestField(this.lastSeed ?? 0);
     this.reachFired.clear();
     this.reachAcc = 0;
     // rebuild beacons for all active targets (a new session refires) and show
@@ -8114,6 +8168,16 @@ export class VoxelEngine {
     // tick combat timers / stamina / death-respawn first so the rest of the
     // frame (movement override, foe AI) sees fresh state
     this.tickCombat(dt);
+    // Harvest regrow / wash-up / animal soft-respawn (~4 Hz is enough)
+    this.harvestTickAcc += dt;
+    if (this.harvestTickAcc >= 0.25) {
+      const hdt = this.harvestTickAcc;
+      this.harvestTickAcc = 0;
+      this.harvestWorld.update(hdt, {
+        worldSeed: this.lastSeed,
+        enableWashUp: true,
+      });
+    }
     // dungeon spike traps: damage the player standing on a spike cell, on the
     // same 0.5s DoT cadence as lava (mirrors lavaDmgAcc).
     if (this.dungeonActive && this.dungeonSpikes.length && !this.playDead) {
@@ -10347,10 +10411,10 @@ export class VoxelEngine {
       fit: ATTACK_DUR,
       fade: 0.08,
     });
-    // Harvest: mining tools / bare hands on soft blocks break under the
-    // crosshair. Combat-only weapons (sword/mace without dig affinity) skip
-    // terrain so they don't gobble harvestable ground mid-fight.
-    this.tryMineBlock();
+    // Harvest nodes (trees/ore/scrap) — tool cone + colliders / profession gate
+    const hitNode = this.tryHarvestNodeSwing();
+    // Harvest blocks under crosshair (terrain) when tool can dig
+    if (!hitNode) this.tryMineBlock();
     // co-op: let other players see the swing animation
     if (this.coopActive) this.onCoopAction?.({ kind: "melee" });
     // the swing is loud — nearby foes notice and start investigating
@@ -10523,9 +10587,360 @@ export class VoxelEngine {
     });
     for (const [tox, toz] of this.tileOriginsForCell(x, z))
       this.remeshTile(tox, toz);
-    const drops = this.filterLoot(rollBlockDrops(type));
+    // Profession-aware harvest resolution when this block maps to a harvest def
+    const toolId = this.heldToolItemId ?? this.heldKey ?? "hand";
+    const harvestRes = BLOCK_TO_HARVEST[type]
+      ? this.harvestWorld.resolveBlockMine(
+          type,
+          this.harvestProfessions,
+          toolId,
+          this.heldKey ?? undefined,
+        )
+      : null;
+    if (harvestRes?.hit && harvestRes.professions) {
+      this.harvestProfessions = harvestRes.professions;
+      this.onHarvest?.(harvestRes);
+    }
+    const drops = this.filterLoot(
+      harvestRes?.loot?.length
+        ? harvestRes.loot.map((l) => ({
+            id: l.id,
+            name: l.name,
+            emoji: l.emoji,
+            count: l.count,
+            model: l.model,
+          }))
+        : rollBlockDrops(type),
+    );
     if (drops.length) this.onLoot?.(drops);
     return true;
+  }
+
+  /** Bind React profession bag + optional snapshot before Play. */
+  setHarvestState(
+    professions: ProfessionBag,
+    snapshot?: import("./harvest/world").HarvestWorldSnapshot | null,
+  ): void {
+    this.harvestProfessions = professions ?? {};
+    if (snapshot) this.harvestWorld.loadSnapshot(snapshot);
+  }
+
+  getHarvestWorld(): HarvestWorld {
+    return this.harvestWorld;
+  }
+
+  getHarvestProfessions(): ProfessionBag {
+    return this.harvestProfessions;
+  }
+
+  /** Seed default harvest field if empty (first enter Play). */
+  ensureHarvestField(worldSeed: number): void {
+    if (this.harvestWorld.all().length > 0) return;
+    // Authored scene harvestables
+    const authored = this.scene_?.harvestables ?? [];
+    if (authored.length) {
+      for (const h of authored) {
+        const def = getHarvestDef(h.defId);
+        if (!def) continue;
+        this.harvestWorld.spawnFromDef(def, h.pos, {
+          yaw: h.yaw,
+          scale: h.scale,
+          worldSeed,
+          locationId: h.locationId,
+          instanceId: h.id.startsWith("hrvi_") ? h.id : undefined,
+        });
+      }
+    } else {
+      this.harvestWorld.seedDefaultField(worldSeed, 28);
+      this.harvestWorld.spawnWashUp(worldSeed, 24, 3);
+    }
+  }
+
+  /**
+   * Swing at harvest nodes (trees/ore props) using tool collider cone + layers.
+   * Called from play attack path before/after block mine.
+   */
+  tryHarvestNodeSwing(): boolean {
+    if (this.mode !== "play" || this.playDead) return false;
+    const origin = this.playPos.clone();
+    origin.y += 1.45;
+    const dir = new THREE.Vector3(0, 0, -1)
+      .applyAxisAngle(new THREE.Vector3(1, 0, 0), this.playPitch)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.playYaw)
+      .normalize();
+    const toolId = this.heldToolItemId ?? this.heldKey ?? "hand";
+    const res = this.harvestWorld.applySwing({
+      origin: { x: origin.x, y: origin.y, z: origin.z },
+      direction: { x: dir.x, y: dir.y, z: dir.z },
+      reach: MINE_REACH,
+      arcDot: ATTACK_ARC,
+      toolItemId: toolId,
+      toolModel: this.heldKey ?? undefined,
+      professions: this.harvestProfessions,
+      worldHour: this.cfg.tod ?? 12,
+    });
+    if (!res.hit) return false;
+    if (res.professions) this.harvestProfessions = res.professions;
+    this.lastHarvestAnim = res.anim ?? null;
+    this.onHarvest?.(res);
+    if (res.loot?.length) {
+      this.onLoot?.(
+        res.loot.map((l) => ({
+          id: l.id,
+          name: l.name,
+          emoji: l.emoji,
+          count: l.count,
+          model: l.model,
+        })),
+      );
+    }
+    // Hit FX at strike point
+    if (res.anim?.ik?.target) {
+      const p = res.anim.ik.target;
+      this.spawnHitFx(p.x, p.y, p.z, res.broken ? 0.55 : 0.28);
+      this.beginHarvestIk(res.anim.ik);
+    }
+    // Debris chunk pool (instanced + sphere colliders) on break
+    if (res.broken && res.anim?.chunks && res.anim.chunks.count > 0) {
+      const p = res.anim.ik?.target ?? {
+        x: this.playPos.x,
+        y: this.playPos.y + 1,
+        z: this.playPos.z - 1,
+      };
+      this.spawnHarvestDebris(p, res.anim.chunks);
+    }
+    // Avatar attack anim (tool swing) — CharacterAnimator path
+    if (this.playerAnimator && res.anim?.playerClips?.length) {
+      this.playerAnimator.playOnce(res.anim.playerClips, {
+        fade: 0.08,
+        timeScale: res.anim.timeScale ?? 1,
+      });
+    }
+    return true;
+  }
+
+  /** Start two-bone IK envelope toward harvest strike point. */
+  private beginHarvestIk(ik: IkHandHint): void {
+    this.harvestIk = {
+      target: new THREE.Vector3(ik.target.x, ik.target.y, ik.target.z),
+      peak: Math.max(0, Math.min(1, ik.weight)),
+      blendIn: Math.max(0.02, ik.blendIn),
+      hold: 0.12,
+      blendOut: Math.max(0.05, ik.blendOut),
+      elapsed: 0,
+      poleSign: ik.poleSign,
+    };
+  }
+
+  /** Ensure InstancedMesh for debris exists (shared box geo, vertex colors). */
+  private ensureDebrisMesh(palette: number[]): void {
+    if (this.debrisMesh && this.debrisColors.length === palette.length) return;
+    if (this.debrisMesh) {
+      this.scene.remove(this.debrisMesh);
+      this.debrisMesh.geometry.dispose();
+      (this.debrisMesh.material as THREE.Material).dispose();
+      this.debrisMesh = null;
+    }
+    this.debrisColors = palette.slice();
+    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    // Per-instance color via InstancedBufferAttribute
+    const colors = new Float32Array(this.debrisPool.max * 3);
+    for (let i = 0; i < this.debrisPool.max; i++) {
+      const c = new THREE.Color(palette[i % palette.length]!);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute("color", new THREE.InstancedBufferAttribute(colors, 3));
+    this.debrisMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.85,
+      metalness: 0.05,
+      flatShading: true,
+    });
+    const mesh = new THREE.InstancedMesh(geo, this.debrisMat, this.debrisPool.max);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.count = 0;
+    mesh.userData.harvestLayer = DebrisPool.layer();
+    this.debrisMesh = mesh;
+    this.scene.add(mesh);
+  }
+
+  private spawnHarvestDebris(
+    origin: { x: number; y: number; z: number },
+    spec: NonNullable<HarvestAnimIntent["chunks"]>,
+  ): void {
+    const palette = debrisPaletteForFx(spec.fx);
+    this.ensureDebrisMesh(palette);
+    this.debrisPool.spawnBurst({
+      origin,
+      spec,
+      paletteSize: palette.length,
+    });
+    // Re-tint instances by colorIndex
+    if (this.debrisMesh) {
+      const attr = this.debrisMesh.geometry.getAttribute(
+        "color",
+      ) as THREE.InstancedBufferAttribute;
+      for (let i = 0; i < this.debrisPool.max; i++) {
+        const ch = this.debrisPool.chunks[i]!;
+        if (!ch.active) continue;
+        const col = new THREE.Color(
+          palette[ch.colorIndex % palette.length] ?? 0x888888,
+        );
+        attr.setXYZ(i, col.r, col.g, col.b);
+      }
+      attr.needsUpdate = true;
+    }
+    this.syncDebrisMesh();
+  }
+
+  /** Push debris sim → InstancedMesh matrices. */
+  private syncDebrisMesh(): void {
+    if (!this.debrisMesh) return;
+    let visible = 0;
+    const dummy = this.debrisDummy;
+    for (let i = 0; i < this.debrisPool.max; i++) {
+      const c = this.debrisPool.chunks[i]!;
+      if (!c.active) continue;
+      dummy.position.set(c.x, c.y, c.z);
+      dummy.rotation.set(c.rx, c.ry, c.rz);
+      dummy.scale.setScalar(c.scale);
+      dummy.updateMatrix();
+      this.debrisMesh.setMatrixAt(visible, dummy.matrix);
+      visible++;
+    }
+    this.debrisMesh.count = visible;
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Apply two-bone IK on box_hero right arm toward harvest target.
+   * Must run **after** CharacterAnimator/mixer update so it wins the frame.
+   */
+  private updateHarvestIk(dt: number): void {
+    if (!this.harvestIk || !this.playerAvatar) {
+      this.harvestIk = this.harvestIk && this.harvestIk.elapsed < 99
+        ? this.harvestIk
+        : null;
+      if (!this.harvestIk) return;
+    }
+    const ik = this.harvestIk;
+    ik.elapsed += dt;
+    const w = ikWeightEnvelope(
+      ik.elapsed,
+      ik.blendIn,
+      ik.hold,
+      ik.blendOut,
+      ik.peak,
+    );
+    if (w <= 0.001) {
+      this.harvestIk = null;
+      return;
+    }
+    const root = this.playerAvatar;
+    const upper = findNamedBone(root, ARM_BONE_CANDIDATES.upper) as THREE.Object3D | null;
+    const mid = findNamedBone(root, ARM_BONE_CANDIDATES.mid) as THREE.Object3D | null;
+    const end = findNamedBone(root, ARM_BONE_CANDIDATES.end) as THREE.Object3D | null;
+    if (!upper || !mid || !end) return;
+
+    // World positions from current (animated) pose
+    const rootW = new THREE.Vector3();
+    const midW = new THREE.Vector3();
+    const endW = new THREE.Vector3();
+    upper.getWorldPosition(rootW);
+    mid.getWorldPosition(midW);
+    end.getWorldPosition(endW);
+    const lenA = rootW.distanceTo(midW) || 0.28;
+    const lenB = midW.distanceTo(endW) || 0.26;
+
+    // Pole: to the side of the shoulder (character right * poleSign)
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(
+      root.getWorldQuaternion(new THREE.Quaternion()),
+    );
+    const pole = rootW
+      .clone()
+      .add(right.multiplyScalar(0.45 * ik.poleSign))
+      .add(new THREE.Vector3(0, -0.15, 0));
+
+    const solved = solveTwoBone({
+      root: { x: rootW.x, y: rootW.y, z: rootW.z },
+      mid: { x: midW.x, y: midW.y, z: midW.z },
+      end: { x: endW.x, y: endW.y, z: endW.z },
+      lenA,
+      lenB,
+      pole: { x: pole.x, y: pole.y, z: pole.z },
+      target: { x: ik.target.x, y: ik.target.y, z: ik.target.z },
+    });
+
+    // Convert world bone directions into parent-local rotations (Mixamo +Y).
+    this.applyBoneDirBlend(upper, solved.dirA, w);
+    this.applyBoneDirBlend(mid, solved.dirB, w);
+
+    // First-person: nudge held tool slightly toward target for readability
+    if (this.camView === "first" && this.heldHolder && w > 0.2) {
+      const aim = ik.target.clone().sub(this.playPos);
+      aim.y -= 1.2;
+      const yawOff = Math.atan2(aim.x, -aim.z) - this.playYaw;
+      this.heldHolder.rotation.z = THREE.MathUtils.lerp(
+        this.heldHolder.rotation.z,
+        THREE.MathUtils.clamp(yawOff, -0.35, 0.35) * w,
+        0.4,
+      );
+      this.heldHolder.rotation.x = THREE.MathUtils.lerp(
+        this.heldHolder.rotation.x,
+        -0.25 * w,
+        0.35,
+      );
+    }
+  }
+
+  /** Blend a bone's local rotation so its +Y aims along world `dir`. */
+  private applyBoneDirBlend(
+    bone: THREE.Object3D,
+    dir: { x: number; y: number; z: number },
+    weight: number,
+  ): void {
+    const parent = bone.parent;
+    if (!parent) return;
+    const parentQ = parent.getWorldQuaternion(new THREE.Quaternion());
+    const invParent = parentQ.clone().invert();
+    // world rotation that maps +Y → dir
+    const qWorld = quatFromYToDir(dir);
+    const worldQuat = new THREE.Quaternion(qWorld.x, qWorld.y, qWorld.z, qWorld.w);
+    const localTarget = invParent.multiply(worldQuat);
+    const cur = bone.quaternion.clone();
+    const blended = slerpQuat(
+      { x: cur.x, y: cur.y, z: cur.z, w: cur.w },
+      { x: localTarget.x, y: localTarget.y, z: localTarget.z, w: localTarget.w },
+      weight,
+    );
+    bone.quaternion.set(blended.x, blended.y, blended.z, blended.w);
+  }
+
+  /** Terrain height sample for debris sphere colliders. */
+  private sampleDebrisGround(x: number, z: number): { groundY: number | null } {
+    if (!this.getBlockFn) return { groundY: this.playPos.y - 0.05 };
+    // Walk down a short column for top solid
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    for (let y = Math.min(80, Math.floor(this.playPos.y) + 4); y >= 0; y--) {
+      const t = this.getBlockFn(ix, y, iz);
+      if (t) return { groundY: y + 1 };
+    }
+    return { groundY: 0 };
+  }
+
+  private updateHarvestDebris(dt: number): void {
+    if (this.debrisPool.activeCount() === 0) {
+      if (this.debrisMesh) this.debrisMesh.count = 0;
+      return;
+    }
+    this.debrisPool.update(dt, (x, z) => this.sampleDebrisGround(x, z));
+    this.syncDebrisMesh();
   }
 
   /**
@@ -11260,6 +11675,14 @@ export class VoxelEngine {
       fl.mat.dispose();
     }
     this.fxFlashes.length = 0;
+    this.debrisPool.clear();
+    if (this.debrisMesh) {
+      this.scene.remove(this.debrisMesh);
+      this.debrisMesh.geometry.dispose();
+      (this.debrisMesh.material as THREE.Material).dispose();
+      this.debrisMesh = null;
+    }
+    this.harvestIk = null;
   }
 
   /** Build (and cache) the shared trap mesh material for a trap type. */

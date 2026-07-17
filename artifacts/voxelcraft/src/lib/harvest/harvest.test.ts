@@ -1,0 +1,232 @@
+import { describe, expect, it } from "vitest";
+import {
+  HarvestWorld,
+  locationIdForCell,
+  isHarvestId,
+  parseHarvestId,
+  getHarvestDef,
+  allHarvestDefs,
+  grantProfessionXp,
+  rewardMultiplier,
+  toolFamilyFromItem,
+  toolMatchesDef,
+  resolveToolHit,
+  HarvestLayer,
+  TOOL_HIT_MASK,
+  intentForHit,
+  BLOCK_TO_HARVEST,
+} from "./index";
+
+describe("harvest UUID system", () => {
+  it("creates stable location ids from world seed + cell", () => {
+    const a = locationIdForCell(42, 3, 0, -7, "oak_tree");
+    const b = locationIdForCell(42, 3, 0, -7, "oak_tree");
+    const c = locationIdForCell(43, 3, 0, -7, "oak_tree");
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+    expect(isHarvestId(a, "location")).toBe(true);
+    expect(parseHarvestId(a)?.kind).toBe("location");
+  });
+});
+
+describe("harvest defs + layers", () => {
+  it("catalog is non-empty and look-upable", () => {
+    expect(allHarvestDefs().length).toBeGreaterThan(5);
+    expect(getHarvestDef("oak_tree")?.requiredTool).toBe("axe");
+    expect(getHarvestDef("hrvd_iron_ore_node")?.profession).toBe("mining");
+  });
+
+  it("every definition is fully deployed for anim + combat usage", () => {
+    const defs = allHarvestDefs();
+    expect(defs.length).toBeGreaterThanOrEqual(10);
+    for (const d of defs) {
+      expect(d.id.startsWith("hrvd_"), d.slug).toBe(true);
+      expect(d.anim.playerSwing.length, `${d.slug} playerSwing`).toBeGreaterThan(0);
+      expect(d.anim.destroy.length, `${d.slug} destroy`).toBeGreaterThan(0);
+      expect(d.anim.chunkCount, d.slug).toBeGreaterThanOrEqual(0);
+      expect(
+        ["none", "dust", "spark", "leaf", "splash", "bone"].includes(d.anim.breakFx),
+        d.slug,
+      ).toBe(true);
+      expect(d.collider.halfExtents.x).toBeGreaterThan(0);
+      expect(d.collider.layer).toBeGreaterThan(0);
+      expect(d.drops.length).toBeGreaterThan(0);
+      expect(d.respawnSec).toBeGreaterThan(0);
+      // intent pipeline must resolve for hit + break
+      const hitIntent = intentForHit(
+        d,
+        {
+          instanceId: "t",
+          defId: d.id,
+          distance: 1,
+          point: { x: 0, y: 1, z: -1 },
+          alignment: 0.8,
+          strikePitchDeg: 0,
+          strikeYawDeg: 0,
+        },
+        { remainingHealth: d.maxHealth * 0.5, maxHealth: d.maxHealth, willBreak: false },
+      );
+      expect(hitIntent.playerClips.length).toBeGreaterThan(0);
+      expect(hitIntent.ik?.target).toBeTruthy();
+      const breakIntent = intentForHit(
+        d,
+        {
+          instanceId: "t",
+          defId: d.id,
+          distance: 1,
+          point: { x: 0, y: 1, z: -1 },
+          alignment: 0.9,
+          strikePitchDeg: 5,
+          strikeYawDeg: 10,
+        },
+        { remainingHealth: 0, maxHealth: d.maxHealth, willBreak: true },
+      );
+      expect(breakIntent.phase).toBe("destroy");
+      expect(breakIntent.chunks?.count).toBe(d.anim.chunkCount);
+      expect(breakIntent.chunks?.fx).toBe(d.anim.breakFx);
+    }
+  });
+
+  it("tool families match defs", () => {
+    const oak = getHarvestDef("oak_tree")!;
+    expect(toolMatchesDef("axe", oak)).toBe(true);
+    expect(toolMatchesDef("pickaxe", oak)).toBe(false);
+    expect(toolFamilyFromItem("pickaxe_iron")).toBe("pickaxe");
+  });
+
+  it("block map covers terrain", () => {
+    expect(BLOCK_TO_HARVEST.log).toBe("oak_tree");
+    expect(BLOCK_TO_HARVEST.stone).toBe("stone_node");
+  });
+
+  it("tool hit mask includes harvestables", () => {
+    expect(TOOL_HIT_MASK & HarvestLayer.HARVESTABLE).toBeTruthy();
+  });
+});
+
+describe("professions + rewards", () => {
+  it("grants xp and levels", () => {
+    const { bag, levelsGained, state } = grantProfessionXp({}, "mining", 500);
+    expect(state.level).toBeGreaterThan(1);
+    expect(levelsGained).toBeGreaterThan(0);
+    expect(bag.mining?.xpToNext).toBeGreaterThan(0);
+  });
+
+  it("reward multiplier gates under-level", () => {
+    expect(rewardMultiplier(1, 5)).toBe(0);
+    expect(rewardMultiplier(5, 5)).toBe(1);
+    expect(rewardMultiplier(15, 5)).toBeGreaterThan(1);
+  });
+});
+
+describe("HarvestWorld lifecycle", () => {
+  it("seeds field with location + instance ids", () => {
+    const w = new HarvestWorld(() => 0.5);
+    const list = w.seedDefaultField(99, 20);
+    expect(list.length).toBeGreaterThan(10);
+    for (const i of list) {
+      expect(isHarvestId(i.instanceId)).toBe(true);
+      expect(isHarvestId(i.locationId, "location")).toBe(true);
+      expect(getHarvestDef(i.defId)).toBeTruthy();
+    }
+  });
+
+  it("swing damages and can break with loot + profession xp", () => {
+    const w = new HarvestWorld(() => 0.1);
+    const oak = getHarvestDef("oak_tree")!;
+    const inst = w.spawnFromDef(oak, { x: 0, y: 0, z: -2 }, { worldSeed: 1 });
+    // aim south toward node
+    const res = w.applySwing({
+      origin: { x: 0, y: 1.5, z: 0 },
+      direction: { x: 0, y: 0, z: -1 },
+      reach: 5,
+      arcDot: 0.2,
+      toolItemId: "axe_wood",
+      toolModel: "axe_wood",
+      professions: { woodcutting: { level: 5, xp: 0, xpToNext: 100 } },
+    });
+    expect(res.hit).toBe(true);
+    expect(res.instanceId).toBe(inst.instanceId);
+    expect(res.damage).toBeGreaterThan(0);
+    expect(res.anim?.ik?.target).toBeTruthy();
+  });
+
+  it("skill gate blocks low profession", () => {
+    const w = new HarvestWorld(() => 0.1);
+    const iron = getHarvestDef("iron_ore_node")!;
+    w.spawnFromDef(iron, { x: 0, y: 0, z: -2 }, { worldSeed: 1 });
+    const res = w.applySwing({
+      origin: { x: 0, y: 1.2, z: 0 },
+      direction: { x: 0, y: 0, z: -1 },
+      toolItemId: "pickaxe_stone",
+      professions: { mining: { level: 1, xp: 0, xpToNext: 50 } },
+    });
+    expect(res.hit).toBe(false);
+    expect(res.reason).toBe("skill_gate");
+  });
+
+  it("respawn timer restores nodes", () => {
+    const w = new HarvestWorld(() => 0.2);
+    const berry = getHarvestDef("berry_bush")!;
+    const inst = w.spawnFromDef(berry, { x: 1, y: 0, z: 1 });
+    inst.health = 0;
+    inst.state = "broken";
+    inst.respawnIn = 0.1;
+    const ev = w.update(0.2);
+    expect(
+      ev.respawned.includes(inst.instanceId) ||
+        ev.regrown.includes(inst.instanceId) ||
+        w.get(inst.instanceId)?.state === "regrowing" ||
+        w.get(inst.instanceId)?.state === "alive",
+    ).toBe(true);
+  });
+
+  it("resolveToolHit prefers nearer candidate", () => {
+    const hit = resolveToolHit(
+      {
+        origin: { x: 0, y: 1, z: 0 },
+        direction: { x: 0, y: 0, z: -1 },
+        reach: 10,
+        arcDot: 0.3,
+        toolFamily: "axe",
+      },
+      [
+        {
+          instanceId: "far",
+          defId: "a",
+          center: { x: 0, y: 1, z: -8 },
+          halfExtents: { x: 0.5, y: 0.5, z: 0.5 },
+          layer: HarvestLayer.HARVESTABLE,
+        },
+        {
+          instanceId: "near",
+          defId: "a",
+          center: { x: 0, y: 1, z: -2 },
+          halfExtents: { x: 0.5, y: 0.5, z: 0.5 },
+          layer: HarvestLayer.HARVESTABLE,
+        },
+      ],
+    );
+    expect(hit?.instanceId).toBe("near");
+  });
+
+  it("intentForHit builds destroy chunks when breaking", () => {
+    const def = getHarvestDef("oak_tree")!;
+    const intent = intentForHit(
+      def,
+      {
+        instanceId: "x",
+        defId: def.id,
+        distance: 1,
+        point: { x: 0, y: 1, z: -1 },
+        alignment: 0.9,
+        strikePitchDeg: 10,
+        strikeYawDeg: 0,
+      },
+      { remainingHealth: 0, maxHealth: 100, willBreak: true },
+    );
+    expect(intent.phase).toBe("destroy");
+    expect(intent.chunks?.count).toBeGreaterThan(0);
+    expect(intent.ik?.weight).toBeGreaterThan(0.5);
+  });
+});

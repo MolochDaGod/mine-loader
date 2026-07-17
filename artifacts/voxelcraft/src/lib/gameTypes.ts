@@ -135,6 +135,16 @@ export interface GameSave {
   /** player's remapped Play-mode controls (action → input token); optional for
    *  back-compat — missing actions fall back to the default scheme. */
   keybindings?: Bindings;
+  /**
+   * Harvest profession bag (mining, woodcutting, …). Gates nodes + scales loot.
+   * See `lib/harvest/professions.ts`. Optional for back-compat.
+   */
+  professions?: import("./harvest/professions").ProfessionBag;
+  /**
+   * Harvest world snapshot (nodes, respawn timers). Optional — when absent the
+   * session seeds a default field on enter-play.
+   */
+  harvestWorld?: import("./harvest/world").HarvestWorldSnapshot;
   savedAt: number;
 }
 

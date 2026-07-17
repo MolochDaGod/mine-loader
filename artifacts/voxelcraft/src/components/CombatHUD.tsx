@@ -1,5 +1,6 @@
 import type { CombatState, SpellId } from "@/lib/voxelEngine";
 import { GameIcon } from "@/components/GameIcon";
+import { MMO } from "@/lib/mmoUi";
 
 /** Spell-bar display order + presentation (keys shown are the defaults; the
  *  actions themselves are rebindable in Controls, like F Parry / Q Dodge). */
@@ -19,10 +20,6 @@ const SPELL_META: { id: SpellId; icon: string; name: string; key: string }[] = [
  */
 export function CombatHUD({ combat }: { combat: CombatState | null }) {
   if (!combat || !combat.active) return null;
-  const staminaPct = Math.max(
-    0,
-    Math.min(100, (combat.stamina / combat.maxStamina) * 100),
-  );
   const bossPct = combat.boss
     ? Math.max(0, Math.min(100, (combat.boss.hp / combat.boss.maxHp) * 100))
     : 0;
@@ -116,15 +113,9 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
         </div>
       )}
 
-      {/* stamina bar + readiness pips, above the hearts */}
-      <div className="pointer-events-none absolute bottom-24 left-1/2 z-20 w-full max-w-xl -translate-x-1/2 px-4">
-        <div className="relative h-2.5 w-full overflow-hidden rounded-sm border-2 border-black/60 bg-black/50">
-          <div
-            className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-100"
-            style={{ width: `${staminaPct}%` }}
-          />
-        </div>
-        <div className="mt-1 flex items-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+      {/* readiness pips — stamina lives on PlayModeHud (part_3 harvest/combat) */}
+      <div className="pointer-events-none absolute bottom-[9.5rem] left-1/2 z-20 w-full max-w-xl -translate-x-1/2 px-4">
+        <div className="mt-1 flex items-center justify-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
           <span>STAMINA</span>
           <span
             className={`rounded px-1.5 py-0.5 ${

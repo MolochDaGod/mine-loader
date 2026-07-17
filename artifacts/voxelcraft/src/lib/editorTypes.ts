@@ -35,7 +35,8 @@ export type SceneObjectKind =
   | "npc"
   | "collider"
   | "trigger"
-  | "path";
+  | "path"
+  | "harvestable";
 
 export interface PropObject {
   id: string;
@@ -100,6 +101,25 @@ export interface PathObject {
   waypoints: Vec3[];
   loop: boolean;
   speed: number;
+}
+
+/**
+ * Authored harvest pin on the map (editor / share / co-op).
+ * Runtime state (HP, respawn) lives in HarvestWorld; this is the stable
+ * location + definition placement (Grudge hrvl_ / hrvd_ ids).
+ */
+export interface HarvestableObject {
+  id: string;
+  kind: "harvestable";
+  /** hrvd_<slug> or bare slug */
+  defId: string;
+  /** hrvl_* stable map location (optional — derived from pos + seed if absent) */
+  locationId?: string;
+  pos: Vec3;
+  yaw: number;
+  scale: number;
+  /** Collision layer override (defaults from def) */
+  layer?: number;
 }
 
 export interface BlockEdit {
@@ -167,6 +187,8 @@ export interface SceneDoc {
   colliders: ColliderObject[];
   triggers: TriggerObject[];
   paths: PathObject[];
+  /** Authored harvest pins (trees/ore/scrap) — identifiable by location UUID. */
+  harvestables?: HarvestableObject[];
   blockEdits: BlockEdit[];
   /** Player spawn point for Play mode */
   spawn?: Vec3 | null;
@@ -191,7 +213,8 @@ export type SceneObject =
   | NpcObject
   | ColliderObject
   | TriggerObject
-  | PathObject;
+  | PathObject
+  | HarvestableObject;
 
 export function emptyScene(): SceneDoc {
   return {
@@ -201,6 +224,7 @@ export function emptyScene(): SceneDoc {
     colliders: [],
     triggers: [],
     paths: [],
+    harvestables: [],
     blockEdits: [],
     spawn: null,
     map: null,
@@ -329,6 +353,9 @@ export function normalizeScene(raw: unknown): SceneDoc {
     colliders: Array.isArray(r.colliders) ? r.colliders : [],
     triggers: Array.isArray(r.triggers) ? r.triggers : [],
     paths: Array.isArray(r.paths) ? r.paths : [],
+    harvestables: Array.isArray((r as { harvestables?: unknown }).harvestables)
+      ? ((r as { harvestables: HarvestableObject[] }).harvestables)
+      : [],
     blockEdits: Array.isArray(r.blockEdits) ? r.blockEdits : [],
     spawn: r.spawn ?? null,
     map: normalizeMap((r as { map?: unknown }).map),

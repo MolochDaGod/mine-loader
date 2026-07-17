@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { DebrisPool, debrisPaletteForFx } from "./debrisPool";
+import { HarvestLayer } from "./layers";
+
+describe("DebrisPool", () => {
+  it("spawns up to count with sphere colliders", () => {
+    const pool = new DebrisPool({ max: 32, planeY: 0 });
+    const n = pool.spawnBurst({
+      origin: { x: 0, y: 1, z: 0 },
+      spec: {
+        count: 10,
+        impulse: 4,
+        lift: 2,
+        life: 2,
+        instanced: true,
+        fx: "dust",
+      },
+      rand: () => 0.4,
+    });
+    expect(n).toBe(10);
+    expect(pool.activeCount()).toBe(10);
+    const cols = pool.colliders();
+    expect(cols).toHaveLength(10);
+    expect(cols[0]!.layer).toBe(HarvestLayer.DEBRIS);
+    expect(cols[0]!.radius).toBeGreaterThan(0.05);
+  });
+
+  it("settles on ground with substeps (no tunnel)", () => {
+    const pool = new DebrisPool({ max: 8, planeY: 0, gravity: 20, substeps: 4 });
+    pool.spawnBurst({
+      origin: { x: 0, y: 2, z: 0 },
+      spec: {
+        count: 3,
+        impulse: 1,
+        lift: 0.5,
+        life: 5,
+        instanced: true,
+        fx: "leaf",
+      },
+      rand: () => 0.5,
+    });
+    for (let i = 0; i < 40; i++) pool.update(1 / 30);
+    for (const c of pool.chunks) {
+      if (!c.active) continue;
+      expect(c.y).toBeGreaterThanOrEqual(c.radius - 0.02);
+    }
+  });
+
+  it("respects terrain sample ground", () => {
+    const pool = new DebrisPool({ max: 4, planeY: 0 });
+    pool.spawnBurst({
+      origin: { x: 0, y: 3, z: 0 },
+      spec: {
+        count: 1,
+        impulse: 0.2,
+        lift: 0.1,
+        life: 4,
+        instanced: true,
+        fx: "spark",
+      },
+      rand: () => 0.5,
+    });
+    for (let i = 0; i < 60; i++) {
+      pool.update(1 / 30, () => ({ groundY: 1.5 }));
+    }
+    const c = pool.chunks.find((x) => x.active)!;
+    expect(c.y).toBeGreaterThanOrEqual(1.5 + c.radius - 0.05);
+  });
+
+  it("palette covers fx kinds", () => {
+    for (const fx of ["leaf", "spark", "dust", "splash", "bone", "none"] as const) {
+      expect(debrisPaletteForFx(fx).length).toBeGreaterThan(0);
+    }
+  });
+});

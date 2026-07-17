@@ -126,6 +126,8 @@ export function newGameSave(name: string): GameSave {
     cosmetics: {},
     discovered: [],
     keybindings: { ...DEFAULT_BINDINGS },
+    professions: {},
+    harvestWorld: undefined,
     savedAt: Date.now(),
   };
 }
