@@ -21,13 +21,19 @@
 
 | Product | Play / site | Source |
 |---------|-------------|--------|
-| **VoxGrudge** open-world voxel | [voxgrudge.vercel.app](https://voxgrudge.vercel.app) | [MolochDaGod/voxgrudge](https://github.com/MolochDaGod/voxgrudge) |
+| **VoxGrudge** open-world voxel | [voxgrudge.vercel.app](https://voxgrudge.vercel.app) | [MolochDaGod/voxgrudge](https://github.com/MolochDaGod/voxgrudge) — **consumes this Codex** |
 | **Game Open** combat studio | [gameopen.vercel.app](https://gameopen.vercel.app) · [open.grudge-studio.com](https://open.grudge-studio.com) | [MolochDaGod/gameopen](https://github.com/MolochDaGod/gameopen) |
+| **GRUDGES** survival MMO | [grudges.grudge-studio.com](https://grudges.grudge-studio.com) | [MolochDaGod/survival](https://github.com/MolochDaGod/survival) — sibling Nexus title (own API; not the block DB) |
+| **Games portal** | [grudge-studio.com/games](https://grudge-studio.com/games) | [MolochDaGod/grudge-games](https://github.com/MolochDaGod/grudge-games) |
+| **Fleet SSOT (code)** | Warlords `shared/fleet/manifest.ts` | [docs/FLEET_CONNECTIONS.md](docs/FLEET_CONNECTIONS.md) · Desktop `SOURCE_OF_TRUTH.md` |
+
 | **Voxel Realms platform** (agents / provider / pack deploy) | API + tools | [MolochDaGod/voxel-realms](https://github.com/MolochDaGod/voxel-realms) |
 | **Grudge Studio** portal | [grudge-studio.com](https://grudge-studio.com) | — |
 | **Grudge ID** (SSO) | [id.grudge-studio.com/login](https://id.grudge-studio.com/login) · [docs/AUTH_GRUDGE.md](docs/AUTH_GRUDGE.md) | Identity + Builder characters; Realms worlds stay Mine-Loader Postgres |
 | **Assets CDN (R2)** | [assets.grudge-studio.com](https://assets.grudge-studio.com) | — |
 | **AI Hub** | [ai.grudge-studio.com](https://ai.grudge-studio.com) | — |
+
+**This repo owns the voxel Codex.** Discovery: `GET /api/ssot` · blocks: `GET /api/blocks` · contract: [docs/NEXUS_VOXEL_SSOT.md](docs/NEXUS_VOXEL_SSOT.md).
 
 **Nexus-era voxel SSOT:** [docs/NEXUS_VOXEL_SSOT.md](docs/NEXUS_VOXEL_SSOT.md) · live `GET /api/ssot`  
 Block catalog contract used across titles: [gameopen `VOXEL_CANONICAL.md`](https://github.com/MolochDaGod/gameopen/blob/main/docs/VOXEL_CANONICAL.md).
