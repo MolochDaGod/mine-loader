@@ -4,8 +4,8 @@
  * CDN fallback: assets.grudge-studio.com
  */
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ASSET_BASE } from "./modelLibrary";
+import { getGltfLoader } from "./renderPipeline";
 import { SEEKER_MESH_SCALE } from "./gunCombat";
 
 export const PROJECTILE_BOMB_LOCAL = `${ASSET_BASE}/models/projectilebomb.glb`;
@@ -28,7 +28,7 @@ function disposeObject(root: THREE.Object3D) {
 }
 
 async function loadOnce(url: string): Promise<THREE.Object3D | null> {
-  const loader = new GLTFLoader();
+  const loader = getGltfLoader();
   try {
     const gltf = await loader.loadAsync(url);
     const root = gltf.scene || gltf.scenes?.[0];

@@ -2,10 +2,14 @@ import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { loadEpicFight } from "./epicFightLoader";
+import {
+  CDN_ASSET_BASE,
+  getGltfLoader,
+  getLoadingManager,
+  getTextureLoader,
+} from "./renderPipeline";
 import {
   CHARACTERS,
   PROPS,
@@ -62,13 +66,23 @@ function loadPaletteTexture(dir: string, file: string): THREE.Texture {
   const url = `${ASSET_BASE}${dir}/${file}`;
   let tex = textureCache.get(url);
   if (!tex) {
-    tex = new THREE.TextureLoader().load(url);
+    tex = getTextureLoader().load(url);
+    // Pixel atlas art: nearest. World GLBs may override later.
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.colorSpace = THREE.SRGBColorSpace;
     textureCache.set(url, tex);
   }
   return tex;
+}
+
+/** Local path under ASSET_BASE, or full CDN URL when def.cdnKey is set. */
+function resolveModelUrls(def: ModelDef): { localDir: string; localFile: string; cdnUrl: string | null } {
+  const localDir = `${ASSET_BASE}${def.dir}/`;
+  const cdnUrl = def.cdnKey
+    ? `${CDN_ASSET_BASE.replace(/\/$/, "")}/${def.cdnKey.replace(/^\//, "")}`
+    : null;
+  return { localDir, localFile: def.file, cdnUrl };
 }
 
 function pixelateTextures(obj: THREE.Object3D) {
@@ -126,43 +140,60 @@ export function computePlacementScale(
   return Math.min(32, Math.max(0.01, scale));
 }
 
+async function loadGltfWithFallback(
+  localDir: string,
+  file: string,
+  cdnUrl: string | null,
+): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }> {
+  const loader = getGltfLoader();
+  // Prefer local SPA assets; CDN is fallback for shells/landmarks with cdnKey.
+  try {
+    loader.setPath(localDir);
+    const gltf = await loader.loadAsync(file);
+    return { scene: gltf.scene, animations: gltf.animations ?? [] };
+  } catch (localErr) {
+    if (!cdnUrl) throw localErr;
+    const gltf = await loader.loadAsync(cdnUrl);
+    return { scene: gltf.scene, animations: gltf.animations ?? [] };
+  }
+}
+
 async function loadRaw(
   def: ModelDef,
 ): Promise<{ obj: THREE.Object3D; animations: THREE.AnimationClip[] }> {
-  const dirUrl = `${ASSET_BASE}${def.dir}/`;
+  const { localDir, localFile, cdnUrl } = resolveModelUrls(def);
   if (def.format === "efjson") {
     const tex = def.paletteOverride ? loadPaletteTexture(def.dir, def.paletteOverride) : null;
-    const { object, animations } = await loadEpicFight(`${dirUrl}${def.file}`, {
+    const { object, animations } = await loadEpicFight(`${localDir}${localFile}`, {
       clipName: def.key,
       texture: tex,
       animationUrls: (def.animationFiles ?? []).map((a) => ({
         name: a.name,
-        url: `${dirUrl}${a.file}`,
+        url: `${localDir}${a.file}`,
       })),
     });
     return { obj: object, animations };
   }
   if (def.format === "glb" || def.format === "gltf") {
-    const loader = new GLTFLoader();
-    // Onboarded GLBs are meshopt-compressed (scripts/optimize_models.mjs); the
-    // pure-JS MeshoptDecoder lets them load transparently. Uncompressed GLBs are
-    // unaffected.
-    loader.setMeshoptDecoder(MeshoptDecoder);
-    loader.setPath(dirUrl);
-    const gltf = await loader.loadAsync(def.file);
-    return { obj: gltf.scene, animations: gltf.animations ?? [] };
+    // Shared GLTFLoader: Meshopt + DRACO (renderPipeline). Uncompressed OK.
+    const { scene, animations } = await loadGltfWithFallback(
+      localDir,
+      localFile,
+      cdnUrl,
+    );
+    return { obj: scene, animations };
   }
   if (def.format === "fbx") {
-    const loader = new FBXLoader();
-    loader.setPath(dirUrl);
-    loader.setResourcePath(dirUrl);
-    const obj = await loader.loadAsync(def.file);
+    const loader = new FBXLoader(getLoadingManager());
+    loader.setPath(localDir);
+    loader.setResourcePath(localDir);
+    const obj = await loader.loadAsync(localFile);
     return { obj, animations: [] };
   }
   // OBJ + sibling MTL
-  const mtlName = def.file.replace(/\.obj$/i, ".mtl");
-  const mtlLoader = new MTLLoader();
-  mtlLoader.setPath(dirUrl);
+  const mtlName = localFile.replace(/\.obj$/i, ".mtl");
+  const mtlLoader = new MTLLoader(getLoadingManager());
+  mtlLoader.setPath(localDir);
   let materials: MTLLoader.MaterialCreator | null = null;
   try {
     materials = await mtlLoader.loadAsync(mtlName);
@@ -170,10 +201,10 @@ async function loadRaw(
   } catch {
     materials = null;
   }
-  const objLoader = new OBJLoader();
-  objLoader.setPath(dirUrl);
+  const objLoader = new OBJLoader(getLoadingManager());
+  objLoader.setPath(localDir);
   if (materials) objLoader.setMaterials(materials);
-  const obj = await objLoader.loadAsync(def.file);
+  const obj = await objLoader.loadAsync(localFile);
   return { obj, animations: [] };
 }
 
@@ -204,9 +235,24 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     pixelateTextures(obj);
     obj.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      // Skinned bind-pose bounds are wrong; distance-cull at game layer.
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        mesh.frustumCulled = false;
+      }
+      // Ensure color maps stay in sRGB for ACES tone mapping.
+      const mats = Array.isArray(mesh.material)
+        ? mesh.material
+        : mesh.material
+          ? [mesh.material]
+          : [];
+      for (const mat of mats) {
+        const m = mat as THREE.MeshStandardMaterial;
+        if (m.map && m.map.isTexture) {
+          m.map.colorSpace = THREE.SRGBColorSpace;
+        }
       }
     });
 

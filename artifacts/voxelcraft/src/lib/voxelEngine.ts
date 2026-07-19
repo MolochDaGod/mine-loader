@@ -1,4 +1,10 @@
 import * as THREE from "three";
+import {
+  createBossTelegraph,
+  createGameRenderer,
+  focusDirectionalShadow,
+  type BossTelegraph,
+} from "./renderPipeline";
 import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate, type ModelDef } from "./modelLibrary";
 import { CharacterAnimator } from "./characterAnimator";
 import {
@@ -297,6 +303,14 @@ export interface CombatBossInfo {
   hp: number;
   maxHp: number;
   stage: number;
+  /** Max enrage stages (usually 3). */
+  maxStage: number;
+  /** 0..1 ground-slam telegraph progress; 0 when not slamming. */
+  slamTelegraph: number;
+  /** True while boss is winding up a ground slam — dodge the ring. */
+  slamIncoming: boolean;
+  /** Short readable tip for the HUD. */
+  hint: string | null;
 }
 /** A friendly ally in the player's team, surfaced to the party HUD widget. */
 export interface CombatAllyInfo {
@@ -1895,8 +1909,8 @@ export class VoxelEngine {
   // equipped armor defense points; mitigates incoming damage in damagePlayer.
   // Mirrored from the React equipment loadout via setArmorDefense.
   private playArmorDef = 0;
-  // boss telegraph ring (lazily built; shows the AOE slam radius on the ground)
-  private bossRing: THREE.Mesh | null = null;
+  // boss telegraph (fill + edge + pulse) — readable ground-slam AOE
+  private bossTelegraph: BossTelegraph | null = null;
 
   /* ---------- placeable traps (Play mode) ---------- */
   // Traps placed by the player in Play mode. Each owns a visible mesh + the
@@ -2041,17 +2055,8 @@ export class VoxelEngine {
     this.canvas = canvas;
     this.skyCanvas = skyCanvas;
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: false,
-      alpha: true,
-    });
-    // Cap pixel ratio at 1.5: on hi-DPI/retina screens this is the single
-    // biggest fill-rate win for a voxel game and is visually near-indistinguishable.
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-    this.renderer.setClearColor(0x000000, 0);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Shared pipeline: ACES + sRGB, high-performance GPU, pixel-ratio cap.
+    this.renderer = createGameRenderer(canvas);
     // Recover gracefully from a lost GPU context instead of silently freezing
     // on a black canvas (calling preventDefault keeps the door open for the
     // browser to restore it; React shows a reload prompt either way).
@@ -2079,12 +2084,11 @@ export class VoxelEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xfffde7, 1.2);
     this.sunLight.castShadow = true;
-    // 1024 shadow map (down from 2048): a quarter of the texture memory and
-    // fill cost for a large perf win at this art style's shadow quality.
+    // 1024 shadow map: fill-rate win; frustum is tightened on the player in play.
     this.sunLight.shadow.mapSize.width =
       this.sunLight.shadow.mapSize.height = 1024;
-    // Keep the shadow frustum tight to the visible range — covering only what the
-    // camera can see gives crisper shadows and less GPU work on large worlds.
+    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.normalBias = 0.04;
     this.sunLight.shadow.camera.left = -VIEW_DIST;
     this.sunLight.shadow.camera.right = VIEW_DIST;
     this.sunLight.shadow.camera.top = VIEW_DIST;
@@ -2092,6 +2096,7 @@ export class VoxelEngine {
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 1000;
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     this.moonLight = new THREE.DirectionalLight(0xb8c8e8, 0.0);
     this.moonLight.castShadow = false;
@@ -3739,8 +3744,13 @@ export class VoxelEngine {
   applyTOD() {
     const s = this.sampleSky(this.cfg.tod);
     const CHUNK = CHUNK_SIZES[this.cfg.chunkIdx];
-    const cx = CHUNK / 2,
-      cz = CHUNK / 2;
+    // Anchor lights on the player in play (crisper shadows + boss readability);
+    // editor/overview still uses map center.
+    const cx =
+      this.mode === "play" ? this.playPos.x : CHUNK / 2;
+    const cz =
+      this.mode === "play" ? this.playPos.z : CHUNK / 2;
+    const cy = this.mode === "play" ? this.playPos.y : 48;
 
     const sunAngle3d = Math.max(
       0,
@@ -3751,6 +3761,14 @@ export class VoxelEngine {
       cx - sunDist * Math.cos(sunAngle3d),
       Math.max(20, sunDist * Math.sin(sunAngle3d)),
       cz + sunDist * 0.15,
+    );
+    // Tight shadow frustum on the fight area (boss arenas + open combat).
+    focusDirectionalShadow(
+      this.sunLight,
+      cx,
+      cy,
+      cz,
+      this.mode === "play" ? 48 : Math.min(VIEW_DIST, 80),
     );
     this.sunLight.intensity = s.sun;
     const sc = this.hexToRGB(s.sc);
@@ -9935,7 +9953,7 @@ export class VoxelEngine {
       f.animator?.forceBase("Idle");
     }
     this.foes = [];
-    if (this.bossRing) this.bossRing.visible = false;
+    this.bossTelegraph?.hide();
   }
 
   /* =====================================================
@@ -11119,7 +11137,7 @@ export class VoxelEngine {
                 ? 1.0
                 : 1.7
             : 1.4;
-          if (f.aoe && this.bossRing) this.bossRing.visible = false;
+          if (f.aoe) this.bossTelegraph?.hide();
         }
         continue;
       }
@@ -11133,7 +11151,7 @@ export class VoxelEngine {
         }
       }
     }
-    if (!bossTelegraphing && this.bossRing) this.bossRing.visible = false;
+    if (!bossTelegraphing) this.bossTelegraph?.hide();
   }
 
   /** Weapon damage for the held item. Prefers the explicit damage carried on
@@ -13592,7 +13610,7 @@ export class VoxelEngine {
       // give an animated foe long enough to play its Death clip before it sinks
       f.deadT = f.animator ? 2.2 : 1.4;
       f.animator?.playOnce("Death", { hold: true, fade: 0.15 });
-      if (f.aoe && this.bossRing) this.bossRing.visible = false;
+      if (f.aoe) this.bossTelegraph?.hide();
       // Creator hooks: drop the authored loot table straight into the bag and
       // report the kill so mission progress can advance.
       if (f.lootTable?.length && this.onLoot)
@@ -13756,37 +13774,25 @@ export class VoxelEngine {
     }
   }
 
-  /** Lazily build + show the boss ground-slam telegraph ring. progress 0..1
-   *  grows it out to the AOE radius so the player can read + dodge the slam. */
+  /** Dual-layer ground-slam telegraph (fill + edge + pulse). progress 0..1. */
   private showBossRing(f: Foe, progress: number) {
-    if (!this.bossRing) {
-      const geo = new THREE.RingGeometry(0.82, 1, 40);
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xff3322,
-        transparent: true,
-        opacity: 0.5,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      this.bossRing = new THREE.Mesh(geo, mat);
-      this.bossRing.rotation.x = -Math.PI / 2;
-      this.bossRing.renderOrder = 999;
-      this.scene.add(this.bossRing);
+    if (!this.bossTelegraph) {
+      this.bossTelegraph = createBossTelegraph();
+      this.scene.add(this.bossTelegraph.root);
     }
-    const r = f.aoeRadius * progress;
-    this.bossRing.scale.set(r, r, r);
-    this.bossRing.position.set(
+    const y =
+      this.surfaceY(
+        Math.round(f.holder.position.x),
+        Math.round(f.holder.position.z),
+      ) + 0.1;
+    // Full AOE radius immediately; fill/pulse read *timing* via progress.
+    this.bossTelegraph.set(
       f.holder.position.x,
-      this.surfaceY(Math.round(f.holder.position.x), Math.round(f.holder.position.z)) +
-        0.08,
+      y,
       f.holder.position.z,
+      f.aoeRadius,
+      progress,
     );
-    const ringMat = this.bossRing.material as THREE.MeshBasicMaterial;
-    // Readability ramp: the ring fades yellow -> orange -> red and brightens as
-    // the slam approaches, so the player can read both the zone AND the timing.
-    ringMat.color.setRGB(1, 1 - progress * 0.85, 0.08);
-    ringMat.opacity = 0.3 + progress * 0.4;
-    this.bossRing.visible = true;
   }
 
   private emitCombat(force: boolean, dt = 0) {
@@ -13803,7 +13809,34 @@ export class VoxelEngine {
       const dx = this.playPos.x - f.holder.position.x;
       const dz = this.playPos.z - f.holder.position.z;
       if (f.state !== "idle" || dx * dx + dz * dz < f.aggro * f.aggro) {
-        boss = { name: f.name, hp: f.hp, maxHp: f.maxHp, stage: f.stage };
+        const slamIncoming = !!(f.aoe && f.state === "windup");
+        const slamTelegraph =
+          slamIncoming && f.windup > 0
+            ? Math.max(0, Math.min(1, 1 - f.stateT / Math.max(0.05, f.windup)))
+            : 0;
+        let hint: string | null = null;
+        if (slamIncoming) {
+          hint =
+            slamTelegraph > 0.72
+              ? "DODGE NOW — ground slam!"
+              : "Ground slam charging — leave the ring";
+        } else if (f.stage >= 3) {
+          hint = "Enraged — faster attacks, kite pillars";
+        } else if (f.stage >= 2) {
+          hint = "Stage 2 — watch for ground slams";
+        } else {
+          hint = "Stage 1 — chip damage, stay mobile";
+        }
+        boss = {
+          name: f.name,
+          hp: f.hp,
+          maxHp: f.maxHp,
+          stage: f.stage,
+          maxStage: f.maxStage ?? 3,
+          slamTelegraph,
+          slamIncoming,
+          hint,
+        };
         break;
       }
     }
@@ -14104,10 +14137,10 @@ export class VoxelEngine {
     window.removeEventListener("pointermove", this.onPointerMove2);
     if (document.pointerLockElement === this.canvas)
       document.exitPointerLock?.();
-    if (this.bossRing) {
-      this.bossRing.geometry.dispose();
-      (this.bossRing.material as THREE.Material).dispose();
-      this.bossRing = null;
+    if (this.bossTelegraph) {
+      this.scene.remove(this.bossTelegraph.root);
+      this.bossTelegraph.dispose();
+      this.bossTelegraph = null;
     }
     if (this.lockMarker) {
       this.lockMarker.geometry.dispose();

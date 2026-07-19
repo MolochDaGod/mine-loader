@@ -44,6 +44,17 @@ export interface ModelDef {
     /** large placeable buildings only: footprint + door metadata used by the
      *  site-preparation / smart-placement system. */
     structure?: StructureMeta;
+    /**
+     * Showcase / atlas mesh (whole village sheet, block display pack, hat pack).
+     * Never auto-scatter; normalize by max AABB so it stays a small diorama, not
+     * a broken full-size map or 100× prop.
+     */
+    displayOnly?: boolean;
+    /** Optional R2 key when binary lives on assets.grudge-studio.com */
+    cdnKey?: string;
+    /** Multi-mesh pack isolation (never place whole pack) */
+    meshName?: string;
+    meshNames?: string[];
 }
 export declare const CHARACTERS: ModelDef[];
 export declare const PROPS: ModelDef[];

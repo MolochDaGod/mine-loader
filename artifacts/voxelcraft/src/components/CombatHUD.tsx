@@ -53,16 +53,45 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
         }}
       />
 
-      {/* boss health bar */}
+      {/* boss health bar + stage pips + slam telegraph banner */}
       {combat.boss && (
-        <div className="pointer-events-none absolute left-1/2 top-6 z-30 w-full max-w-2xl -translate-x-1/2 px-6">
-          <div className="mb-1 flex items-center justify-center gap-2">
+        <div className="pointer-events-none absolute left-1/2 top-5 z-30 w-full max-w-2xl -translate-x-1/2 px-6">
+          <div className="mb-1 flex flex-wrap items-center justify-center gap-2">
             <span className="font-mono text-sm font-black uppercase tracking-widest text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
               {combat.boss.name}
             </span>
-            {combat.boss.stage >= 2 && (
-              <span className="rounded bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow">
+            {/* Stage 1 · 2 · 3 pips — readable enrage ladder */}
+            <span className="flex items-center gap-1 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase tracking-wide text-white/90 shadow">
+              Stage
+              {Array.from({ length: combat.boss.maxStage || 3 }, (_, i) => {
+                const n = i + 1;
+                const active = n <= combat.boss!.stage;
+                return (
+                  <span
+                    key={n}
+                    className={`inline-flex h-4 min-w-[1rem] items-center justify-center rounded px-1 ${
+                      active
+                        ? n >= 3
+                          ? "bg-red-600 text-white"
+                          : n === 2
+                            ? "bg-orange-500 text-black"
+                            : "bg-amber-400 text-black"
+                        : "bg-white/15 text-white/40"
+                    }`}
+                  >
+                    {n}
+                  </span>
+                );
+              })}
+            </span>
+            {combat.boss.stage >= 3 && (
+              <span className="rounded bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow animate-pulse">
                 Enraged
+              </span>
+            )}
+            {combat.boss.stage === 2 && (
+              <span className="rounded bg-orange-600/95 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow">
+                Ground slams
               </span>
             )}
             {!combat.bossFightActive && (
@@ -73,10 +102,46 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
           </div>
           <div className="relative h-4 w-full overflow-hidden rounded-sm border-2 border-black/70 bg-black/60">
             <div
-              className="h-full bg-gradient-to-r from-red-800 via-red-600 to-red-500 transition-all duration-200"
+              className={`h-full transition-all duration-200 ${
+                combat.boss.stage >= 3
+                  ? "bg-gradient-to-r from-red-900 via-red-600 to-orange-400"
+                  : combat.boss.stage >= 2
+                    ? "bg-gradient-to-r from-red-800 via-orange-600 to-amber-400"
+                    : "bg-gradient-to-r from-red-800 via-red-600 to-red-500"
+              }`}
               style={{ width: `${bossPct}%` }}
             />
           </div>
+          {/* Slam telegraph meter — matches ground ring progress */}
+          {combat.boss.slamIncoming && (
+            <div className="mt-1.5">
+              <div className="mb-0.5 flex items-center justify-between font-mono text-[10px] font-black uppercase tracking-wider text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                <span>
+                  {combat.boss.slamTelegraph > 0.72
+                    ? "⚠ Dodge now"
+                    : "Ground slam charging"}
+                </span>
+                <span>{Math.round(combat.boss.slamTelegraph * 100)}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-sm border border-black/60 bg-black/55">
+                <div
+                  className={`h-full transition-[width] duration-75 ${
+                    combat.boss.slamTelegraph > 0.72
+                      ? "bg-red-500"
+                      : "bg-gradient-to-r from-amber-400 to-orange-500"
+                  }`}
+                  style={{
+                    width: `${Math.max(4, combat.boss.slamTelegraph * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+          {combat.boss.hint && (
+            <p className="mt-1.5 text-center font-mono text-[11px] font-bold text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+              {combat.boss.hint}
+            </p>
+          )}
         </div>
       )}
 

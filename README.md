@@ -44,7 +44,7 @@ Block catalog contract used across titles: [gameopen `VOXEL_CANONICAL.md`](https
 |--|--|
 | Node | **24** |
 | pnpm | **10.26.1** |
-| Three.js | **0.184.x** (workspace catalog) |
+| Three.js | **0.185.x** (workspace catalog) |
 | Postgres | Railway (Mine-Loader) for blocks/worlds; Builder for characters |
 | Identity | Grudge ID + `GRUDGE_API_BASE` JWT verify |
 

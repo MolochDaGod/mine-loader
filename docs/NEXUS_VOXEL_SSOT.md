@@ -25,7 +25,7 @@ Do **not** fork the block catalog into VoxGrudge or Open. Consume REST or same-o
 |-------|-------------------|
 | Node | **24.x** (`engines.node`, Docker `node:24-bookworm-slim`) |
 | Package manager | **pnpm 10.26.1** (`packageManager` field) |
-| Three.js | **0.184.x** (pnpm catalog → `@workspace/voxelcraft`) |
+| Three.js | **0.185.x** (pnpm catalog → `@workspace/voxelcraft`) |
 | React | **19.1** (catalog) |
 | Vite | **7.x** (catalog) |
 | Express | **5.x** (`@workspace/api-server`) |
