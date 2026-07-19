@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import {
   useGetLobbyWorlds,
@@ -14,11 +14,15 @@ import {
   MAP_TEMPLATES,
   DUNGEON_TEMPLATES,
   buildDungeonWorldFile,
+  mapTemplateGroup,
+  mapTemplateKit,
+  type MapGroup,
   type MapTemplate,
 } from "@/lib/mapTemplates";
 import type { DungeonSpec } from "@/lib/editorTypes";
 import type { WorldFile } from "@/lib/worldShare";
 import { DungeonMinimap } from "@/components/DungeonMinimap";
+import RealmBackground from "@/components/RealmBackground";
 import grudgeLogo from "@/assets/grudge-logo.png";
 
 /** Build a shareable invite URL (hash route) for a code. */
@@ -27,11 +31,50 @@ function inviteUrl(code: string): string {
   return `${origin}${pathname}#/join/${encodeURIComponent(code)}`;
 }
 
+const GROUP_ORDER: { id: MapGroup; title: string; blurb: string }[] = [
+  {
+    id: "survival",
+    title: "Survival Seeds",
+    blurb: "Minecraft-style procedural worlds — fixed seeds, biomes, caves, ore.",
+  },
+  {
+    id: "home",
+    title: "Home & Islands",
+    blurb: "Authored homes, villages, and scenic shells with harvest kits.",
+  },
+  {
+    id: "sector",
+    title: "Ocean Sectors",
+    blurb: "Nine fleet sector shells for sails, trade, and exploration.",
+  },
+  {
+    id: "event",
+    title: "Events",
+    blurb: "Timed and landmark event pads — taverns, turtles, arenas.",
+  },
+  {
+    id: "reward",
+    title: "Rewards",
+    blurb: "High-tier harvest reward islands.",
+  },
+  {
+    id: "instance",
+    title: "Instances",
+    blurb: "Instanced encounter shells.",
+  },
+  {
+    id: "boss",
+    title: "Boss Arenas",
+    blurb: "Walled team-vs-boss bowls.",
+  },
+];
+
 export default function Lobby() {
   const {
     account,
     setCurrentWorld,
     flushWorld,
+    setInventory,
     fleetCharacters,
     selectFleetCharacter,
     refreshFleetCharacters,
@@ -41,10 +84,14 @@ export default function Lobby() {
   const [joinCode, setJoinCode] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [mapFilter, setMapFilter] = useState<"all" | MapGroup>("all");
+
+  const signedIn = !!account?.sessionToken;
+  const hasAccount = !!account;
 
   const worldsQuery = useGetLobbyWorlds({
     query: {
-      enabled: !!account?.sessionToken,
+      enabled: signedIn,
       queryKey: ["lobby", "worlds"],
     },
   });
@@ -52,12 +99,32 @@ export default function Lobby() {
   const rotateInvite = useRotateLobbyInvite();
   const joinWorld = useJoinLobbyWorld();
 
-  // Not signed in (or offline guest): the lobby is a signed-in feature.
-  if (!account?.sessionToken) {
+  const groupedMaps = useMemo(() => {
+    const list =
+      mapFilter === "all"
+        ? MAP_TEMPLATES
+        : MAP_TEMPLATES.filter((t) => mapTemplateGroup(t) === mapFilter);
+    const byGroup = new Map<MapGroup, MapTemplate[]>();
+    for (const tpl of list) {
+      const g = mapTemplateGroup(tpl);
+      const arr = byGroup.get(g) ?? [];
+      arr.push(tpl);
+      byGroup.set(g, arr);
+    }
+    return GROUP_ORDER.map((sec) => ({
+      ...sec,
+      maps: byGroup.get(sec.id) ?? [],
+    })).filter((sec) => sec.maps.length > 0);
+  }, [mapFilter]);
+
+  // Offline guests + signed-in players both get solo maps. Only multiplayer
+  // lobby worlds require Grudge ID (sessionToken). Matches Replit UX where
+  // guests could always pick a seed / pre-made map.
+  if (!hasAccount) {
     return (
       <Shell>
         <p className="text-center font-mono text-sm text-muted-foreground">
-          Sign in with your Grudge ID to browse worlds.
+          Sign in or play offline to choose a world.
         </p>
         <Button className="mt-4 w-full" onClick={() => navigate("/")}>
           Back to sign in
@@ -70,8 +137,6 @@ export default function Lobby() {
   // toggles); joiners adopt the owner's selections from the server scene, so
   // they drop straight into Play. `quick` skips setup for owners too.
   const enterWorld = (w: LobbyWorld, quick = false) => {
-    // Carry the server's seed/size so the setup screen previews the ACTUAL
-    // shared-world terrain (not the local solo save's seed).
     setCurrentWorld({
       id: w.id,
       name: w.name,
@@ -88,9 +153,11 @@ export default function Lobby() {
     navigate(quick ? "/play" : "/setup");
   };
 
-  // Load a WorldFile into the solo save and drop straight into it. Clearing
-  // currentWorld keeps it a purely local (single-player) world — no lobby join.
-  const enterWorldFile = (file: WorldFile) => {
+  // Load a WorldFile into the solo save and drop straight into it.
+  const enterWorldFile = (
+    file: WorldFile,
+    opts?: { kit?: "survival" | "island" | "none" },
+  ) => {
     setCurrentWorld(null);
     flushWorld(
       {
@@ -100,10 +167,23 @@ export default function Lobby() {
       },
       file.scene,
     );
+    const kit = opts?.kit ?? "none";
+    if (kit === "island" || kit === "survival") {
+      void import("@/lib/raftUpgrade").then((mod) => {
+        const items =
+          kit === "survival"
+            ? mod.survivalStarterInventory()
+            : mod.islandTestStarterInventory();
+        setInventory(
+          () => items as import("@/lib/gameTypes").InventoryItem[],
+        );
+      });
+    }
     navigate("/play");
   };
 
-  const enterMap = (tpl: MapTemplate) => enterWorldFile(tpl.build());
+  const enterMap = (tpl: MapTemplate) =>
+    enterWorldFile(tpl.build(), { kit: mapTemplateKit(tpl) });
 
   const handleCreate = async () => {
     const name = newName.trim();
@@ -143,7 +223,6 @@ export default function Lobby() {
         setCopied(w.id);
         setTimeout(() => setCopied((c) => (c === w.id ? null : c)), 2500);
       } catch {
-        // Clipboard blocked — surface the URL so they can copy it manually.
         setActionError(url);
       }
       await worldsQuery.refetch();
@@ -157,71 +236,80 @@ export default function Lobby() {
   const privateWorlds = worlds.filter((w) => !w.isPublic);
 
   return (
-    <Shell>
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-mono text-sm font-bold uppercase tracking-widest text-accent">
-          Choose a World
-        </h2>
+    <Shell wide>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <div>
+          <h2 className="font-mono text-sm font-bold uppercase tracking-widest text-accent">
+            Choose a World
+          </h2>
+          <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+            {signedIn
+              ? "Fleet lobby · seeds, islands, multiplayer"
+              : "Offline · solo seeds & maps (sign in for shared worlds)"}
+          </p>
+        </div>
         <button
           onClick={() => navigate("/")}
-          className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
+          className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
         >
-          ← Sign out
+          ← {signedIn ? "Sign out" : "Home"}
         </button>
       </div>
 
-      {/* Fleet character (Builder Postgres) — same roster as Open / Warlords */}
-      <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            Fleet character
-          </span>
-          <button
-            type="button"
-            onClick={() => void refreshFleetCharacters()}
-            className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
-          >
-            Refresh
-          </button>
-        </div>
-        {fleetCharacters.length === 0 ? (
-          <p className="font-mono text-[11px] text-muted-foreground">
-            No heroes yet — create one in{" "}
-            <a
-              href="https://character.grudge-studio.com?era=warlords"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent underline"
+      {/* Fleet character (Builder Postgres) — signed-in only */}
+      {signedIn && (
+        <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Fleet character
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshFleetCharacters()}
+              className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
             >
-              Character Studio
-            </a>{" "}
-            or Open Account. Realms still uses your Grudge ID for worlds.
-          </p>
-        ) : (
-          <select
-            className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
-            value={account?.characterId || fleetCharacters[0]?.id || ""}
-            onChange={(e) => selectFleetCharacter(e.target.value || null)}
-          >
-            {fleetCharacters.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.raceId ? ` · ${c.raceId}` : ""}
-                {typeof c.level === "number" ? ` · L${c.level}` : ""}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+              Refresh
+            </button>
+          </div>
+          {fleetCharacters.length === 0 ? (
+            <p className="font-mono text-[11px] text-muted-foreground">
+              No heroes yet — create one in{" "}
+              <a
+                href="https://character.grudge-studio.com?era=warlords"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent underline"
+              >
+                Character Studio
+              </a>{" "}
+              or Open Account. Realms still uses your Grudge ID for worlds.
+            </p>
+          ) : (
+            <select
+              className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
+              value={account?.characterId || fleetCharacters[0]?.id || ""}
+              onChange={(e) => selectFleetCharacter(e.target.value || null)}
+            >
+              {fleetCharacters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.raceId ? ` · ${c.raceId}` : ""}
+                  {typeof c.level === "number" ? ` · L${c.level}` : ""}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
 
-      {worldsQuery.isLoading && (
-        <p className="py-6 text-center font-mono text-xs text-muted-foreground">
-          Loading worlds…
+      {signedIn && worldsQuery.isLoading && (
+        <p className="py-2 text-center font-mono text-xs text-muted-foreground">
+          Loading shared worlds…
         </p>
       )}
-      {worldsQuery.isError && (
-        <p className="py-6 text-center font-mono text-xs text-destructive">
-          Couldn't load worlds. Refresh to try again.
+      {signedIn && worldsQuery.isError && (
+        <p className="py-2 text-center font-mono text-xs text-destructive">
+          Couldn&apos;t load shared worlds. Solo maps still work.
         </p>
       )}
 
@@ -231,14 +319,14 @@ export default function Lobby() {
         </div>
       )}
 
-      <Section title="Solo World">
-        <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+      <Section title="Your Local World">
+        <div className="flex items-center gap-3 rounded-lg border border-accent/30 bg-accent/5 px-3 py-2.5">
           <div className="min-w-0 flex-1">
             <span className="block truncate font-mono text-sm font-bold text-foreground">
-              🏕️ Your local world
+              🏕️ Custom seed world
             </span>
             <span className="font-mono text-[10px] text-muted-foreground">
-              Single-player — saved on this device
+              Procedural terrain — pick seed, size & content in Setup
             </span>
           </div>
           <button
@@ -249,16 +337,35 @@ export default function Lobby() {
             Quick Play
           </button>
           <Button size="sm" onClick={() => enterSolo(false)} data-testid="button-solo-setup">
-            Setup & Play
+            Setup
           </Button>
         </div>
       </Section>
 
-      <Section title="Pre-made Maps">
-        {MAP_TEMPLATES.map((tpl) => (
-          <MapRow key={tpl.id} template={tpl} onEnter={() => enterMap(tpl)} />
+      {/* Map group filter chips */}
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        <FilterChip
+          active={mapFilter === "all"}
+          onClick={() => setMapFilter("all")}
+          label="All maps"
+        />
+        {GROUP_ORDER.map((g) => (
+          <FilterChip
+            key={g.id}
+            active={mapFilter === g.id}
+            onClick={() => setMapFilter(g.id)}
+            label={g.title}
+          />
         ))}
-      </Section>
+      </div>
+
+      {groupedMaps.map((sec) => (
+        <Section key={sec.id} title={sec.title} blurb={sec.blurb}>
+          {sec.maps.map((tpl) => (
+            <MapRow key={tpl.id} template={tpl} onEnter={() => enterMap(tpl)} />
+          ))}
+        </Section>
+      ))}
 
       <Section title="Dungeon Forge">
         <DungeonForge onPlay={(file) => enterWorldFile(file)} />
@@ -274,8 +381,8 @@ export default function Lobby() {
         ))}
       </Section>
 
-      {publicWorlds.length > 0 && (
-        <Section title="Public">
+      {signedIn && publicWorlds.length > 0 && (
+        <Section title="Public Worlds">
           {publicWorlds.map((w) => (
             <WorldRow
               key={w.id}
@@ -290,85 +397,144 @@ export default function Lobby() {
         </Section>
       )}
 
-      <Section title="Your Worlds">
-        {privateWorlds.length === 0 && !worldsQuery.isLoading && (
-          <p className="px-1 py-2 font-mono text-[11px] text-muted-foreground">
-            No private worlds yet. Create one below.
+      {signedIn && (
+        <Section title="Your Private Worlds">
+          {privateWorlds.length === 0 && !worldsQuery.isLoading && (
+            <p className="px-1 py-2 font-mono text-[11px] text-muted-foreground">
+              No private worlds yet. Create one below.
+            </p>
+          )}
+          {privateWorlds.map((w) => (
+            <WorldRow
+              key={w.id}
+              world={w}
+              copied={copied === w.id}
+              busy={rotateInvite.isPending}
+              onEnter={() => enterWorld(w)}
+              onQuickEnter={() => enterWorld(w, true)}
+              onInvite={() => handleInvite(w)}
+            />
+          ))}
+        </Section>
+      )}
+
+      {signedIn && (
+        <>
+          <div className="mt-5 border-t border-card-border pt-4">
+            <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              New private world
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleCreate();
+                }}
+                maxLength={40}
+                placeholder="World name"
+                className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+              />
+              <Button
+                onClick={handleCreate}
+                disabled={!newName.trim() || createWorld.isPending}
+              >
+                {createWorld.isPending ? "Creating…" : "Create"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              Join with an invite code
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleJoinByCode();
+                }}
+                placeholder="Paste invite code"
+                className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+              />
+              <Button
+                onClick={handleJoinByCode}
+                disabled={!joinCode.trim() || joinWorld.isPending}
+              >
+                {joinWorld.isPending ? "Joining…" : "Join"}
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {!signedIn && (
+        <div className="mt-5 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-3 text-center">
+          <p className="font-mono text-[11px] text-muted-foreground">
+            Sign in with Grudge ID for multiplayer lobby worlds, invites, and fleet
+            characters.
           </p>
-        )}
-        {privateWorlds.map((w) => (
-          <WorldRow
-            key={w.id}
-            world={w}
-            copied={copied === w.id}
-            busy={rotateInvite.isPending}
-            onEnter={() => enterWorld(w)}
-            onQuickEnter={() => enterWorld(w, true)}
-            onInvite={() => handleInvite(w)}
-          />
-        ))}
-      </Section>
-
-      <div className="mt-5 border-t border-card-border pt-4">
-        <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          New private world
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleCreate();
-            }}
-            maxLength={40}
-            placeholder="World name"
-            className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
-          />
           <Button
-            onClick={handleCreate}
-            disabled={!newName.trim() || createWorld.isPending}
+            size="sm"
+            className="mt-2"
+            onClick={() => navigate("/")}
           >
-            {createWorld.isPending ? "Creating…" : "Create"}
+            Sign in with Grudge ID
           </Button>
         </div>
-      </div>
-
-      <div className="mt-4">
-        <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          Join with an invite code
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleJoinByCode();
-            }}
-            placeholder="Paste invite code"
-            className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
-          />
-          <Button
-            onClick={handleJoinByCode}
-            disabled={!joinCode.trim() || joinWorld.isPending}
-          >
-            {joinWorld.isPending ? "Joining…" : "Join"}
-          </Button>
-        </div>
-      </div>
+      )}
     </Shell>
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function FilterChip({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
   return (
-    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#1a2a4a] via-[#2a3a2a] to-[#1a1a1a] p-4">
-      <div className="pointer-events-none absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.05)_1px,transparent_1px)] [background-size:32px_32px]" />
-      <div className="relative w-full max-w-lg rounded-xl border-2 border-card-border bg-card/90 p-8 shadow-2xl backdrop-blur">
-        <div className="mb-6 text-center">
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full px-2.5 py-1 font-mono text-[9px] uppercase tracking-wider transition ${
+        active
+          ? "bg-accent/25 text-accent ring-1 ring-accent/50"
+          : "bg-background/40 text-muted-foreground hover:text-foreground"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function Shell({
+  children,
+  wide,
+}: {
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
+  return (
+    <div className="relative flex min-h-screen w-full items-start justify-center overflow-x-hidden overflow-y-auto bg-[#0a1410] p-4 py-8">
+      <RealmBackground />
+      <div
+        className={`relative w-full rounded-xl border-2 border-card-border bg-card/85 p-6 shadow-2xl backdrop-blur-md sm:p-8 ${
+          wide ? "max-w-2xl" : "max-w-lg"
+        }`}
+      >
+        <div className="mb-5 text-center">
           <div className="mb-1 text-4xl">🧊</div>
           <h1 className="font-mono text-2xl font-black uppercase tracking-tight text-foreground">
             Voxel Realms
           </h1>
+          <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.3em] text-accent">
+            Mine-Loader · Grudge Studio
+          </p>
         </div>
         {children}
         <div className="mt-6 flex flex-col items-center gap-1.5 border-t border-card-border pt-5">
@@ -379,6 +545,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           />
           <span className="font-mono text-[10px] uppercase tracking-[0.35em] text-muted-foreground">
             A <span className="font-bold text-amber-400">Grudge Studio</span> Game
+          </span>
+          <span className="font-mono text-[9px] text-muted-foreground/70">
+            vercel · railway · cloudflare · off replit
           </span>
         </div>
       </div>
@@ -393,22 +562,39 @@ function MapRow({
   template: MapTemplate;
   onEnter: () => void;
 }) {
+  const kit = mapTemplateKit(template);
+  const icon = template.icon ?? "🗺️";
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+    <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5 transition hover:border-accent/40 hover:bg-background/70">
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="truncate font-mono text-sm font-bold text-foreground">
-            🗺️ {template.name}
+            {icon} {template.name}
           </span>
           <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-emerald-400">
             {template.size}
           </span>
+          {template.seedLabel != null && (
+            <span className="rounded bg-sky-400/15 px-1.5 py-0.5 font-mono text-[9px] tabular-nums text-sky-300">
+              seed {template.seedLabel}
+            </span>
+          )}
+          {kit === "survival" && (
+            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 font-mono text-[9px] uppercase text-amber-300">
+              starter kit
+            </span>
+          )}
+          {kit === "island" && (
+            <span className="rounded bg-violet-400/15 px-1.5 py-0.5 font-mono text-[9px] uppercase text-violet-300">
+              harvest kit
+            </span>
+          )}
         </div>
         <span className="font-mono text-[10px] leading-tight text-muted-foreground">
           {template.blurb}
         </span>
       </div>
-      <Button size="sm" onClick={onEnter}>
+      <Button size="sm" onClick={onEnter} data-testid={`play-map-${template.id}`}>
         Play
       </Button>
     </div>
@@ -452,11 +638,7 @@ function DungeonRow({
 }
 
 /**
- * The AI Dungeon Forge: a player types a plain-language dungeon description, the
- * server turns it into a validated DungeonSpec, and we render a live 2D minimap
- * preview. "Forge" (re)generates; "Play" wraps the spec into a solo WorldFile
- * (sized to the grid) and drops the player straight into the 3D dungeon, reusing
- * the exact same scene pipeline as the pre-made dungeons.
+ * AI Dungeon Forge: plain-language → validated DungeonSpec + minimap preview.
  */
 function DungeonForge({ onPlay }: { onPlay: (file: WorldFile) => void }) {
   const [prompt, setPrompt] = useState("");
@@ -491,7 +673,7 @@ function DungeonForge({ onPlay }: { onPlay: (file: WorldFile) => void }) {
       <p className="mb-2 font-mono text-[10px] leading-tight text-muted-foreground">
         Describe a dungeon and forge it into a playable map — e.g.{" "}
         <span className="text-accent">
-          "an icy crypt with a frozen lake, hidden treasure and a dragon boss"
+          &quot;an icy crypt with a frozen lake, hidden treasure and a dragon boss&quot;
         </span>
         .
       </p>
@@ -559,16 +741,23 @@ function DungeonForge({ onPlay }: { onPlay: (file: WorldFile) => void }) {
 
 function Section({
   title,
+  blurb,
   children,
 }: {
   title: string;
+  blurb?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="mb-4">
-      <h3 className="mb-2 font-mono text-[10px] uppercase tracking-[0.25em] text-muted-foreground">
+      <h3 className="mb-0.5 font-mono text-[10px] uppercase tracking-[0.25em] text-muted-foreground">
         {title}
       </h3>
+      {blurb && (
+        <p className="mb-2 font-mono text-[10px] leading-snug text-muted-foreground/80">
+          {blurb}
+        </p>
+      )}
       <div className="space-y-2">{children}</div>
     </div>
   );
@@ -592,40 +781,31 @@ function WorldRow({
   return (
     <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate font-mono text-sm font-bold text-foreground">
-            {world.isPublic ? "🌍" : "🔒"} {world.name}
-          </span>
-          {world.isOwner && (
-            <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-amber-400">
-              Owner
-            </span>
-          )}
-        </div>
+        <span className="block truncate font-mono text-sm font-bold text-foreground">
+          {world.isPublic ? "🌐" : "🔒"} {world.name}
+        </span>
         <span className="font-mono text-[10px] text-muted-foreground">
-          {world.playerCount} online
+          seed {world.seed}
+          {world.isOwner ? " · owner" : ""}
         </span>
       </div>
       {world.isOwner && (
         <button
           onClick={onInvite}
           disabled={busy}
-          className="rounded-md border border-card-border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent disabled:opacity-50"
+          className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent disabled:opacity-50"
         >
           {copied ? "Copied!" : "Invite"}
         </button>
       )}
-      {world.isOwner && (
-        <button
-          onClick={onQuickEnter}
-          data-testid={`button-quick-${world.id}`}
-          className="rounded-md border border-card-border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
-        >
-          Quick
-        </button>
-      )}
+      <button
+        onClick={onQuickEnter}
+        className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-accent"
+      >
+        Quick
+      </button>
       <Button size="sm" onClick={onEnter}>
-        {world.isOwner ? "Setup" : "Enter"}
+        Enter
       </Button>
     </div>
   );

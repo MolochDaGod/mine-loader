@@ -22,6 +22,7 @@ import {
   getHarvestDef,
   DebrisPool,
   debrisPaletteForFx,
+  rockDebrisPickMesh,
   solveTwoBone,
   quatFromYToDir,
   slerpQuat,
@@ -78,6 +79,35 @@ import {
   type DungeonSpike,
 } from "./dungeonBuilder";
 import { computeFluidFills } from "./fluidFlow";
+import {
+  createDenseGrassField,
+  type GrassFieldHandle,
+} from "./islandGrass";
+import {
+  isRideableWatercraft,
+  raftHasModule,
+  getRaftTier,
+} from "./raftUpgrade";
+import {
+  actionsForTarget,
+  kindFromPropModel,
+  labelForTarget,
+  seatAnimIntent,
+  type InteractMenuPayload,
+  type InteractTarget,
+  type WorkbenchJobInstance,
+  startJob,
+  tickJobs,
+  jobFamilyFromAction,
+  getJobDef,
+  deckForWatercraft,
+  type DeckSurface,
+  buildChestOnDeck,
+  placeOnDeck,
+  orderAutoHarvest,
+  orderAutoProfession,
+  pickNearestUnit,
+} from "./interact";
 import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
 import {
   DEFAULT_MOVEMENT,
@@ -86,6 +116,40 @@ import {
   type CustomContent,
   type MovementTuning,
 } from "./customContent";
+import {
+  SEEKER_HOMING,
+  SEEKER_SPEED,
+  SEEKER_DMG,
+  SEEKER_PUSH,
+  SEEKER_LIFE,
+  SEEKER_MESH_SCALE,
+  BEAM_CHARGE_DUR,
+  BEAM_RANGE,
+  BEAM_RADIUS,
+  BEAM_DMG,
+  BEAM_PUSH,
+  BEAM_FLASH,
+  GUN_SEEKER_CD,
+  MAX_AIR_JUMPS,
+  seekVelocity,
+  chargeProgress,
+  chargeOrbRadius,
+  isPushBlocked,
+  beamColorForCharacter,
+  BLOCK_ITEM_ABSORB_RANGE,
+  canAirJump,
+} from "./gunCombat";
+import {
+  loadProjectileBombTemplate,
+  cloneSeekerMesh,
+  tickSeekerMesh,
+} from "./projectileBombVfx";
+import {
+  makeBlockDrops,
+  stepBlockDrops,
+  capBlockDrops,
+  type BlockItemDrop,
+} from "./blockItemDrops";
 import {
   footprintRect,
   planSitePrep,
@@ -241,6 +305,10 @@ export interface CombatAllyInfo {
   hp: number;
   maxHp: number;
   dead: boolean;
+  /** 1-based party slot for F1–F3 quick keys. */
+  slot: number;
+  /** Bound quick-key label (e.g. F1). */
+  quickKey: string;
 }
 export interface CombatState {
   active: boolean;
@@ -288,6 +356,12 @@ export interface CombatState {
   defense: number;
   /** the player's team of friendly allies (empty when fighting solo) */
   allies: CombatAllyInfo[];
+  /** Boss encounter has started (allies free to engage). */
+  bossFightActive: boolean;
+  /** Gun charge 0..1 while holding fire on a seeker gun. */
+  gunCharge: number;
+  /** Held weapon is the seeker bomb gun. */
+  gun: boolean;
 }
 
 type FoeState =
@@ -401,7 +475,7 @@ const CAMERA_FAR = VIEW_DIST + 40;
 // half-turn correction. Tuned visually.
 const HUMANOID_FACE_YAW = Math.PI;
 // per-role base tints for the (otherwise flat-gray) animated humanoid
-type HumanoidRole = "villager" | "zombie" | "hero" | "boss";
+type HumanoidRole = "villager" | "zombie" | "hero" | "boss" | "explorer";
 
 /** Transform + held-item snapshot of a player, shared over the co-op network.
  *  Defined here (not imported from coop.ts) so the engine module graph never
@@ -564,12 +638,15 @@ const ROLE_TINT: Record<HumanoidRole, number> = {
   zombie: 0x4f6b34,
   hero: 0x8c97bf,
   boss: 0x7c2230,
+  /** Player / explorer beam palette (teal adventurer). */
+  explorer: 0x44c9a8,
 };
 const ROLE_STYLE: Record<HumanoidRole, AttackStyle> = {
   villager: "unarmed",
   zombie: "unarmed",
   hero: "sword",
   boss: "magic",
+  explorer: "sword",
 };
 
 export interface EngineConfig {
@@ -1390,6 +1467,15 @@ export class VoxelEngine {
     z1: number;
     top: number;
   }[] = [];
+  /** Dense grass shader field (pirate island / meadow arenas). */
+  private grassField: GrassFieldHandle | null = null;
+  private grassFieldTime = 0;
+  /** Play HUD mode from React — harvest RMB opens context menu; combat keeps ADS. */
+  private playHudMode: "harvest" | "combat" = "harvest";
+  /** Timed station jobs (lumber/ore/mystic/cook/craft). */
+  private workbenchJobs: WorkbenchJobInstance[] = [];
+  /** Deck surfaces for rafts / pads (place items + build chests). */
+  private decks = new Map<string, DeckSurface>();
   // Pre-made "dungeon" map state (set in genDungeon, cleared elsewhere). When
   // active, the mining guard keeps the rock walls + bedrock unbreakable (only
   // ore/stone interiors + cracked-wall passages stay mineable), and `dungeon`
@@ -1656,11 +1742,33 @@ export class VoxelEngine {
   // true while the held item is a ranged weapon (crossbow): left-click fires a
   // projectile (instead of melee) and the HUD shows the ammo/cooldown.
   private heldRanged = false;
+  // seeker bomb gun (projectilebomb.glb) — barrel seekers + charged beams.
+  private heldGun = false;
   // which ammo pool the held ranged weapon draws from (bows fire arrows).
   private heldAmmo: "bolt" | "arrow" = "bolt";
   // true while the held item is a magic weapon (staff/wand): the spell bar is
   // live and the spell keybinds cast.
   private heldMagic = false;
+  // gun charge (seconds held on attack); release fires beam if full.
+  private gunChargeT = 0;
+  private gunCharging = false;
+  private gunChargeOrb: THREE.Mesh | null = null;
+  private beamColor = 0x44e0ff;
+  // double-jump air charges (reset on land).
+  private airJumpsLeft = MAX_AIR_JUMPS;
+  private jumpHeldPrev = false;
+  // climb latch while against a wall face.
+  private climbLatchT = 0;
+  // boss fight gate: allies stay behind player until boss engages.
+  private bossFightActive = false;
+  // ally quick-command focus (0-based; -1 = none).
+  private allyFocus = -1;
+  // broken blocks → world item drops (absorb within 4 blocks).
+  private blockItemDrops: BlockItemDrop[] = [];
+  private blockDropMeshes: THREE.Object3D[] = [];
+  private blockDropGeo: THREE.BoxGeometry | null = null;
+  private blockDropMat: THREE.MeshStandardMaterial | null = null;
+  private gunFxT = 0;
   /* ---- mage spells ---- */
   private playMana = MANA_MAX;
   private spellCds: Record<SpellId, number> = {
@@ -1703,10 +1811,14 @@ export class VoxelEngine {
     dmg: number;
     /** what was fired: bolts fly flat, arrows arc under gravity and drop as
      *  recoverable arrows, fireballs explode on impact, thrown items (bombs)
-     *  arc and detonate/damage on impact */
-    kind: "bolt" | "arrow" | "fire" | "thrown";
+     *  arc and detonate/damage on impact; seeker homes; beam is a flash path */
+    kind: "bolt" | "arrow" | "fire" | "thrown" | "seeker" | "beam";
     /** thrown-only: AOE blast radius on impact (0/absent = direct hit only) */
     aoe?: number;
+    /** seeker/beam: physical knockback impulse (unless blocked) */
+    push?: number;
+    /** beam path color */
+    color?: number;
   }[] = [];
   private projGeo: THREE.SphereGeometry | null = null;
   private projMat: THREE.MeshBasicMaterial | null = null;
@@ -1868,6 +1980,18 @@ export class VoxelEngine {
   onItemUsed?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
+  /**
+   * Harvest-mode RMB context menu (uMMORPG interactable dropdown).
+   * React renders InteractContextMenu; null = closed.
+   */
+  onInteractMenu?: (menu: InteractMenuPayload | null) => void;
+  /** Timed workbench / refinery job completed — React grants loot + profession XP. */
+  onWorkbenchJobDone?: (job: WorkbenchJobInstance, output: {
+    itemId: string;
+    name: string;
+    emoji: string;
+    count: number;
+  }) => void;
   /** A foe died in Play mode — React advances kill-mission progress. customId
    *  is the Creator foe def id when this foe was built from one. */
   onFoeKilled?: (kill: {
@@ -2119,28 +2243,52 @@ export class VoxelEngine {
     const TEXTURES = this.TEXTURES;
 
     (() => {
+      // Smoother meadow grass top — multi-tone clumps + soft blade streaks
       const cv = this.makeCanv(T),
         ctx = cv.getContext("2d")!,
         rng = this.texRng(1);
-      ctx.fillStyle = "#5d9e3f";
+      const base = ctx.createRadialGradient(T * 0.5, T * 0.5, 2, T * 0.5, T * 0.5, T * 0.75);
+      base.addColorStop(0, "#6bb845");
+      base.addColorStop(0.55, "#4f9a32");
+      base.addColorStop(1, "#3d7e28");
+      ctx.fillStyle = base;
       ctx.fillRect(0, 0, T, T);
-      for (let i = 0; i < 140; i++) {
+      for (let i = 0; i < 220; i++) {
         const x = rng() * T,
           y = rng() * T,
-          r = 1 + rng() * 3;
+          r = 1.5 + rng() * 4;
         ctx.fillStyle =
           "rgba(" +
-          Math.floor(60 + rng() * 60) +
+          Math.floor(55 + rng() * 50) +
           "," +
-          Math.floor(110 + rng() * 50) +
+          Math.floor(120 + rng() * 70) +
           "," +
-          Math.floor(20 + rng() * 40) +
-          ",0.55)";
-        ctx.fillRect(x, y, r, r);
+          Math.floor(25 + rng() * 35) +
+          "," +
+          (0.25 + rng() * 0.4) +
+          ")";
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * (0.6 + rng() * 0.5), rng() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
       }
-      for (let i = 0; i < 60; i++) {
-        ctx.fillStyle = "rgba(130,210,60," + (0.25 + rng() * 0.3) + ")";
-        ctx.fillRect(rng() * T, rng() * T, 1, 2 + rng() * 2);
+      for (let i = 0; i < 120; i++) {
+        ctx.strokeStyle =
+          "rgba(" +
+          Math.floor(90 + rng() * 80) +
+          "," +
+          Math.floor(160 + rng() * 60) +
+          "," +
+          Math.floor(40 + rng() * 40) +
+          "," +
+          (0.2 + rng() * 0.35) +
+          ")";
+        ctx.lineWidth = 0.6 + rng();
+        const x = rng() * T,
+          y = rng() * T;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rng() - 0.5) * 3, y - 2 - rng() * 4);
+        ctx.stroke();
       }
       TEXTURES.grassTop = this.mkTex(cv);
     })();
@@ -2149,28 +2297,34 @@ export class VoxelEngine {
       const cv = this.makeCanv(T),
         ctx = cv.getContext("2d")!,
         rng = this.texRng(2),
-        sh = Math.ceil(T * 0.18);
-      ctx.fillStyle = "#8B5E3C";
+        sh = Math.ceil(T * 0.22);
+      // dirt body
+      ctx.fillStyle = "#7a5330";
       ctx.fillRect(0, 0, T, T);
-      for (let i = 0; i < 200; i++) {
+      for (let i = 0; i < 240; i++) {
         const x = rng() * T,
-          y = T * 0.18 + rng() * T * 0.82,
-          v = Math.floor(100 + rng() * 60);
+          y = T * 0.2 + rng() * T * 0.8,
+          v = Math.floor(95 + rng() * 55);
         ctx.fillStyle =
           "rgba(" +
           v +
           "," +
           Math.floor(v * 0.62) +
           "," +
-          Math.floor(v * 0.35) +
-          ",0.5)";
+          Math.floor(v * 0.34) +
+          ",0.45)";
         ctx.fillRect(x, y, 1 + rng() * 2, 1 + rng() * 2);
       }
-      ctx.fillStyle = "#5d9e3f";
+      // grass cap band with soft blend
+      const grd = ctx.createLinearGradient(0, 0, 0, sh);
+      grd.addColorStop(0, "#6bb845");
+      grd.addColorStop(0.7, "#4f9a32");
+      grd.addColorStop(1, "#3d7e28");
+      ctx.fillStyle = grd;
       ctx.fillRect(0, 0, T, sh);
-      for (let i = 0; i < 30; i++) {
-        ctx.fillStyle = "rgba(80,170,30," + (0.3 + rng() * 0.4) + ")";
-        ctx.fillRect(rng() * T, 0, 1, sh);
+      for (let i = 0; i < 50; i++) {
+        ctx.fillStyle = "rgba(100,190,50," + (0.25 + rng() * 0.4) + ")";
+        ctx.fillRect(rng() * T, rng() * sh * 0.85, 1, 1 + rng() * 3);
       }
       TEXTURES.grassSide = this.mkTex(cv);
     })();
@@ -2204,43 +2358,43 @@ export class VoxelEngine {
     })();
 
     (() => {
+      // Rockier stone — mineral flecks + crack network + cool/warm grain
       const cv = this.makeCanv(T),
         ctx = cv.getContext("2d")!,
         rng = this.texRng(4);
-      ctx.fillStyle = "#888";
+      ctx.fillStyle = "#7a7d82";
       ctx.fillRect(0, 0, T, T);
-      for (let c = 0; c < 8; c++) {
+      for (let i = 0; i < 180; i++) {
+        const v = Math.floor(70 + rng() * 90);
+        const warm = rng() > 0.55;
+        ctx.fillStyle = warm
+          ? "rgba(" + v + "," + Math.floor(v * 0.92) + "," + Math.floor(v * 0.82) + ",0.35)"
+          : "rgba(" + Math.floor(v * 0.9) + "," + Math.floor(v * 0.95) + "," + v + ",0.4)";
+        ctx.fillRect(
+          rng() * T,
+          rng() * T,
+          1 + Math.floor(rng() * 3),
+          1 + Math.floor(rng() * 3),
+        );
+      }
+      for (let c = 0; c < 14; c++) {
         let x = rng() * T,
           y = rng() * T;
         ctx.beginPath();
         ctx.moveTo(x, y);
-        for (let s = 0; s < 6; s++) {
-          x += (rng() - 0.5) * 14;
-          y += (rng() - 0.5) * 14;
+        for (let s = 0; s < 8; s++) {
+          x += (rng() - 0.5) * 12;
+          y += (rng() - 0.5) * 12;
           ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = "rgba(48,48,48," + (0.3 + rng() * 0.35) + ")";
-        ctx.lineWidth = 0.5 + rng();
+        ctx.strokeStyle = "rgba(40,42,46," + (0.25 + rng() * 0.4) + ")";
+        ctx.lineWidth = 0.5 + rng() * 1.2;
         ctx.stroke();
       }
-      for (let i = 0; i < 320; i++) {
-        const v = Math.floor(100 + rng() * 80);
-        ctx.fillStyle =
-          "rgba(" +
-          v +
-          "," +
-          v +
-          "," +
-          (v - 5) +
-          "," +
-          (0.25 + rng() * 0.4) +
-          ")";
-        ctx.fillRect(
-          rng() * T,
-          rng() * T,
-          1 + Math.floor(rng() * 2),
-          1 + Math.floor(rng() * 2),
-        );
+      // quartz / mineral flecks
+      for (let i = 0; i < 40; i++) {
+        ctx.fillStyle = "rgba(210,215,220," + (0.15 + rng() * 0.25) + ")";
+        ctx.fillRect(rng() * T, rng() * T, 1, 1);
       }
       const t = this.mkTex(cv);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -2278,24 +2432,41 @@ export class VoxelEngine {
     })();
 
     (() => {
+      // Beach sand — warm dunes, fine grain, soft shadow ripples
       const cv = this.makeCanv(T),
         ctx = cv.getContext("2d")!,
         rng = this.texRng(5);
-      ctx.fillStyle = "#d4b483";
+      const g = ctx.createLinearGradient(0, 0, T, T);
+      g.addColorStop(0, "#e6c99a");
+      g.addColorStop(0.45, "#d4b07a");
+      g.addColorStop(1, "#c49a62");
+      ctx.fillStyle = g;
       ctx.fillRect(0, 0, T, T);
-      for (let i = 0; i < 300; i++) {
-        const v = Math.floor(190 + rng() * 50);
+      for (let i = 0; i < 420; i++) {
+        const v = Math.floor(185 + rng() * 55);
         ctx.fillStyle =
           "rgba(" +
           v +
           "," +
-          Math.floor(v * 0.82) +
+          Math.floor(v * 0.84) +
           "," +
-          Math.floor(v * 0.52) +
+          Math.floor(v * 0.55) +
           "," +
-          (0.2 + rng() * 0.4) +
+          (0.15 + rng() * 0.35) +
           ")";
-        ctx.fillRect(rng() * T, rng() * T, 1, 1);
+        ctx.fillRect(rng() * T, rng() * T, 1 + (rng() > 0.85 ? 1 : 0), 1);
+      }
+      // dune ripples
+      for (let i = 0; i < 18; i++) {
+        const y = rng() * T;
+        ctx.strokeStyle = "rgba(160,120,70," + (0.08 + rng() * 0.12) + ")";
+        ctx.lineWidth = 1 + rng() * 2;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        for (let x = 0; x < T; x += 4) {
+          ctx.lineTo(x, y + Math.sin(x * 0.2 + i) * 1.5);
+        }
+        ctx.stroke();
       }
       TEXTURES.sand = this.mkTex(cv);
     })();
@@ -2604,6 +2775,7 @@ export class VoxelEngine {
       this.arenaActive = false;
       this.arenaBedrockTop = -Infinity;
       this.arenaPillars = [];
+      this.disposeGrassField();
       return this.genDungeon(seed, premade);
     }
 
@@ -2611,6 +2783,7 @@ export class VoxelEngine {
     this.arenaActive = false;
     this.arenaBedrockTop = -Infinity;
     this.arenaPillars = [];
+    this.disposeGrassField();
     this.dungeonActive = false;
     this.dungeon = null;
     this.dungeonSpikes = [];
@@ -3064,6 +3237,9 @@ export class VoxelEngine {
         colMap[idx] = col;
       }
 
+    // Dense grass shader field for island / meadow arenas
+    this.remountGrassField(map, CHUNK, G, seed);
+
     return {
       colMap,
       typeNames,
@@ -3079,6 +3255,37 @@ export class VoxelEngine {
       enemies: [] as { x: number; z: number; y: number }[],
       caverns: [] as { x: number; z: number; y: number; dungeon: boolean }[],
     };
+  }
+
+  /** Mount or clear the dense island grass field based on ArenaSpec. */
+  private remountGrassField(
+    map: ArenaSpec,
+    chunk: number,
+    groundY: number,
+    seed: number,
+  ) {
+    this.disposeGrassField();
+    if (!map.grassField) return;
+    const cx = map.grassCenter?.x ?? chunk / 2;
+    const cz = map.grassCenter?.z ?? chunk / 2;
+    const hx = map.grassHalfExtents?.x ?? Math.max(12, chunk * 0.18);
+    const hz = map.grassHalfExtents?.z ?? Math.max(12, chunk * 0.16);
+    const field = createDenseGrassField({
+      center: { x: cx, y: groundY + 0.02, z: cz },
+      halfExtents: { x: hx, z: hz },
+      count: Math.min(6000, Math.floor(hx * hz * 9)),
+      height: 0.52,
+      rng: PRNG(seed + 91001),
+    });
+    this.grassField = field;
+    this.scene.add(field.group);
+  }
+
+  private disposeGrassField() {
+    if (!this.grassField) return;
+    this.scene.remove(this.grassField.group);
+    this.grassField.dispose();
+    this.grassField = null;
   }
 
   /**
@@ -4038,6 +4245,8 @@ export class VoxelEngine {
 
   private clearWorldModels() {
     this.modelsToken.id++;
+    // Note: do NOT dispose grassField here — it is terrain overlay mounted in
+    // genArena and must survive prop/NPC respawn (clearWorldModels).
     this.patrols = [];
     this.allies = [];
     // roster villager nameplates are OUR canvas textures/materials — dispose
@@ -4386,7 +4595,17 @@ export class VoxelEngine {
     ]);
     // Props that move/animate at runtime (boat rides, chest tilt-on-open) must
     // keep live matrix updates; everything else gets its matrix frozen.
-    const MOVABLE_PROPS = new Set(["rowboat", "boat", "chest", "dungeon_chest", "cannon"]);
+    const MOVABLE_PROPS = new Set([
+      "rowboat",
+      "boat",
+      "dock_boat",
+      "home_raft",
+      "raft",
+      "upgraded_raft",
+      "chest",
+      "dungeon_chest",
+      "cannon",
+    ]);
     const instQueue = new Map<
       string,
       { x: number; z: number; y: number; yaw: number; scale: number }[]
@@ -4431,10 +4650,24 @@ export class VoxelEngine {
       if (scale !== 1) inst.holder.scale.multiplyScalar(scale);
       this.propGroup!.add(inst.holder);
       inst.holder.userData.propKey = key;
-      // rowboats / boats: rideable + auto deck cannon (cannon.glb)
-      if (key === "rowboat" || key === "boat") {
+      // rowboats / rafts / boats: rideable watercraft (+ deck modules)
+      if (isRideableWatercraft(key)) {
+        inst.holder.userData.propKey = key;
         this.boats.push(inst.holder);
-        void this.attachCannonToBoat(inst.holder, this.modelsToken.id);
+        if (
+          raftHasModule(key, "cannon") ||
+          key === "boat" ||
+          key === "dock_boat" ||
+          key === "rowboat"
+        ) {
+          void this.attachCannonToBoat(inst.holder, this.modelsToken.id);
+        }
+        if (raftHasModule(key, "chest")) {
+          void this.attachChestToRaft(inst.holder, this.modelsToken.id);
+        }
+        if (raftHasModule(key, "sails") && key !== "upgraded_raft") {
+          void this.attachSailsToRaft(inst.holder, this.modelsToken.id);
+        }
       }
       if (key === "cannon") {
         this.cannons.push({ holder: inst.holder, cd: 0, recoilT: 0, boat: null });
@@ -4450,7 +4683,14 @@ export class VoxelEngine {
           open: Object.values(inst.actions ?? {})[0] ?? null,
         });
       // forge + anvil are usable blacksmith stations in Play mode (press E)
-      if (key === "forge" || key === "anvil") this.forges.push(inst.holder);
+      if (
+        key === "forge" ||
+        key === "anvil" ||
+        key === "workbench" ||
+        key === "workbench_advanced" ||
+        key === "blast_furnace"
+      )
+        this.forges.push(inst.holder);
       // static props never move — freeze their matrices so the render loop stops
       // recomputing them every frame (discoverthreejs perf tip).
       if (!MOVABLE_PROPS.has(key)) {
@@ -5236,6 +5476,11 @@ export class VoxelEngine {
     const dt = Math.min(0.1, (now - this.lastCloudTime) / 1000);
     this.lastCloudTime = now;
 
+    if (this.grassField) {
+      this.grassFieldTime += dt;
+      this.grassField.update(this.grassFieldTime);
+    }
+
     if (this.mode === "play") {
       this.updatePlay(now);
       if (this.reachMarkers.size) this.updateReachMarkers(now);
@@ -5513,6 +5758,7 @@ export class VoxelEngine {
     meta?: {
       damage?: number;
       ranged?: boolean;
+      gun?: boolean;
       ammo?: "bolt" | "arrow";
       magic?: boolean;
       trap?: TrapSpec | null;
@@ -5559,8 +5805,19 @@ export class VoxelEngine {
     if (this.playerAvatar)
       this.applyEquipmentTo(this.playerAvatar, this.localEquip, modelKey);
     this.heldRanged = meta?.ranged ?? modelKey === "crossbow";
+    this.heldGun =
+      !!meta?.gun ||
+      modelKey === "seeker_gun" ||
+      meta?.itemId === "seeker_gun";
     this.heldAmmo = meta?.ammo === "arrow" ? "arrow" : "bolt";
     this.heldMagic = meta?.magic ?? false;
+    if (!this.heldGun) {
+      this.gunCharging = false;
+      this.gunChargeT = 0;
+      this.clearGunChargeOrb();
+    } else {
+      void loadProjectileBombTemplate();
+    }
     // play a quick equip dip whenever the item actually changes
     this.heldEquipT = EQUIP_DUR;
     const token = ++this.heldToken;
@@ -6540,7 +6797,46 @@ export class VoxelEngine {
       wrap.scale.setScalar(obj.scale);
       wrap.userData.editorId = obj.id;
       wrap.userData.kind = "prop";
+      wrap.userData.propKey = obj.model;
       this.authoredGroup.add(wrap);
+      // Home-island watercraft: boardable raft/boat + deck modules
+      if (isRideableWatercraft(obj.model)) {
+        this.boats.push(wrap);
+        const tok = this.modelsToken.id;
+        if (
+          raftHasModule(obj.model, "cannon") ||
+          obj.model === "boat" ||
+          obj.model === "dock_boat" ||
+          obj.model === "rowboat"
+        ) {
+          void this.attachCannonToBoat(wrap, tok);
+        }
+        if (raftHasModule(obj.model, "chest")) {
+          void this.attachChestToRaft(wrap, tok);
+        }
+        if (raftHasModule(obj.model, "sails") && obj.model !== "upgraded_raft") {
+          void this.attachSailsToRaft(wrap, tok);
+        }
+      }
+      if (obj.model === "cannon") {
+        this.cannons.push({ holder: wrap, cd: 0, recoilT: 0, boat: null });
+      }
+      if (obj.model === "chest" || obj.model === "dungeon_chest") {
+        this.chests.push({
+          holder: wrap,
+          dungeon: obj.model === "dungeon_chest",
+          opened: false,
+        });
+      }
+      if (
+        obj.model === "forge" ||
+        obj.model === "anvil" ||
+        obj.model === "workbench" ||
+        obj.model === "workbench_advanced" ||
+        obj.model === "blast_furnace"
+      ) {
+        this.forges.push(wrap);
+      }
     } catch {
       /* asset failed to load — skip */
     }
@@ -6676,6 +6972,17 @@ export class VoxelEngine {
     // clones share cached templates — detach only, never dispose.
     for (const m of this.authoredMixers) m.stopAllAction();
     this.authoredMixers = [];
+    // Drop watercraft/cannons/chests/forges that lived on authored props so we
+    // don't double-register when the scene is rebuilt.
+    const wasAuthored = (o: THREE.Object3D) =>
+      !!o.userData?.editorId || o.parent === this.authoredGroup;
+    this.boats = this.boats.filter((b) => !wasAuthored(b));
+    this.cannons = this.cannons.filter((c) => !wasAuthored(c.holder));
+    this.chests = this.chests.filter((c) => !wasAuthored(c.holder));
+    this.forges = this.forges.filter((f) => !wasAuthored(f));
+    if (this.mountedBoat && wasAuthored(this.mountedBoat)) {
+      this.mountedBoat = null;
+    }
     this.authoredGroup.clear();
     // bump so any in-flight spawn from a previous respawn bails out instead of
     // re-adding stale wrappers/mixers after this reset.
@@ -6898,11 +7205,13 @@ export class VoxelEngine {
 
   /* ---------- player avatar (visible animated body, Play mode) ---------- */
 
-  /** Build the tinted box_hero avatar that represents the player in third-person.
+  /** Build the explorer-tinted box_hero avatar (shared Mixamo skeleton +
+   *  animRetarget clip library — same path as Grudge / ally humanoids).
    *  Async (template load is cached after generate); guarded by playerToken so a
    *  build that resolves after we've left Play is discarded. */
   private async buildPlayerAvatar() {
     const token = ++this.playerToken;
+    // Prefer shared box_hero rig (retarget SSOT); explorer is a role tint + beam color.
     const def = CHARACTERS.find((d) => d.key === "box_hero");
     if (!def) return;
     const t = await getTemplate(def);
@@ -6913,7 +7222,8 @@ export class VoxelEngine {
     if (!inst.mixer || !inst.actions) return;
     const model = inst.holder.children[0];
     if (model) model.rotation.y += HUMANOID_FACE_YAW;
-    this.tintHumanoid(inst.holder, "hero", ROLE_TINT.hero);
+    this.tintHumanoid(inst.holder, "explorer", ROLE_TINT.explorer);
+    this.beamColor = beamColorForCharacter({ role: "explorer" });
     this.entityGroup!.add(inst.holder);
     this.playerAvatar = inst.holder;
     this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
@@ -7935,6 +8245,7 @@ export class VoxelEngine {
     // playAmmo is synced from the inventory via setAmmo() right after enterPlay,
     // so don't reset it here (no free full quiver on entering Play).
     this.clearBoltDrops();
+    this.clearBlockItemDrops();
     this.playAttackT = 0;
     this.playAttackCd = 0;
     this.playAttackHit = false;
@@ -7954,6 +8265,13 @@ export class VoxelEngine {
     this.lockTarget = null;
     this.aimingFoe = false;
     this.adsActive = false;
+    this.bossFightActive = false;
+    this.allyFocus = -1;
+    this.airJumpsLeft = MAX_AIR_JUMPS;
+    this.jumpHeldPrev = false;
+    this.gunChargeT = 0;
+    this.gunCharging = false;
+    this.clearGunChargeOrb();
     this.clearProjectiles();
     this.clearCoopProjectiles();
     this.remoteFoeStates.clear();
@@ -7964,6 +8282,7 @@ export class VoxelEngine {
     this.camera.updateProjectionMatrix();
     this.camDistCur = this.camDist;
     if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
+    void loadProjectileBombTemplate();
     void this.buildPlayerAvatar();
     this.buildFoes();
     this.buildAllies();
@@ -8064,11 +8383,13 @@ export class VoxelEngine {
   }
   // The primary attack input (LMB by default): deploy a held trap, place a held
   // block, throw/consume, fire a ranged weapon / while aiming, otherwise melee.
+  // Gun: press starts charge (tap releases seeker; full 1s charge → beam).
   private doAttackInput() {
     if (this.heldTrap && this.heldTrapCount > 0) this.placeHeldTrap();
     else if (this.heldPlaceType && this.heldPlaceCount > 0) this.tryPlaceHeldBlock();
     else if (this.heldThrow) this.throwHeldItem();
     else if (this.heldConsume) this.consumeHeldItem();
+    else if (this.heldGun) this.beginGunCharge();
     else if (this.heldRanged || this.adsActive) this.fireProjectile();
     else this.performAttack();
   }
@@ -8096,7 +8417,14 @@ export class VoxelEngine {
         if (!this.playDead && !this.mountedBoat) this.toggleLockOn();
         break;
       case "aim":
-        if (this.pointerLocked && !this.playDead) this.adsActive = true;
+        if (this.pointerLocked && !this.playDead) {
+          // Harvest mode: RMB opens asset context menu (uMMORPG interactable).
+          // If a target is under the reticle, skip ADS; otherwise aim as usual.
+          if (this.playHudMode === "harvest" && this.tryHarvestContextMenu()) {
+            break;
+          }
+          this.adsActive = true;
+        }
         break;
       case "attack":
         if (this.pointerLocked && !this.playDead) this.doAttackInput();
@@ -8116,13 +8444,297 @@ export class VoxelEngine {
       case "spellPush":
         this.castSpell("push");
         break;
+      case "ally1":
+        this.commandAlly(0);
+        break;
+      case "ally2":
+        this.commandAlly(1);
+        break;
+      case "ally3":
+        this.commandAlly(2);
+        break;
       default:
         break;
     }
   }
-  // Release dispatch — only press-and-hold actions (aim) need it.
+  // Release dispatch — press-and-hold actions (aim, gun charge).
   private fireRelease(action: GameAction) {
     if (action === "aim") this.adsActive = false;
+    if (action === "attack" && this.heldGun) this.releaseGunCharge();
+  }
+
+  /** React sets Harvest / Combat HUD mode so RMB routing stays correct. */
+  setPlayHudMode(mode: "harvest" | "combat") {
+    this.playHudMode = mode;
+    if (mode === "combat") this.onInteractMenu?.(null);
+  }
+
+  /**
+   * Harvest-mode RMB: raycast interactables (chest, boat, harvest, forge, …)
+   * and open the context dropdown. Returns true if a menu was opened.
+   */
+  tryHarvestContextMenu(): boolean {
+    if (this.mode !== "play" || this.playDead || this.playPaused) return false;
+    const target = this.pickInteractTarget();
+    if (!target) {
+      this.onInteractMenu?.(null);
+      return false;
+    }
+    const actions = actionsForTarget(target);
+    // Project target to screen for menu placement (center reticle slightly offset)
+    const rect = this.canvas.getBoundingClientRect();
+    const screen = {
+      x: rect.left + rect.width * 0.55,
+      y: rect.top + rect.height * 0.42,
+    };
+    const menu: InteractMenuPayload = {
+      target,
+      actions,
+      screen,
+      at: performance.now(),
+    };
+    this.onInteractMenu?.(menu);
+    this.setPlayPaused(true);
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    return true;
+  }
+
+  /** Resolve interactable under aim (forward ray + nearby authored props). */
+  private pickInteractTarget(): InteractTarget | null {
+    const origin = this.playPos.clone();
+    origin.y += 1.45;
+    const dir = new THREE.Vector3(0, 0, -1)
+      .applyAxisAngle(new THREE.Vector3(1, 0, 0), this.playPitch)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.playYaw)
+      .normalize();
+    const reach = 4.2;
+    const candidates: { t: InteractTarget; score: number }[] = [];
+
+    // Authored props (chests, forges, boats, buildings)
+    if (this.authoredGroup) {
+      this.authoredGroup.traverse((o) => {
+        if (!o.userData?.editorId || o.userData.kind !== "prop") return;
+        const key = String(o.userData.propKey ?? "");
+        if (!key) return;
+        const wp = new THREE.Vector3();
+        o.getWorldPosition(wp);
+        const to = wp.clone().sub(origin);
+        const dist = to.length();
+        if (dist > reach + 1.5) return;
+        to.normalize();
+        const dot = to.dot(dir);
+        if (dot < 0.35 && dist > 1.8) return;
+        const kind = kindFromPropModel(key);
+        candidates.push({
+          score: dist - dot * 2,
+          t: {
+            kind,
+            id: String(o.userData.editorId),
+            label: labelForTarget(kind, key),
+            pos: { x: wp.x, y: wp.y, z: wp.z },
+            modelKey: key,
+            deckId: kind === "raft" || kind === "boat" ? `deck_${o.userData.editorId}` : undefined,
+          },
+        });
+      });
+    }
+
+    // Harvest nodes
+    for (const inst of this.harvestWorld.alive()) {
+      const p = inst.pos;
+      const to = new THREE.Vector3(p.x - origin.x, p.y + 0.5 - origin.y, p.z - origin.z);
+      const dist = to.length();
+      if (dist > reach + 1) continue;
+      to.normalize();
+      const dot = to.dot(dir);
+      if (dot < 0.3 && dist > 2) continue;
+      const def = getHarvestDef(inst.defId);
+      candidates.push({
+        score: dist - dot * 2,
+        t: {
+          kind: "harvest",
+          id: inst.instanceId,
+          label: def?.name ?? "Harvestable",
+          pos: { x: p.x, y: p.y, z: p.z },
+          defId: inst.defId,
+          profession: def?.profession,
+        },
+      });
+    }
+
+    // Nearest ally unit (auto-order target)
+    for (let i = 0; i < this.allies.length; i++) {
+      const a = this.allies[i]!;
+      const h = a.holder;
+      if (!h?.visible) continue;
+      const wp = h.position;
+      const dist = Math.hypot(wp.x - origin.x, wp.z - origin.z);
+      if (dist > reach + 0.5) continue;
+      candidates.push({
+        score: dist,
+        t: {
+          kind: "unit",
+          id: `ally_${i}_${a.name}`,
+          label: a.name || "Unit",
+          pos: { x: wp.x, y: wp.y, z: wp.z },
+        },
+      });
+    }
+
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => a.score - b.score);
+    return candidates[0]!.t;
+  }
+
+  /**
+   * Execute a context-menu action from React.
+   * Returns a short toast string or null.
+   */
+  runInteractAction(
+    actionId: string,
+    target: InteractTarget,
+  ): string | null {
+    this.onInteractMenu?.(null);
+    this.setPlayPaused(false);
+
+    switch (actionId) {
+      case "open_chest": {
+        const chest = this.chests.find((c) => {
+          const wp = new THREE.Vector3();
+          c.holder.getWorldPosition(wp);
+          return Math.hypot(wp.x - target.pos.x, wp.z - target.pos.z) < 2.5;
+        });
+        if (chest && !chest.opened) {
+          this.openChest(chest);
+          return "Opened chest";
+        }
+        return "No chest to open";
+      }
+      case "open_forge":
+        this.openForge();
+        return "Forge open";
+      case "board":
+        this.toggleBoat();
+        return this.mountedBoat ? "Boarded — WASD to sail" : "No craft nearby";
+      case "dismount":
+        this.dismountBoat();
+        return "Dismounted";
+      case "harvest_now":
+        this.tryHarvestNodeSwing();
+        return "Harvest swing";
+      case "view_inventory":
+      case "inspect":
+        return `${target.label} · ${target.kind}${target.defId ? ` (${target.defId})` : ""}`;
+      case "view_deck": {
+        const deck = this.ensureDeckForTarget(target);
+        return `${deck.label}: ${deck.storage.length}/${deck.capacity} slots`;
+      }
+      case "build_chest_on_deck": {
+        const deck = this.ensureDeckForTarget(target);
+        const next = buildChestOnDeck(deck);
+        if (!next) return "Deck full";
+        this.decks.set(deck.id, next);
+        return "Chest built on deck";
+      }
+      case "place_on_deck": {
+        const deck = this.ensureDeckForTarget(target);
+        const held = this.heldKey;
+        if (!held) return "Nothing held to place";
+        const next = placeOnDeck(deck, {
+          itemId: held,
+          name: held,
+          emoji: "📦",
+          count: 1,
+          model: held,
+        });
+        if (!next) return "Deck full";
+        this.decks.set(deck.id, next);
+        return `Placed ${held} on deck`;
+      }
+      case "move_item":
+        return "Move item — pick destination (coming soon)";
+      case "upgrade_raft":
+        this.openForge();
+        return "Craft raft upgrades at the forge (QuickCraft)";
+      case "start_job_lumber":
+      case "start_job_ore":
+      case "start_job_mystic":
+      case "start_job_cooking":
+      case "start_job_crafting": {
+        const family = jobFamilyFromAction(actionId);
+        if (!family) return null;
+        const def = getJobDef(family);
+        const job = startJob(family, target.id, performance.now());
+        if (!job || !def) return "Cannot start job";
+        this.workbenchJobs.push(job);
+        // workbench hand anim
+        if (this.playerAnimator) {
+          const intent = seatAnimIntent(target.modelKey ?? "forge", {
+            working: true,
+          });
+          try {
+            this.playerAnimator.playOnce?.(intent.clips, {
+              fade: 0.1,
+              timeScale: 1,
+            });
+          } catch {
+            /* optional */
+          }
+        }
+        return `${def.emoji} ${def.name} started (${def.durationSec}s)`;
+      }
+      case "assign_auto_harvest": {
+        const units = this.allies.map((a, i) => ({
+          id: `ally_${i}_${a.name}`,
+          x: a.holder.position.x,
+          z: a.holder.position.z,
+        }));
+        const uid =
+          target.kind === "unit"
+            ? target.id
+            : pickNearestUnit(units, target.pos.x, target.pos.z);
+        if (!uid) return "No unit nearby";
+        orderAutoHarvest(uid, target.pos, target.id, target.defId);
+        return `Unit ${uid} → auto-harvest`;
+      }
+      case "assign_auto_profession": {
+        const units = this.allies.map((a, i) => ({
+          id: `ally_${i}_${a.name}`,
+          x: a.holder.position.x,
+          z: a.holder.position.z,
+        }));
+        const uid =
+          target.kind === "unit"
+            ? target.id
+            : pickNearestUnit(units, target.pos.x, target.pos.z);
+        if (!uid) return "No unit nearby";
+        const fam = jobFamilyFromAction("start_job_crafting") ?? "crafting";
+        orderAutoProfession(uid, target.pos, fam, target.id);
+        return `Unit ${uid} → auto-profession at station`;
+      }
+      default:
+        return null;
+    }
+  }
+
+  private ensureDeckForTarget(target: InteractTarget): DeckSurface {
+    const id = target.deckId ?? `deck_${target.id}`;
+    let deck = this.decks.get(id);
+    if (!deck) {
+      deck = deckForWatercraft(target.id, target.pos, `${target.label} deck`);
+      this.decks.set(id, deck);
+    }
+    return deck;
+  }
+
+  private tickWorkbenchJobs(now: number) {
+    if (!this.workbenchJobs.length) return;
+    const { running, completed } = tickJobs(this.workbenchJobs, now);
+    this.workbenchJobs = running;
+    for (const job of completed) {
+      const def = getJobDef(job.family);
+      if (def) this.onWorkbenchJobDone?.(job, def.output);
+    }
   }
 
   /* ---------- play update ---------- */
@@ -8231,8 +8843,10 @@ export class VoxelEngine {
       if (this.held("sink")) this.dismountBoat();
       else this.updateBoat(dt, now);
       this.updateCannons(dt);
+      this.tickWorkbenchJobs(now);
       return;
     }
+    this.tickWorkbenchJobs(now);
     if (this.playDodgeT > 0) {
       // roll: ignore steering input, slide along the locked roll direction
       this.playVel.x = this.playDodgeDir.x * DODGE_SPEED;
@@ -8295,6 +8909,9 @@ export class VoxelEngine {
         this.playVel.y = -swim; // swim down
       const swimCap = Math.max(5, swim + 0.5);
       this.playVel.y = Math.max(-swimCap, Math.min(swimCap, this.playVel.y));
+      this.jumpHeldPrev = !this.playDead && this.held("jump");
+      this.airJumpsLeft = MAX_AIR_JUMPS; // leave water ready for a jump
+      this.playerAnimator?.setBase(["Swim", "Walk", "Idle"]);
       // lava burns the player while submerged
       if (inLava && !this.playDead) {
         this.lavaDmgAcc += dt;
@@ -8315,12 +8932,33 @@ export class VoxelEngine {
           Math.min(1, dt * 2.2);
       } else {
         this.playVel.y -= this.movement.gravity * dt;
-        if (!this.playDead && this.held("jump") && this.playOnGround) {
-          this.playVel.y = this.movement.jumpPower;
-          this.playOnGround = false;
+        // Jump / double-jump: edge-triggered Space (hold doesn't spam).
+        const jumpHeld = !this.playDead && this.held("jump");
+        const jumpEdge = jumpHeld && !this.jumpHeldPrev;
+        if (jumpEdge) {
+          if (this.playOnGround) {
+            this.playVel.y = this.movement.jumpPower;
+            this.playOnGround = false;
+            this.airJumpsLeft = MAX_AIR_JUMPS;
+            this.playerAnimator?.playOnce(["Jump", "Dodge"], { fit: 0.45, fade: 0.06 });
+          } else if (canAirJump(this.airJumpsLeft, false)) {
+            this.playVel.y = this.movement.jumpPower * 0.92;
+            this.airJumpsLeft -= 1;
+            this.playerAnimator?.playOnce(["Jump", "Dodge", "Kick"], {
+              fit: 0.4,
+              fade: 0.05,
+            });
+          } else if (this.tryClimb(dt)) {
+            // wall climb consumes the jump press
+          }
+        } else if (jumpHeld && this.tryClimb(dt)) {
+          /* climbing while holding jump against a face */
         }
+        this.jumpHeldPrev = jumpHeld;
       }
     }
+    // locomotion helpers: edge probe for AI-style foot safety (player nudge)
+    this.updateLocomotionAssist(dt);
     this.movePlayer(this.playVel.x * dt, 0, 0);
     this.movePlayer(0, 0, this.playVel.z * dt);
     this.playOnGround = false;
@@ -8336,8 +8974,11 @@ export class VoxelEngine {
     }
     // parachute: track airtime (gates deploy) and auto-stow the canopy on landing,
     // entering water, or death so it never lingers into the next situation.
-    if (this.playOnGround) this.airborneT = 0;
-    else this.airborneT += dt;
+    if (this.playOnGround) {
+      this.airborneT = 0;
+      this.airJumpsLeft = MAX_AIR_JUMPS;
+      this.climbLatchT = 0;
+    } else this.airborneT += dt;
     if (
       this.parachuteOpen &&
       (this.playOnGround || this.playInWater || this.playDead)
@@ -8467,12 +9108,15 @@ export class VoxelEngine {
       }
     }
     this.updateFoes(dt);
+    this.updateBossFightGate();
     this.updateAllies(dt);
+    this.updateGunCharge(dt);
     this.updateProjectiles(dt);
     this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateCannons(dt);
     this.updateBoltDrops(dt);
+    this.updateBlockItemDrops(dt);
     this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
@@ -8517,7 +9161,7 @@ export class VoxelEngine {
     if (boat) this.toggleBoat();
   }
 
-  /** Mount a cannon.glb on a boat deck (stern). Token-guarded async load. */
+  /** Mount a cannon.glb on a boat/raft deck (stern). Token-guarded async load. */
   private async attachCannonToBoat(boat: THREE.Object3D, token: number) {
     const def = PROPS.find((d) => d.key === "cannon") ?? findModelDef("cannon");
     if (!def) return;
@@ -8525,11 +9169,68 @@ export class VoxelEngine {
     if (!t || this.disposed || this.modelsToken.id !== token) return;
     if (this.cannons.some((c) => c.boat === boat)) return;
     const inst = instantiate(def, t);
-    const isBig = boat.userData?.propKey === "boat";
-    inst.holder.position.set(0, isBig ? 1.1 : 0.42, isBig ? -1.4 : -0.55);
+    const key = String(boat.userData?.propKey ?? "");
+    const isBig = key === "boat" || key === "dock_boat";
+    const isUpgraded = key === "upgraded_raft";
+    inst.holder.position.set(
+      0,
+      isUpgraded ? 0.85 : isBig ? 1.1 : 0.48,
+      isUpgraded ? -1.1 : isBig ? -1.4 : -0.7,
+    );
     inst.holder.rotation.y = Math.PI;
+    inst.holder.scale.setScalar(isUpgraded ? 0.85 : isBig ? 1 : 0.75);
     boat.add(inst.holder);
     this.cannons.push({ holder: inst.holder, cd: 0, recoilT: 0, boat });
+  }
+
+  /** Deck chest on upgraded / cargo rafts. */
+  private async attachChestToRaft(boat: THREE.Object3D, token: number) {
+    if (boat.userData.raftChest) return;
+    const def = findModelDef("chest") ?? PROPS.find((d) => d.key === "chest");
+    if (!def) return;
+    const t = await getTemplate(def);
+    if (!t || this.disposed || this.modelsToken.id !== token) return;
+    if (boat.userData.raftChest) return;
+    const inst = instantiate(def, t);
+    const key = String(boat.userData?.propKey ?? "");
+    const isUpgraded = key === "upgraded_raft";
+    inst.holder.position.set(isUpgraded ? 0.35 : 0.25, isUpgraded ? 0.55 : 0.35, 0.2);
+    inst.holder.scale.setScalar(0.55);
+    boat.add(inst.holder);
+    boat.userData.raftChest = inst.holder;
+    this.chests.push({
+      holder: inst.holder,
+      dungeon: false,
+      opened: false,
+    });
+  }
+
+  /** Simple sail billboard for mid-tier rafts (upgraded_raft mesh already has sails). */
+  private async attachSailsToRaft(boat: THREE.Object3D, token: number) {
+    if (boat.userData.raftSails) return;
+    if (this.disposed || this.modelsToken.id !== token) return;
+    const geo = new THREE.PlaneGeometry(1.4, 1.8);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xf2e8d5,
+      side: THREE.DoubleSide,
+      roughness: 0.85,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const sail = new THREE.Mesh(geo, mat);
+    sail.position.set(0, 1.6, 0.1);
+    sail.name = "raft_sail";
+    // mast stub
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.05, 2.2, 6),
+      new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 }),
+    );
+    mast.position.set(0, 1.1, 0);
+    const group = new THREE.Group();
+    group.add(mast, sail);
+    boat.add(group);
+    boat.userData.raftSails = group;
   }
 
   private nearestCannon(): {
@@ -8679,12 +9380,11 @@ export class VoxelEngine {
     let best = null as
       | { entry: { holder: THREE.Object3D; dungeon: boolean; opened: boolean }; d: number }
       | null;
+    const wp = new THREE.Vector3();
     for (const c of this.chests) {
       if (c.opened || !c.holder.visible) continue;
-      const d = Math.hypot(
-        c.holder.position.x - this.playPos.x,
-        c.holder.position.z - this.playPos.z,
-      );
+      c.holder.getWorldPosition(wp);
+      const d = Math.hypot(wp.x - this.playPos.x, wp.z - this.playPos.z);
       if (d < CHEST_OPEN_RANGE && (!best || d < best.d)) best = { entry: c, d };
     }
     return best;
@@ -8728,10 +9428,12 @@ export class VoxelEngine {
     }
     // treasure feedback: a little golden sparkle over the lid + a wooden
     // creak-and-latch sound (audio is a nice-to-have — helpers no-op safely)
+    const chestWp = new THREE.Vector3();
+    c.holder.getWorldPosition(chestWp);
     this.spawnBurst(
-      c.holder.position.x,
-      c.holder.position.y + 0.9,
-      c.holder.position.z,
+      chestWp.x,
+      chestWp.y + 0.9,
+      chestWp.z,
       [0xffd24a, 0xfff0b0, 0xd9a441],
       12,
       2.5,
@@ -8779,6 +9481,19 @@ export class VoxelEngine {
     if (this.heldHolder) this.heldHolder.visible = false;
     // boarding cancels ranged aim (can't fire while rowing)
     this.adsActive = false;
+    // sitting + oar/wheel control pose (uMMORPG seat / hand control mapping)
+    if (this.playerAnimator) {
+      const key = String(best.userData?.propKey ?? "home_raft");
+      const intent = seatAnimIntent(key, { moving: false });
+      try {
+        this.playerAnimator.playOnce?.(intent.clips, {
+          fade: 0.15,
+          timeScale: 1,
+        });
+      } catch {
+        /* optional clips */
+      }
+    }
   }
 
   /** Step off the boat onto the nearest walkable land cell (or just splash into
@@ -8813,13 +9528,21 @@ export class VoxelEngine {
   private updateBoat(dt: number, now: number) {
     const boat = this.mountedBoat;
     if (!boat) return;
-    if (this.held("moveLeft")) this.boatHeading += 1.4 * dt;
-    if (this.held("moveRight")) this.boatHeading -= 1.4 * dt;
-    const accel = 6;
+    const key = String(boat.userData?.propKey ?? "");
+    const tier = getRaftTier(key);
+    const turn = tier?.turnRate ?? 1.4;
+    const accel = tier?.accel ?? 6;
+    const maxSpd = tier?.maxSpeed ?? 6;
+    const sitY = tier?.sitY ?? 0.55;
+    if (this.held("moveLeft")) this.boatHeading += turn * dt;
+    if (this.held("moveRight")) this.boatHeading -= turn * dt;
     if (this.held("moveForward")) this.boatSpeed += accel * dt;
     else if (this.held("moveBack")) this.boatSpeed -= accel * dt;
     else this.boatSpeed *= 0.92; // coast to a stop
-    this.boatSpeed = Math.max(-3, Math.min(6, this.boatSpeed));
+    this.boatSpeed = Math.max(-maxSpd * 0.5, Math.min(maxSpd, this.boatSpeed));
+    // gentle ocean bob (tactical infinity style water feel)
+    const bob = Math.sin(now * 0.002 + boat.position.x * 0.08) * 0.06;
+    boat.position.y = this.waterLevel + bob;
     const nx = boat.position.x + Math.cos(this.boatHeading) * this.boatSpeed * dt;
     const nz = boat.position.z + Math.sin(this.boatHeading) * this.boatSpeed * dt;
     const gy = this.surfaceY(Math.floor(nx), Math.floor(nz));
@@ -8830,10 +9553,20 @@ export class VoxelEngine {
     } else {
       this.boatSpeed = 0; // bumped land or the world edge
     }
-    boat.position.y = this.waterLevel;
+    boat.position.y = this.waterLevel + bob;
     boat.rotation.y = -this.boatHeading + Math.PI / 2;
-    // rider sits in the boat; eye a bit above the deck
-    this.playPos.set(boat.position.x, this.waterLevel, boat.position.z);
+    // light roll from throttle (steering feel)
+    boat.rotation.z = THREE.MathUtils.lerp(
+      boat.rotation.z,
+      -this.boatSpeed * 0.02,
+      0.1,
+    );
+    // rider sits on deck (sitY from raft tier) — character follows boat
+    this.playPos.set(
+      boat.position.x,
+      this.waterLevel + sitY,
+      boat.position.z,
+    );
     this.playVel.set(0, 0, 0);
     const dir = new THREE.Vector3(
       -Math.sin(this.playYaw) * Math.cos(this.playPitch),
@@ -8871,12 +9604,15 @@ export class VoxelEngine {
     this.aimingFoe = false;
     this.updateLockMarker();
     this.updateFoes(dt);
+    this.updateBossFightGate();
     this.updateAllies(dt);
+    this.updateGunCharge(dt);
     this.updateProjectiles(dt);
     this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateCannons(dt);
     this.updateBoltDrops(dt);
+    this.updateBlockItemDrops(dt);
     this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
@@ -9310,7 +10046,8 @@ export class VoxelEngine {
   /** Per-frame team AI. Host/solo only — peers render allies idle (allies are
    *  not yet networked). Each ally targets the nearest foe and engages by role:
    *  melee/tank chase + strike, ranged kite + fire bolts, support heals the team
-   *  and pokes. All leash back to the player when no foe is in range. */
+   *  and pokes. All leash back to the player when no foe is in range.
+   *  Before the boss fight starts, allies only hold formation behind the player. */
   private updateAllies(dt: number) {
     if (this.allies.length === 0) return;
     if (this.coopIsPeer) return; // host is the authority; peers just render
@@ -9401,6 +10138,24 @@ export class VoxelEngine {
           });
           this.emitCombat(true);
         }
+      }
+
+      // Pre-fight: hold staggered posts behind the player (no combat yet).
+      if (!this.bossFightActive) {
+        const idx = this.allies.indexOf(a);
+        const behind = this.allyHoldBehindPoint(idx);
+        const holdDist = Math.hypot(behind.x - ax, behind.z - az);
+        if (holdDist > 0.55) {
+          a.state = "chase";
+          a.animator?.setBase(a.style === "sword" ? ["SwordRun", "Run"] : ["Run"]);
+          this.stepAllyToward(a, behind.x, behind.z, dt);
+        } else {
+          a.state = "idle";
+          a.animator?.setBase("Idle");
+          // face the same way as the player / arena
+          a.holder.rotation.y = this.playYaw + Math.PI;
+        }
+        continue;
       }
 
       const foe = this.nearestFoeTo(ax, az);
@@ -10612,7 +11367,14 @@ export class VoxelEngine {
           }))
         : rollBlockDrops(type),
     );
-    if (drops.length) this.onLoot?.(drops);
+    // Block break → floating item drop; absorbed into inventory within 4 blocks.
+    if (drops.length) {
+      this.spawnBlockItemDrops(drops, {
+        x: x + 0.5,
+        y: y + 0.55,
+        z: z + 0.5,
+      });
+    }
     return true;
   }
 
@@ -10775,10 +11537,26 @@ export class VoxelEngine {
   ): void {
     const palette = debrisPaletteForFx(spec.fx);
     this.ensureDebrisMesh(palette);
+    // Dust/spark/bone = rock/earth break → small stylized rock chunks
+    // (70_stylized_rocks Object_* + stylised_rocks Plain_Rock*)
+    const isRockBreak =
+      spec.fx === "dust" || spec.fx === "spark" || spec.fx === "bone";
+    const rockDebris = isRockBreak
+      ? {
+          scaleMin: 0.1,
+          scaleMax: 0.36,
+          pickMesh: rockDebrisPickMesh,
+        }
+      : undefined;
     this.debrisPool.spawnBurst({
       origin,
-      spec,
+      spec: {
+        ...spec,
+        // Slightly more pieces when mining rock, still smaller scale
+        count: isRockBreak ? Math.max(spec.count, 8) : spec.count,
+      },
       paletteSize: palette.length,
+      rockDebris,
     });
     // Re-tint instances by colorIndex
     if (this.debrisMesh) {
@@ -11081,11 +11859,16 @@ export class VoxelEngine {
   }
 
   /** Left-click while aiming (ADS): fire a projectile from the eye toward the
-   *  crosshair point. Stamina-gated + rate-limited; shares one geo/material. */
+   *  crosshair point. Stamina-gated + rate-limited; shares one geo/material.
+   *  Seeker guns use fireSeekerBomb instead (barrel spawn + homing). */
   private fireProjectile() {
     if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
     // only a ranged weapon can fire (gates ADS-without-weapon out)
     if (!this.heldRanged) return;
+    if (this.heldGun) {
+      this.fireSeekerBomb();
+      return;
+    }
     if (this.rangedCd > 0) return;
     const arrow = this.heldAmmo === "arrow";
     // out of ammo — restock by recovering spent shots off the ground
@@ -11148,6 +11931,420 @@ export class VoxelEngine {
       });
     this.wakeFoes(this.playPos.x, this.playPos.z, 16);
     this.emitCombat(true);
+  }
+
+  /* =====================================================
+     GUN: seeker bombs + charged beams (projectilebomb.glb)
+  ===================================================== */
+
+  /** World-space muzzle at the gun barrel (held view-model tip or eye + forward). */
+  private barrelMuzzle(): { pos: THREE.Vector3; dir: THREE.Vector3 } {
+    const eye = this.playPos.clone();
+    eye.y += PLAYER_EYE;
+    const dir = this.crosshairTarget().sub(eye).normalize();
+    // offset slightly down/right from eye toward the held weapon barrel
+    const right = new THREE.Vector3(
+      Math.cos(this.playYaw),
+      0,
+      -Math.sin(this.playYaw),
+    );
+    const pos = eye
+      .clone()
+      .addScaledVector(dir, 0.55)
+      .addScaledVector(right, 0.18)
+      .add(new THREE.Vector3(0, -0.12, 0));
+    if (this.heldToolHolder && this.camView === "first") {
+      const wp = new THREE.Vector3();
+      this.heldToolHolder.getWorldPosition(wp);
+      wp.addScaledVector(dir, 0.35);
+      pos.copy(wp);
+    }
+    return { pos, dir };
+  }
+
+  private beginGunCharge() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (!this.heldGun) return;
+    this.gunCharging = true;
+    this.gunChargeT = 0;
+    this.ensureGunChargeOrb();
+  }
+
+  private releaseGunCharge() {
+    if (!this.heldGun || !this.gunCharging) {
+      this.gunCharging = false;
+      this.gunChargeT = 0;
+      this.clearGunChargeOrb();
+      return;
+    }
+    const prog = chargeProgress(this.gunChargeT);
+    this.gunCharging = false;
+    this.clearGunChargeOrb();
+    if (prog >= 0.98) this.fireChargedBeam();
+    else this.fireSeekerBomb();
+    this.gunChargeT = 0;
+  }
+
+  private updateGunCharge(dt: number) {
+    if (!this.heldGun || !this.gunCharging) return;
+    this.gunChargeT = Math.min(BEAM_CHARGE_DUR, this.gunChargeT + dt);
+    const prog = chargeProgress(this.gunChargeT);
+    const { pos } = this.barrelMuzzle();
+    if (this.gunChargeOrb) {
+      this.gunChargeOrb.position.copy(pos);
+      const r = chargeOrbRadius(prog);
+      this.gunChargeOrb.scale.setScalar(r / 0.2);
+      const mat = this.gunChargeOrb.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(this.beamColor);
+      mat.opacity = 0.35 + prog * 0.55;
+    }
+    if (prog >= 1) {
+      // full charge pulse — ready to release for beam
+      this.playerAnimator?.setBase(["RifleIdle", "Idle"]);
+    }
+  }
+
+  private ensureGunChargeOrb() {
+    if (this.gunChargeOrb) return;
+    const geo = new THREE.SphereGeometry(0.2, 14, 14);
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.beamColor,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+    });
+    this.gunChargeOrb = new THREE.Mesh(geo, mat);
+    this.gunChargeOrb.renderOrder = 999;
+    this.scene.add(this.gunChargeOrb);
+  }
+
+  private clearGunChargeOrb() {
+    if (!this.gunChargeOrb) return;
+    this.scene.remove(this.gunChargeOrb);
+    this.gunChargeOrb.geometry.dispose();
+    (this.gunChargeOrb.material as THREE.Material).dispose();
+    this.gunChargeOrb = null;
+  }
+
+  /** Tap / short charge: small projectilebomb seeker from the barrel. */
+  private fireSeekerBomb() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (!this.heldGun) return;
+    if (this.rangedCd > 0) return;
+    if (this.playAmmo < 1) return;
+    if (this.playStamina < RANGED_COST * 0.5) return;
+    this.playAmmo -= 1;
+    this.playStamina -= RANGED_COST * 0.5;
+    this.rangedCd = GUN_SEEKER_CD;
+    const { pos, dir } = this.barrelMuzzle();
+    const mesh = cloneSeekerMesh(SEEKER_MESH_SCALE);
+    mesh.position.copy(pos);
+    mesh.renderOrder = 998;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      vel: dir.clone().multiplyScalar(SEEKER_SPEED),
+      life: SEEKER_LIFE,
+      dmg:
+        this.heldDamage != null && this.heldDamage > 0
+          ? this.heldDamage
+          : SEEKER_DMG,
+      kind: "seeker",
+      push: SEEKER_PUSH,
+    });
+    this.playerAnimator?.playOnce(["RifleRun", "BowDraw", "MagicCast", "Punch"], {
+      fit: 0.35,
+      fade: 0.06,
+    });
+    this.heldRecoilT = RECOIL_DUR * 0.7;
+    this.ensureAudio();
+    this.noise(0.08, { gain: 0.06, lpStart: 3200, lpEnd: 900 });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 18);
+    if (!this.bossFightActive) this.bossFightActive = true;
+    this.emitCombat(true);
+  }
+
+  /** Full 1s charge: colored beam along aim path (explorer / grudge palette). */
+  private fireChargedBeam() {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    if (!this.heldGun) return;
+    if (this.playAmmo < 1) return;
+    if (this.playStamina < RANGED_COST) return;
+    this.playAmmo -= 1;
+    this.playStamina -= RANGED_COST;
+    this.rangedCd = GUN_SEEKER_CD * 1.4;
+    const { pos, dir } = this.barrelMuzzle();
+    const color = this.beamColor;
+    // visual beam cylinder along path
+    const geo = new THREE.CylinderGeometry(BEAM_RADIUS * 0.35, BEAM_RADIUS, BEAM_RANGE, 10, 1, true);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(geo, mat);
+    // cylinder is Y-up; align to dir
+    const mid = pos.clone().addScaledVector(dir, BEAM_RANGE * 0.5);
+    beam.position.copy(mid);
+    beam.quaternion.setFromUnitVectors(UP_AXIS, dir.clone().normalize());
+    beam.renderOrder = 997;
+    this.scene.add(beam);
+    this.projectiles.push({
+      mesh: beam,
+      vel: new THREE.Vector3(),
+      life: BEAM_FLASH,
+      dmg: BEAM_DMG,
+      kind: "beam",
+      push: BEAM_PUSH,
+      color,
+    });
+    // hitscan foes along the ray
+    for (let fi = 0; fi < this.foes.length; fi++) {
+      const f = this.foes[fi];
+      if (f.state === "dead") continue;
+      const to = f.holder.position
+        .clone()
+        .add(new THREE.Vector3(0, 1, 0))
+        .sub(pos);
+      const along = to.dot(dir);
+      if (along < 0 || along > BEAM_RANGE) continue;
+      const closest = pos.clone().addScaledVector(dir, along);
+      const lat = f.holder.position
+        .clone()
+        .add(new THREE.Vector3(0, 1, 0))
+        .distanceTo(closest);
+      const r = (f.isBoss ? 2.4 : 1.1) + BEAM_RADIUS;
+      if (lat > r) continue;
+      const blocked = isPushBlocked({
+        bossSlamWindup: !!(f.isBoss && f.aoe && f.state === "windup"),
+      });
+      if (this.coopIsPeer) this.onCoopHit?.({ i: fi, dmg: BEAM_DMG });
+      else
+        this.damageFoe(f, BEAM_DMG, {
+          push: blocked ? 0 : BEAM_PUSH,
+          blocked,
+        });
+    }
+    this.playerAnimator?.playOnce(["MagicCast", "RifleRun", "BowDraw"], {
+      fit: 0.55,
+      fade: 0.08,
+    });
+    this.heldRecoilT = RECOIL_DUR;
+    this.ensureAudio();
+    this.tone(880, 0.12, { type: "sawtooth", gain: 0.08, glideTo: 220 });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 22);
+    this.bossFightActive = true;
+    this.emitCombat(true);
+  }
+
+  private seekerTarget(from: THREE.Vector3): THREE.Vector3 | null {
+    if (this.lockTarget && this.lockTarget.state !== "dead") {
+      return this.lockTarget.holder.position
+        .clone()
+        .add(new THREE.Vector3(0, 1.05, 0));
+    }
+    let best: Foe | null = null;
+    let bestD = 48;
+    for (const f of this.foes) {
+      if (f.state === "dead") continue;
+      const d = from.distanceTo(f.holder.position);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    if (!best) return null;
+    return best.holder.position.clone().add(new THREE.Vector3(0, 1.05, 0));
+  }
+
+  /** Boss fight starts when any boss leaves idle, player is in boss aggro, or combat opens. */
+  private updateBossFightGate() {
+    if (this.bossFightActive) return;
+    for (const f of this.foes) {
+      if (!f.isBoss || f.state === "dead") continue;
+      if (f.state !== "idle") {
+        this.bossFightActive = true;
+        return;
+      }
+      const dx = this.playPos.x - f.holder.position.x;
+      const dz = this.playPos.z - f.holder.position.z;
+      if (dx * dx + dz * dz < (f.aggro * 0.55) ** 2) {
+        // close approach primes the fight once player attacks (or ally command)
+      }
+    }
+  }
+
+  /** Formation point behind the player for pre-fight ally hold. */
+  private allyHoldBehindPoint(index: number): { x: number; z: number } {
+    const back = this.playYaw + Math.PI;
+    const side = (index - 1) * 1.35;
+    const dist = 2.4 + index * 0.15;
+    const fx = -Math.sin(this.playYaw);
+    const fz = -Math.cos(this.playYaw);
+    const rx = Math.cos(this.playYaw);
+    const rz = -Math.sin(this.playYaw);
+    return {
+      x: this.playPos.x - fx * dist + rx * side,
+      z: this.playPos.z - fz * dist + rz * side,
+    };
+  }
+
+  /** F1–F3: focus ally; if pre-fight, start boss fight and send them forward. */
+  private commandAlly(index: number) {
+    if (this.mode !== "play" || this.playDead) return;
+    if (index < 0 || index >= this.allies.length) return;
+    this.allyFocus = index;
+    const a = this.allies[index];
+    if (a.state === "dead") return;
+    // Starting a boss fight: team moves up with the player.
+    if (!this.bossFightActive) {
+      for (const f of this.foes) {
+        if (f.isBoss && f.state === "idle") {
+          f.state = "chase";
+          f.alert = Math.max(f.alert, 8);
+        }
+      }
+      this.bossFightActive = true;
+    }
+    // focused ally: snap aggro / taunt if tank
+    const foe = this.nearestFoeTo(a.holder.position.x, a.holder.position.z);
+    if (foe && a.taunts) {
+      foe.lastSeenX = a.holder.position.x;
+      foe.lastSeenZ = a.holder.position.z;
+      foe.alert = Math.max(foe.alert, 6);
+    }
+    a.animator?.playOnce(["SwordAttack", "MagicCast", "Punch"], {
+      fit: 0.5,
+      fade: 0.08,
+    });
+    this.emitCombat(true);
+  }
+
+  /**
+   * Climb: when holding jump against a solid face with a ledge within reach,
+   * pull the player up (swim-like vertical assist on walls).
+   */
+  private tryClimb(dt: number): boolean {
+    if (this.playInWater || this.playDead) return false;
+    const yaw = this.playYaw;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const px = this.playPos.x + fx * 0.55;
+    const pz = this.playPos.z + fz * 0.55;
+    const foot = Math.floor(this.playPos.y);
+    const wall =
+      this.solidAtCell(Math.round(px), foot, Math.round(pz)) ||
+      this.solidAtCell(Math.round(px), foot + 1, Math.round(pz));
+    if (!wall) return false;
+    // ledge: solid under a free cell above
+    const ledgeY = foot + 2;
+    const headFree = !this.solidAtCell(
+      Math.round(this.playPos.x),
+      ledgeY + 1,
+      Math.round(this.playPos.z),
+    );
+    if (!headFree && !this.solidAtCell(Math.round(px), ledgeY, Math.round(pz))) {
+      // climb up the face
+      this.playVel.y = Math.max(this.playVel.y, this.movement.swimSpeed * 1.15);
+      this.playVel.x *= 0.4;
+      this.playVel.z *= 0.4;
+      this.climbLatchT = 0.25;
+      this.playerAnimator?.setBase(["Climb", "Jump", "Idle"]);
+      return true;
+    }
+    if (this.climbLatchT > 0) {
+      this.climbLatchT -= dt;
+      this.playVel.y = Math.max(this.playVel.y, this.movement.swimSpeed);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Edge detection assist: if sprinting toward a cliff drop >1 block with no
+   * solid ahead, bleed horizontal speed (player still chooses to jump/run off).
+   */
+  private updateLocomotionAssist(_dt: number) {
+    if (this.playDead || this.playInWater || !this.playOnGround) return;
+    if (!this.held("sprint")) return;
+    const yaw = this.playYaw;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const ax = this.playPos.x + fx * 1.1;
+    const az = this.playPos.z + fz * 1.1;
+    if (!this.heights) return;
+    const h0 = this.surfaceY(Math.round(this.playPos.x), Math.round(this.playPos.z));
+    const h1 = this.surfaceY(Math.round(ax), Math.round(az));
+    if (h0 - h1 > 1.6) {
+      // cliff edge — damp sprint so we don't auto-run off
+      this.playVel.x *= 0.55;
+      this.playVel.z *= 0.55;
+    }
+  }
+
+  /* ---- block break → world item drops (absorb ≤4 blocks) ---- */
+
+  private spawnBlockItemDrops(
+    stacks: { id: string; name: string; emoji: string; count: number; model?: string }[],
+    origin: { x: number; y: number; z: number },
+  ) {
+    const made = makeBlockDrops(stacks, origin);
+    this.blockItemDrops = capBlockDrops([...this.blockItemDrops, ...made]);
+    if (!this.blockDropGeo) this.blockDropGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+    if (!this.blockDropMat)
+      this.blockDropMat = new THREE.MeshStandardMaterial({
+        color: 0xc8a86a,
+        emissive: 0x332211,
+        emissiveIntensity: 0.35,
+        roughness: 0.7,
+      });
+    for (const d of made) {
+      const m = new THREE.Mesh(this.blockDropGeo, this.blockDropMat);
+      m.position.set(d.x, d.y, d.z);
+      m.userData.dropId = `${d.id}@${d.x.toFixed(2)}`;
+      this.scene.add(m);
+      this.blockDropMeshes.push(m);
+    }
+  }
+
+  private updateBlockItemDrops(dt: number) {
+    if (this.blockItemDrops.length === 0) return;
+    const { remaining, absorbed } = stepBlockDrops(
+      this.blockItemDrops,
+      { x: this.playPos.x, y: this.playPos.y, z: this.playPos.z },
+      dt,
+      BLOCK_ITEM_ABSORB_RANGE,
+    );
+    this.blockItemDrops = remaining;
+    // sync meshes (simple: rebuild positions; detach extras)
+    while (this.blockDropMeshes.length > remaining.length) {
+      const m = this.blockDropMeshes.pop()!;
+      this.scene.remove(m);
+    }
+    for (let i = 0; i < remaining.length; i++) {
+      const d = remaining[i];
+      let m = this.blockDropMeshes[i];
+      if (!m) {
+        m = new THREE.Mesh(
+          this.blockDropGeo ?? new THREE.BoxGeometry(0.35, 0.35, 0.35),
+          this.blockDropMat ??
+            new THREE.MeshStandardMaterial({ color: 0xc8a86a }),
+        );
+        this.scene.add(m);
+        this.blockDropMeshes[i] = m;
+      }
+      m.position.set(d.x, d.y + 0.12 * Math.sin(d.phase), d.z);
+      m.rotation.y = d.phase;
+    }
+    if (absorbed.length && this.onLoot) this.onLoot(absorbed);
+  }
+
+  private clearBlockItemDrops() {
+    for (const m of this.blockDropMeshes) this.scene.remove(m);
+    this.blockDropMeshes = [];
+    this.blockItemDrops = [];
   }
 
   /** Left-click with a throwable held: lob it toward the crosshair point. The
@@ -11255,9 +12452,43 @@ export class VoxelEngine {
    *  Meshes share cached geo/material — detach only, never dispose per-shot. */
   private updateProjectiles(dt: number) {
     if (this.rangedCd > 0) this.rangedCd = Math.max(0, this.rangedCd - dt);
+    this.gunFxT += dt;
     if (this.projectiles.length === 0) return;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      // beam flash is a short-lived path visual (damage applied on spawn)
+      if (p.kind === "beam") {
+        p.life -= dt;
+        const mat = (p.mesh as THREE.Mesh).material as THREE.MeshBasicMaterial;
+        if (mat?.opacity != null) mat.opacity = Math.max(0, p.life / BEAM_FLASH);
+        if (p.life <= 0) {
+          this.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
+      // seeker: strong homing toward nearest living foe (or lock target)
+      if (p.kind === "seeker") {
+        const tgt = this.seekerTarget(p.mesh.position);
+        if (tgt) {
+          const steered = seekVelocity(
+            p.mesh.position.x,
+            p.mesh.position.y,
+            p.mesh.position.z,
+            p.vel.x,
+            p.vel.y,
+            p.vel.z,
+            tgt.x,
+            tgt.y,
+            tgt.z,
+            dt,
+            SEEKER_HOMING,
+            SEEKER_SPEED,
+          );
+          p.vel.set(steered.vx, steered.vy, steered.vz);
+        }
+        tickSeekerMesh(p.mesh, dt, this.gunFxT);
+      }
       // arrows/thrown arc: gravity bends the flight path; arrows also tip
       // their mesh to follow it (thrown bombs are round — no need)
       if (p.kind === "arrow" || p.kind === "thrown") {
@@ -11286,6 +12517,9 @@ export class VoxelEngine {
             hit = true;
             break;
           }
+          const blocked = isPushBlocked({
+            bossSlamWindup: !!(f.isBoss && f.aoe && f.state === "windup"),
+          });
           if (this.coopIsPeer) {
             // peers report the hit to the host (foe authority) instead of
             // applying damage; spark + sound stay local for instant feedback.
@@ -11297,7 +12531,10 @@ export class VoxelEngine {
               Math.max(0.18, Math.min(1, p.dmg / 30)),
             );
           } else {
-            this.damageFoe(f, p.dmg);
+            this.damageFoe(f, p.dmg, {
+              push: blocked ? 0 : p.push,
+              blocked,
+            });
           }
           this.playHitSfx(Math.min(1, p.dmg / 30));
           hit = true;
@@ -11355,9 +12592,10 @@ export class VoxelEngine {
           // direct-hit-only throwables just spend themselves on impact
           if (p.aoe && p.aoe > 0)
             this.explodeSpell(p.mesh.position, p.dmg, p.aoe, "bomb");
-        } else if (hit) {
+        } else if (hit && (p.kind === "bolt" || p.kind === "arrow")) {
           // a bolt/arrow that struck terrain or a foe can be recovered; one that
           // simply timed out mid-air (over water/lava/a void) is lost.
+          // seeker bombs are not recoverable ammo drops.
           this.dropBolt(p.mesh.position, p.kind);
         }
         this.scene.remove(p.mesh);
@@ -11974,6 +13212,9 @@ export class VoxelEngine {
     for (const p of this.projectiles) this.scene.remove(p.mesh);
     this.projectiles = [];
     this.rangedCd = 0;
+    this.gunCharging = false;
+    this.gunChargeT = 0;
+    this.clearGunChargeOrb();
   }
 
   /* =====================================================
@@ -12297,23 +13538,33 @@ export class VoxelEngine {
     f.animator.playOnce(names, { fit: windup + 0.7, fade: 0.08 });
   }
 
-  private damageFoe(f: Foe, dmg: number) {
+  private damageFoe(
+    f: Foe,
+    dmg: number,
+    opts?: { push?: number; blocked?: boolean },
+  ) {
     if (f.state === "dead") return;
     f.hp -= dmg;
     f.flashT = 0.18;
     f.stagger += dmg;
     // hit reaction scales with the blow: bigger hits punch harder + knock back
     // further, so stronger crafted weapons read clearly on impact. Bosses are
-    // heavy, so they shrug off most of the knockback.
+    // heavy, so they shrug off most of the knockback. Seeker guns pass a large
+    // `push` (suppressed when blocked).
     const mag = Math.max(0.18, Math.min(1, dmg / 30));
     f.hitT = 0.16 + mag * 0.14;
     f.hitMag = mag;
     const fdx = f.holder.position.x - this.playPos.x;
     const fdz = f.holder.position.z - this.playPos.z;
     const fd = Math.hypot(fdx, fdz) || 1;
-    const kb = (f.isBoss ? 1.5 : 6) * mag;
-    f.kbX = (fdx / fd) * kb;
-    f.kbZ = (fdz / fd) * kb;
+    if (!opts?.blocked) {
+      const kb =
+        opts?.push != null
+          ? (f.isBoss ? opts.push * 0.35 : opts.push)
+          : (f.isBoss ? 1.5 : 6) * mag;
+      f.kbX = (fdx / fd) * kb;
+      f.kbZ = (fdz / fd) * kb;
+    }
     // spark burst at roughly torso height, sized to the blow
     this.spawnHitFx(
       f.holder.position.x,
@@ -12596,13 +13847,18 @@ export class VoxelEngine {
         ]),
       ) as Record<SpellId, { ready: boolean; cd: number }>,
       defense: this.playArmorDef,
-      allies: this.allies.map((a) => ({
+      allies: this.allies.map((a, i) => ({
         name: a.name,
         role: a.role,
         hp: Math.max(0, Math.round(a.hp)),
         maxHp: a.maxHp,
         dead: a.state === "dead",
+        slot: i + 1,
+        quickKey: `F${i + 1}`,
       })),
+      bossFightActive: this.bossFightActive,
+      gunCharge: chargeProgress(this.gunChargeT),
+      gun: this.heldGun,
     });
   }
 
@@ -12835,6 +14091,7 @@ export class VoxelEngine {
 
   dispose() {
     this.disposed = true;
+    this.disposeGrassField();
     cancelAnimationFrame(this.rafId);
     this.canvas.removeEventListener("webglcontextlost", this.onWebGLContextLost);
     document.removeEventListener("visibilitychange", this.onVisibility);

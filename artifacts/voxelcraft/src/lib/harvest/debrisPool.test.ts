@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DebrisPool, debrisPaletteForFx } from "./debrisPool";
+import {
+  DebrisPool,
+  debrisPaletteForFx,
+  rockDebrisPickMesh,
+  ROCK_DEBRIS_SCALE_RANGES,
+} from "./debrisPool";
 import { HarvestLayer } from "./layers";
 
 describe("DebrisPool", () => {
@@ -70,6 +75,35 @@ describe("DebrisPool", () => {
   it("palette covers fx kinds", () => {
     for (const fx of ["leaf", "spark", "dust", "splash", "bone", "none"] as const) {
       expect(debrisPaletteForFx(fx).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("dig/mine rock debris uses small scale + pack mesh names", () => {
+    const pool = new DebrisPool({ max: 32, planeY: 0 });
+    const dig = ROCK_DEBRIS_SCALE_RANGES.dig;
+    const n = pool.spawnBurst({
+      origin: { x: 0, y: 1, z: 0 },
+      spec: {
+        count: 8,
+        impulse: 3,
+        lift: 1,
+        life: 3,
+        instanced: true,
+        fx: "dust",
+      },
+      rockDebris: {
+        scaleMin: dig.min,
+        scaleMax: dig.max,
+        pickMesh: rockDebrisPickMesh,
+      },
+      rand: () => 0.4,
+    });
+    expect(n).toBe(8);
+    for (const c of pool.chunks.filter((x) => x.active)) {
+      expect(c.scale).toBeGreaterThanOrEqual(dig.min - 0.001);
+      expect(c.scale).toBeLessThanOrEqual(dig.max + 0.001);
+      expect(c.packKey).toMatch(/70_stylized_rocks|stylised_rocks/);
+      expect(c.meshName).toBeTruthy();
     }
   });
 });

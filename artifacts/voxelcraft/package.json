@@ -8,7 +8,13 @@
     "build": "vite build --config vite.config.ts",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "NODE_ENV=test vitest run --pool=forks --maxWorkers=2"
+    "test": "NODE_ENV=test vitest run --pool=forks --maxWorkers=2",
+    "process-pirate-island": "node scripts/process_pirate_island.mjs",
+    "process-island-fleet": "node scripts/process_island_fleet.mjs",
+    "process-world-fleet": "node scripts/process_world_fleet.mjs",
+    "process-all-islands": "node scripts/process_world_fleet.mjs",
+    "upload-world-fleet": "node scripts/upload_world_fleet_r2.mjs",
+    "upload-world-fleet:dry": "node scripts/upload_world_fleet_r2.mjs --dry-run"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.4.1",

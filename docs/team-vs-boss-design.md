@@ -60,8 +60,16 @@ but with friendly intent:
 
 ## HUD (`src/components/CombatHUD.tsx`)
 
-`CombatState.allies[]` (filled by `emitCombat`) drives a compact **Party** widget
-top-right: per-ally role icon, name, and a health bar; downed allies grey out.
+`CombatState.allies[]` (filled by `emitCombat`) drives **ally frames** top-right:
+per-ally role icon, name, health bar, and **F1–F3 quick keys** (`ally1`/`ally2`/
+`ally3` bindings). Downed allies grey out. Pre-fight shows **Team holding**;
+after `bossFightActive`, **Engage**.
+
+## Pre-fight hold
+
+Until the boss leaves idle, the player fires (gun/combat), or an F-key command
+fires, allies **only hold staggered posts behind the player** — they do not
+aggro. This keeps the approach readable and the rendered boss encounter paced.
 
 ## The Hollow Arena party
 

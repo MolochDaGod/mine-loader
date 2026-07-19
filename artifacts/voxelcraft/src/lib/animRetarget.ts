@@ -1,0 +1,166 @@
+/**
+ * Animation library retargeting — shared skeleton + clip aliases for
+ * explorer, box_hero, and Grudge modular characters (Bip001 / Mixamo).
+ *
+ * Best practices:
+ * 1. One canonical locomotion clip set (Idle/Walk/Run/Jump/…)
+ * 2. Resolve clips through ordered aliases so any baked pack still plays
+ * 3. Prefer shared Mixamo / Bip001 bind pose height (~2.4m) before retarget
+ * 4. Attach weapons via bone candidates, never hard-coded single names
+ * 5. One-shots (Attack/Hit/Death) overlay locomotion; never replace mixer
+ */
+
+/** Canonical clip ids every player/AI humanoid should answer. */
+export const CANON_LOCO = [
+  "Idle",
+  "Walk",
+  "WalkBack",
+  "Run",
+  "StrafeLeft",
+  "StrafeRight",
+  "Jump",
+  "Dodge",
+  "Swim",
+  "Climb",
+] as const;
+
+export const CANON_COMBAT = [
+  "Punch",
+  "Kick",
+  "Hit",
+  "Death",
+  "SwordIdle",
+  "SwordRun",
+  "SwordAttack",
+  "SwordBlock",
+  "GreatSword",
+  "MagicCast",
+  "MagicArea",
+  "RifleIdle",
+  "RifleRun",
+  "BowAim",
+  "BowDraw",
+] as const;
+
+/**
+ * Alias map: requested clip → candidates (first match wins).
+ * Covers Mixamo box_hero, explorer packs, and grudge6 Bip001 exports.
+ */
+export const CLIP_ALIASES: Record<string, string[]> = {
+  Idle: ["Idle", "idle", "Idle_Loop", "Bip001_Idle", "Stand"],
+  Walk: ["Walk", "walk", "Walk_Fwd", "Bip001_Walk", "Locomotion"],
+  WalkBack: ["WalkBack", "Walk_Bwd", "walk_back", "BackWalk"],
+  Run: ["Run", "run", "Sprint", "Run_Fwd", "Bip001_Run"],
+  StrafeLeft: ["StrafeLeft", "Strafe_L", "WalkLeft"],
+  StrafeRight: ["StrafeRight", "Strafe_R", "WalkRight"],
+  Jump: ["Jump", "jump", "Jump_Start", "Bip001_Jump"],
+  Dodge: ["Dodge", "Roll", "Evade", "dodge"],
+  Swim: ["Swim", "swim", "Swim_Fwd", "Tread"],
+  Climb: ["Climb", "climb", "Ladder", "Climb_Up"],
+  Punch: ["Punch", "Attack", "Unarmed_Attack", "Jab"],
+  Kick: ["Kick", "kick"],
+  Hit: ["Hit", "HitReact", "Damage", "Hurt", "flinch"],
+  Death: ["Death", "Die", "Dead", "death"],
+  SwordIdle: ["SwordIdle", "CombatIdle", "Idle_Sword", "WeaponIdle"],
+  SwordRun: ["SwordRun", "Run_Sword", "CombatRun", "Run"],
+  SwordAttack: ["SwordAttack", "Attack_Sword", "Slash", "MeleeAttack"],
+  SwordBlock: ["SwordBlock", "Block", "Guard", "Parry"],
+  GreatSword: ["GreatSword", "HeavyAttack", "2H_Attack", "Overhead"],
+  MagicCast: ["MagicCast", "Cast", "Spell_Cast", "Channel"],
+  MagicArea: ["MagicArea", "AOE", "Spell_AOE", "AreaCast"],
+  RifleIdle: ["RifleIdle", "GunIdle", "AimIdle", "Idle_Rifle"],
+  RifleRun: ["RifleRun", "GunRun", "Run_Rifle", "Run"],
+  BowAim: ["BowAim", "Aim", "BowIdle"],
+  BowDraw: ["BowDraw", "Draw", "Shoot", "BowAttack", "Fire"],
+};
+
+/** Mixamo + Bip001 + generic bone aliases for retarget / attach. */
+export const SKELETON_BONE_ALIASES: Record<string, string[]> = {
+  hips: ["mixamorigHips", "mixamorig:Hips", "Hips", "Bip001", "Bip001 Pelvis", "pelvis"],
+  spine: ["mixamorigSpine", "mixamorig:Spine", "Spine", "Bip001 Spine", "spine"],
+  chest: [
+    "mixamorigSpine2",
+    "mixamorig:Spine2",
+    "Spine2",
+    "Bip001 Spine2",
+    "chest",
+  ],
+  head: ["mixamorigHead", "mixamorig:Head", "Head", "Bip001 Head", "head"],
+  handR: [
+    "mixamorigRightHand",
+    "mixamorig:RightHand",
+    "RightHand",
+    "Bip001 R Hand",
+    "hand_r",
+    "R_Hand",
+  ],
+  handL: [
+    "mixamorigLeftHand",
+    "mixamorig:LeftHand",
+    "LeftHand",
+    "Bip001 L Hand",
+    "hand_l",
+    "L_Hand",
+  ],
+  footL: [
+    "mixamorigLeftFoot",
+    "mixamorig:LeftFoot",
+    "LeftFoot",
+    "Bip001 L Foot",
+    "foot_l",
+  ],
+  footR: [
+    "mixamorigRightFoot",
+    "mixamorig:RightFoot",
+    "RightFoot",
+    "Bip001 R Foot",
+    "foot_r",
+  ],
+};
+
+/** Ordered clip candidates for a logical name. */
+export function clipCandidates(name: string | string[]): string[] {
+  if (Array.isArray(name)) {
+    const out: string[] = [];
+    for (const n of name) out.push(...clipCandidates(n));
+    return out;
+  }
+  const aliases = CLIP_ALIASES[name];
+  if (aliases) return [...aliases];
+  return [name];
+}
+
+/**
+ * Pick the first available action name from a mixer action map.
+ * Use for both explorer and grudge characters without forking anim graphs.
+ */
+export function resolveClipName(
+  available: Record<string, unknown> | Set<string> | string[],
+  wanted: string | string[],
+): string | null {
+  const has = (n: string) => {
+    if (Array.isArray(available)) return available.includes(n);
+    if (available instanceof Set) return available.has(n);
+    return available[n] != null;
+  };
+  for (const c of clipCandidates(wanted)) {
+    if (has(c)) return c;
+  }
+  return null;
+}
+
+/** Target bind height for humanoids (player + AI). */
+export const HUMANOID_TARGET_HEIGHT = 2.4;
+
+/**
+ * Scale root so its world AABB height matches target (retarget prep).
+ * Returns the scale multiplier applied (1 if no geometry).
+ */
+export function normalizeHumanoidHeight(
+  getHeight: () => number,
+  target = HUMANOID_TARGET_HEIGHT,
+): number {
+  const h = getHeight();
+  if (!Number.isFinite(h) || h < 0.05) return 1;
+  return target / h;
+}

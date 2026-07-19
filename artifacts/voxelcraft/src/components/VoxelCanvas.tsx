@@ -41,6 +41,13 @@ interface Props {
   onTrapPlaced?: (itemId: string) => void;
   onItemUsed?: (itemId: string) => void;
   onOpenForge?: () => void;
+  onInteractMenu?: (
+    menu: import("@/lib/interact").InteractMenuPayload | null,
+  ) => void;
+  onWorkbenchJobDone?: (
+    job: import("@/lib/interact").WorkbenchJobInstance,
+    output: { itemId: string; name: string; emoji: string; count: number },
+  ) => void;
   onFoeKilled?: (kill: {
     name: string;
     isBoss: boolean;
@@ -85,6 +92,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onTrapPlaced,
     onItemUsed,
     onOpenForge,
+    onInteractMenu,
+    onWorkbenchJobDone,
     onFoeKilled,
     onReachTarget,
     onBlockEdit,
@@ -132,6 +141,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onTrapPlaced = onTrapPlaced;
     engine.onItemUsed = onItemUsed;
     engine.onOpenForge = onOpenForge;
+    engine.onInteractMenu = onInteractMenu;
+    engine.onWorkbenchJobDone = onWorkbenchJobDone;
     engine.onFoeKilled = onFoeKilled;
     engine.onReachTarget = onReachTarget;
     engine.onContextLost = () => setContextLost(true);

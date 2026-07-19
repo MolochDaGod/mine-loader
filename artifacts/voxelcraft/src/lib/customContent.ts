@@ -102,11 +102,12 @@ export interface CustomContent {
 /* Defaults                                                            */
 /* ------------------------------------------------------------------ */
 
-/** Engine-default movement values (mirrors the hardcoded Play-mode physics). */
+/** Engine-default movement values (mirrors the hardcoded Play-mode physics).
+ *  jumpPower ≈ +0.5m apex over the prior 8.5 / g=25 baseline (see gunCombat.boostJumpPower). */
 export const DEFAULT_MOVEMENT: Omit<MovementPreset, "id" | "name"> = {
   walkSpeed: 5,
   sprintSpeed: 9,
-  jumpPower: 8.5,
+  jumpPower: 9.86,
   gravity: 25,
   swimSpeed: 4.5,
   parachuteFall: 2.6,

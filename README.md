@@ -223,7 +223,20 @@ pnpm exec vitest run src/lib/harvest --pool=forks
 # includes full def deployment check: every catalog entry → swing/destroy intents + colliders
 ```
 
-Scene authoring: `scene.harvestables[]` (`editorTypes.HarvestableObject`). Voxel blocks map through `BLOCK_TO_HARVEST` (e.g. `log` → oak, `stone` → stone_node).
+Scene authoring: `scene.harvestables[]` (`editorTypes.HarvestableObject`). Voxel blocks map through `BLOCK_TO_HARVEST` (e.g. `log` → oak, `stone` → rock_chunk). Beach defs: `palm_tree` (PalmTree), `rock_chunk` (Rock_4).
+
+### Pirate Test Island (home + modular archipelago)
+
+Lobby map **Pirate Test Island** (256): dual islands — cleaned pirate home shell + tropical practice island, ocean channel for **raft sail/steer/sit**, dock **home_raft** + **dock_boat**, **upgraded_raft** (QuickCraft sails/chest/cannon), harvest + combat starter kit, buildings for grudge6/RTS tests.
+
+**Full fleet bake** (home + 9 sectors + lobby + events + instances):
+
+```bash
+cd artifacts/voxelcraft
+pnpm process-world-fleet   # or: pnpm process-all-islands
+```
+
+Details: [docs/PIRATE_TEST_ISLAND.md](docs/PIRATE_TEST_ISLAND.md) · [docs/WORLD_FLEET.md](docs/WORLD_FLEET.md).
 
 ---
 
@@ -247,6 +260,8 @@ Unified **create → assign → render → script** for tools, weapons, armor, b
 | Doc | Audience |
 |-----|----------|
 | [docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md) | Production deploy (Vercel / Railway / CF) |
+| [docs/PIRATE_TEST_ISLAND.md](docs/PIRATE_TEST_ISLAND.md) | Beach test island (buildings + harvest + grudge chars) |
+| [docs/UMMORPG_VEHICLES_INTERACT.md](docs/UMMORPG_VEHICLES_INTERACT.md) | Seats, decks, RMB harvest menu, timed jobs, RTS orders |
 | [docs/HARVEST_SYSTEM.md](docs/HARVEST_SYSTEM.md) | Harvest UUIDs, colliders, professions, IK, debris, respawn |
 | [docs/HUD_MMO_UI.md](docs/HUD_MMO_UI.md) | Craftpix HUD / MMO UI 4 / part_3–5 play chrome |
 | [docs/CONTENT_SSOT.md](docs/CONTENT_SSOT.md) | Inventoriable content create/assign/render/script |

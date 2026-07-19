@@ -140,10 +140,9 @@ export default function Login() {
   const playOffline = () => {
     const username = `Guest_${Math.floor(Math.random() * 9000 + 1000)}`;
     login(username, true, shared ?? undefined);
-    // A ?w= share link joins the host's world directly (the joiner adopts the
-    // host's setup choices); otherwise offline players pick their world content
-    // on the pre-game setup screen first (Enter World with defaults = quick play).
-    navigate(shared ? "/play" : "/setup");
+    // Share link → play. Otherwise lobby: survival seeds, islands, and Setup
+    // (same Replit-style map picker; multiplayer still needs Grudge ID).
+    navigate(shared ? "/play" : "/lobby");
   };
 
   return (

@@ -4,6 +4,13 @@ import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
 import { InventoryPanel } from "@/components/InventoryPanel";
 import { PlayModeHud } from "@/components/play/PlayModeHud";
+import { InteractContextMenu } from "@/components/play/InteractContextMenu";
+import type {
+  InteractAction,
+  InteractMenuPayload,
+  WorkbenchJobInstance,
+} from "@/lib/interact";
+import { grantProfessionXp } from "@/lib/harvest/professions";
 import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
@@ -210,6 +217,10 @@ export default function Game() {
     stacks: LootStack[];
     dungeon: boolean;
   } | null>(null);
+  /** Harvest-mode RMB context menu (uMMORPG-style interactable dropdown). */
+  const [interactMenu, setInteractMenu] = useState<InteractMenuPayload | null>(
+    null,
+  );
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -642,6 +653,7 @@ export default function Game() {
       eng.setHeldItem(held.modelKey, {
         damage: held.damage ?? undefined,
         ranged: held.ranged,
+        gun: held.gun,
         ammo: held.ammo,
         magic: held.magic,
         trap: held.trap,
@@ -1051,6 +1063,34 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
+        onInteractMenu={setInteractMenu}
+        onWorkbenchJobDone={(
+          job: WorkbenchJobInstance,
+          output: { itemId: string; name: string; emoji: string; count: number },
+        ) => {
+          setInventory((inv) =>
+            addItem(inv, {
+              id: output.itemId,
+              name: output.name,
+              emoji: output.emoji,
+              count: output.count,
+              kind: "material",
+            }),
+          );
+          const prof =
+            job.family === "lumber"
+              ? "woodcutting"
+              : job.family === "ore"
+                ? "mining"
+                : job.family === "mystic"
+                  ? "herbalism"
+                  : job.family === "cooking"
+                    ? "farming"
+                    : "building";
+          const { bag } = grantProfessionXp(professions, prof, 18);
+          setProfessions(bag);
+          showToast(`${output.emoji} ${output.name} ×${output.count} ready`);
+        }}
         onFoeKilled={(kill) => {
           fireMissionEvent({
             type: "kill",
@@ -1237,7 +1277,31 @@ export default function Game() {
       </div>
 
       {/* Production play HUD — craftpix 896711 part_3 harvest/combat bars */}
-      {mode === "play" && <PlayModeHud combat={combat} />}
+      {mode === "play" && (
+        <PlayModeHud
+          combat={combat}
+          onHudModeChange={(m) => {
+            canvasRef.current?.engine?.setPlayHudMode(m);
+            if (m === "combat") setInteractMenu(null);
+          }}
+        />
+      )}
+      {/* Harvest-mode RMB asset menu (open chest, jobs, deck, unit orders) */}
+      {mode === "play" && (
+        <InteractContextMenu
+          menu={interactMenu}
+          onClose={() => {
+            setInteractMenu(null);
+            canvasRef.current?.engine?.setPlayPaused(false);
+          }}
+          onAction={(action: InteractAction, menu: InteractMenuPayload) => {
+            const eng = canvasRef.current?.engine;
+            const msg = eng?.runInteractAction(action.id, menu.target) ?? null;
+            setInteractMenu(null);
+            if (msg) showToast(msg);
+          }}
+        />
+      )}
       {/* Boss / hurt / spell overlay keeps sitting above the part_3 chrome */}
       {mode === "play" && <CombatHUD combat={combat} />}
       {/* Attached character MainPanel (C) — arena / boss / survival production */}

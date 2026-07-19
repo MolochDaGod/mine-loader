@@ -66,8 +66,11 @@ function SlotFace({
  */
 export function PlayModeHud({
   combat,
+  onHudModeChange,
 }: {
   combat: CombatState | null;
+  /** Notify engine so RMB routes to context menu (harvest) vs ADS (combat). */
+  onHudModeChange?: (mode: PlayHudMode) => void;
 }) {
   const {
     player,
@@ -80,6 +83,11 @@ export function PlayModeHud({
   } = useGame();
   const [hudMode, setHudMode] = useState<PlayHudMode>("harvest");
   const [autoHarvest, setAutoHarvest] = useState(false);
+
+  const setMode = (m: PlayHudMode) => {
+    setHudMode(m);
+    onHudModeChange?.(m);
+  };
 
   const tools = useMemo(() => harvestToolRack(inventory), [inventory]);
   const pots = useMemo(() => consumableSlots(inventory, 3), [inventory]);
@@ -122,14 +130,16 @@ export function PlayModeHud({
         <button
           type="button"
           className={hudMode === "harvest" ? "active" : ""}
-          onClick={() => setHudMode("harvest")}
+          onClick={() => setMode("harvest")}
+          title="RMB on assets: context menu (open, harvest, jobs, decks)"
         >
           Harvest / Build
         </button>
         <button
           type="button"
           className={hudMode === "combat" ? "active" : ""}
-          onClick={() => setHudMode("combat")}
+          onClick={() => setMode("combat")}
+          title="RMB: aim / ADS · combat skills"
         >
           Combat
         </button>

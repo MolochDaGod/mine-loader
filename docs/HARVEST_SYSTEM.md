@@ -40,7 +40,7 @@ Tool swings use `TOOL_HIT_MASK`. AABB half-extents live on each def’s `collide
 
 `lib/harvest/defs.ts` — health, required tool family, profession + skill level, drops, respawn, regrow stages, anim clips, break FX, time gates.
 
-Block voxels map via `BLOCK_TO_HARVEST` (`log` → oak, `stone` → stone_node, …).
+Block voxels map via `BLOCK_TO_HARVEST` (`log` → oak, `stone` → rock_chunk, …). Beach island: `palm_tree` (PalmTree), `rock_chunk` (Rock_4).
 
 ## Professions
 

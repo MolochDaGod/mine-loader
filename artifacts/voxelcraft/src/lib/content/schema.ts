@@ -67,6 +67,8 @@ export interface ContentDef {
   combat?: {
     damage?: number;
     ranged?: boolean;
+    /** Seeker bomb gun (projectilebomb) abilities. */
+    gun?: boolean;
     ammo?: AmmoKind;
     magic?: boolean;
     harvestFamily?: HarvestFamily;

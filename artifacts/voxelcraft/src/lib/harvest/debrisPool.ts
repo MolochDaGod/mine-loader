@@ -43,6 +43,12 @@ export interface DebrisChunk {
   friction: number;
   /** Color index for multi-material pools (0..n) */
   colorIndex: number;
+  /**
+   * Stylized rock multipack isolation for dig/mine visuals.
+   * packKey: "70_stylized_rocks" | "stylised_rocks"
+   */
+  packKey?: string;
+  meshName?: string;
 }
 
 export interface DebrisTerrainSample {
@@ -56,6 +62,19 @@ export interface DebrisSpawnOpts {
   /** Palette size for colorIndex */
   paletteSize?: number;
   rand?: () => number;
+  /**
+   * Dig / mine / harvest_break — smaller rock chunks from stylized packs.
+   * When set, scale is forced into ROCK_DEBRIS_SCALE-like ranges and mesh picks attach.
+   */
+  rockDebris?: {
+    scaleMin: number;
+    scaleMax: number;
+    /** (i) => { packKey, meshName } */
+    pickMesh?: (i: number, rand: () => number) => {
+      packKey: string;
+      meshName: string;
+    };
+  };
 }
 
 const MAX_DEFAULT = 256;
@@ -106,6 +125,8 @@ export class DebrisPool {
       bounce: 0.28,
       friction: 0.72,
       colorIndex: 0,
+      packKey: undefined,
+      meshName: undefined,
     };
   }
 
@@ -124,6 +145,7 @@ export class DebrisPool {
     const rand = opts.rand ?? Math.random;
     const count = Math.min(opts.spec.count, this.max);
     const palette = Math.max(1, opts.paletteSize ?? 4);
+    const rock = opts.rockDebris;
     let spawned = 0;
     for (let i = 0; i < count; i++) {
       const slot = this.chunks.find((c) => !c.active);
@@ -131,7 +153,10 @@ export class DebrisPool {
       const ang = rand() * Math.PI * 2;
       const elev = 0.25 + rand() * 0.85;
       const speed = opts.spec.impulse * (0.55 + rand() * 0.7);
-      const s = 0.35 + rand() * 0.85;
+      // Dig/mine: small pebbles (0.08–0.42); default harvest boxes stay larger
+      const s = rock
+        ? rock.scaleMin + rand() * (rock.scaleMax - rock.scaleMin)
+        : 0.35 + rand() * 0.85;
       slot.active = true;
       slot.resting = false;
       slot.x = opts.origin.x + (rand() - 0.5) * 0.15;
@@ -147,12 +172,20 @@ export class DebrisPool {
       slot.ry = rand() * Math.PI * 2;
       slot.rz = rand() * Math.PI * 2;
       slot.scale = s;
-      slot.radius = 0.08 * s + 0.06; // sphere collider
+      slot.radius = 0.08 * s + 0.04; // sphere collider (tighter for small rocks)
       slot.life = opts.spec.life * (0.75 + rand() * 0.4);
       slot.maxLife = slot.life;
       slot.bounce = 0.22 + rand() * 0.18;
       slot.friction = 0.65 + rand() * 0.2;
       slot.colorIndex = (rand() * palette) | 0;
+      if (rock?.pickMesh) {
+        const m = rock.pickMesh(i, rand);
+        slot.packKey = m.packKey;
+        slot.meshName = m.meshName;
+      } else {
+        slot.packKey = undefined;
+        slot.meshName = undefined;
+      }
       spawned++;
     }
     return spawned;
@@ -270,6 +303,31 @@ export function debrisPaletteForFx(
       return [0xf0e6d2, 0xd4c4a8, 0xb8a888, 0x8a7a62];
     case "dust":
     default:
-      return [0x8a7a62, 0xa89878, 0x6b5b45, 0xc4b49a];
+      // Stone / dig dirt tones (matches stylized rock packs)
+      return [0x8a7a62, 0xa89878, 0x6b5b45, 0xc4b49a, 0x5c5040, 0x9a8b72];
   }
 }
+
+/**
+ * Attach rock multipack mesh picks for dig/mine/break bursts.
+ * Prefer 70_stylized_rocks Object_* for compact chunks; Plain_Rock* as fallback.
+ */
+export function rockDebrisPickMesh(
+  i: number,
+  rand: () => number,
+): { packKey: string; meshName: string } {
+  if (rand() < 0.7) {
+    // Object_2 … Object_71
+    const n = 2 + Math.floor(rand() * 70);
+    return { packKey: "70_stylized_rocks", meshName: `Object_${n}` };
+  }
+  const plain = 1 + Math.floor(rand() * 24);
+  return { packKey: "stylised_rocks", meshName: `Plain_Rock${plain}` };
+}
+
+/** Scale ranges for dig / mine / harvest_break rock debris. */
+export const ROCK_DEBRIS_SCALE_RANGES = {
+  dig: { min: 0.08, max: 0.28 },
+  mine: { min: 0.12, max: 0.38 },
+  harvest_break: { min: 0.14, max: 0.42 },
+} as const;

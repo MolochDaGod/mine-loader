@@ -55,6 +55,8 @@ export interface HeldItemState {
   count: number;
   damage: number | null;
   ranged: boolean;
+  /** Seeker-bomb gun (projectilebomb) — barrel seekers + charged beams. */
+  gun: boolean;
   ammo: AmmoKind;
   magic: boolean;
   trap: TrapSpec | null;
@@ -74,6 +76,7 @@ export const EMPTY_HELD: HeldItemState = {
   count: 0,
   damage: null,
   ranged: false,
+  gun: false,
   ammo: "bolt",
   magic: false,
   trap: null,
@@ -198,11 +201,17 @@ export function resolveHeldItem(
           ? "place"
           : item.magic
             ? "magic"
-            : item.ranged || item.id === "crossbow"
+            : item.ranged ||
+                item.id === "crossbow" ||
+                item.id === "seeker_gun" ||
+                !!item.gun
               ? "ranged"
               : typeof item.damage === "number" || modelKey
                 ? "melee"
                 : "none";
+
+  const gun =
+    (!!item.gun || item.id === "seeker_gun") && behavior === "ranged";
 
   return {
     modelKey,
@@ -211,6 +220,7 @@ export function resolveHeldItem(
     count: item.count,
     damage: typeof item.damage === "number" ? item.damage : null,
     ranged: behavior === "ranged",
+    gun,
     ammo: item.ammo === "arrow" ? "arrow" : "bolt",
     magic: item.magic ?? false,
     trap,

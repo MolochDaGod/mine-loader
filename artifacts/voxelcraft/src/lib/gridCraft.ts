@@ -214,6 +214,95 @@ export const GRID_RECIPES: GridRecipe[] = [
     blueprint: true,
     hint: "Sturdy plate — needs the armorer's blueprint.",
   },
+
+  // --- Advanced voxel workbench (Minecraft-style station) ---
+  {
+    id: "workbench_advanced",
+    output: {
+      id: "workbench_advanced",
+      name: "Advanced Workbench",
+      emoji: "🪚",
+      count: 1,
+      kind: "material",
+      model: "workbench_advanced",
+    },
+    pattern: [
+      [LOG, LOG, LOG],
+      [LOG, STN, LOG],
+      [STK, STK, STK],
+    ],
+    hint: "Planks over stone legs — full crafting & timed jobs.",
+  },
+
+  // --- Home-island raft upgrades (QuickCraft chain → upgradedraft visual) ---
+  {
+    id: "raft_upgrade_sails",
+    output: {
+      id: "raft_sails",
+      name: "Raft Sails Kit",
+      emoji: "⛵",
+      count: 1,
+      kind: "material",
+      model: "home_raft",
+    },
+    pattern: [
+      [LOG, STRING, LOG],
+      [LOG, STK, LOG],
+      [_, STK, _],
+    ],
+    hint: "Logs and cordage make canvas sails for the dock raft.",
+  },
+  {
+    id: "raft_upgrade_chest",
+    output: {
+      id: "raft_chest",
+      name: "Raft Cargo Kit",
+      emoji: "📦",
+      count: 1,
+      kind: "material",
+      model: "home_raft",
+    },
+    pattern: [
+      [LOG, LOG, LOG],
+      [LOG, IRON, LOG],
+      [LOG, LOG, LOG],
+    ],
+    hint: "A deck chest bolted to the raft frame.",
+  },
+  {
+    id: "raft_upgrade_cannon",
+    output: {
+      id: "raft_cannon",
+      name: "Raft Cannon Kit",
+      emoji: "💣",
+      count: 1,
+      kind: "material",
+      model: "home_raft",
+    },
+    pattern: [
+      [IRON, IRON, IRON],
+      [STN, IRON, STN],
+      [STN, STN, STN],
+    ],
+    hint: "Iron tube and stone ballast — one deck cannon.",
+  },
+  {
+    id: "raft_upgrade_full",
+    output: {
+      id: "upgraded_raft",
+      name: "Upgraded Raft",
+      emoji: "🚢",
+      count: 1,
+      kind: "material",
+      model: "upgraded_raft",
+    },
+    pattern: [
+      [LOG, STRING, LOG],
+      [IRON, GOLD, IRON],
+      [LOG, IRON, LOG],
+    ],
+    hint: "Full rebuild — sails, chest, cannon (upgradedraft.glb).",
+  },
 ];
 
 export function getGridRecipe(id: string): GridRecipe | undefined {

@@ -178,10 +178,22 @@ export class HarvestWorld {
   /** Seed a starter ring of harvestables around origin (play bootstrap). */
   seedDefaultField(worldSeed: number, radius = 24): HarvestInstance[] {
     const defs = allHarvestDefs().filter((d) => d.kind !== "animal");
+    // Prefer stylised rock / woods pack harvest seeds for island bootstraps
+    const rockPriority = [
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "woods_boulder",
+      "woods_grass_bush",
+      "stone_node",
+    ];
+    const preferred = rockPriority
+      .map((s) => getHarvestDef(s))
+      .filter((d): d is NonNullable<typeof d> => !!d);
+    const pool = preferred.length ? [...preferred, ...defs] : defs;
     const out: HarvestInstance[] = [];
     const count = 18;
     for (let i = 0; i < count; i++) {
-      const def = defs[i % defs.length]!;
+      const def = pool[i % pool.length]!;
       const ang = (i / count) * Math.PI * 2 + (worldSeed % 7) * 0.1;
       const r = 6 + (i % 5) * (radius / 6);
       const pos = {
@@ -462,9 +474,22 @@ export class HarvestWorld {
         }
       } else if (inst.state === "regrowing") {
         // full regrow over 25% of respawn time
+        // Stages map to leaf canopy (plant_generation_only_leaves) + moss on rocks
         const growT = Math.max(8, def.respawnSec * 0.25);
+        const prev = inst.regrow;
         inst.regrow = Math.min(1, inst.regrow + dt / growT);
         inst.health = Math.max(1, Math.round(def.maxHealth * inst.regrow));
+        // Emit regrow intent when crossing defined stages (leaf spawn bands)
+        if (def.regrowStages?.length) {
+          for (const stage of def.regrowStages) {
+            if (prev < stage && inst.regrow >= stage && stage < 0.999) {
+              intents.push({
+                instanceId: inst.instanceId,
+                anim: intentForRegrow(def, stage),
+              });
+            }
+          }
+        }
         if (inst.regrow >= 0.999) {
           inst.state = "alive";
           inst.health = def.maxHealth;

@@ -1,5 +1,7 @@
 import type {
+  BlockEdit,
   DungeonSpec,
+  HarvestableObject,
   MapSpec,
   NpcObject,
   PropObject,
@@ -22,12 +24,24 @@ import {
 import { buildFallenKingBossArena } from "./fallenKingsHorn";
 
 /**
- * Pre-made bounded "arena" maps: hand-authored, self-contained worlds the
- * player can drop straight into. Each is a finite containment box (built by the
- * engine's genArena from the scene's `map`) with authored villagers, animals,
- * crafting stations + a player spawn laid on top. They flow through the normal
- * scene pipeline (solo localStorage save), so they cache/preload like any world.
+ * Pre-made maps + Minecraft-style survival seed worlds. Arena/dungeon templates
+ * use a finite containment box (genArena / genDungeon). Survival templates omit
+ * `scene.map` so the engine builds procedural seed terrain (MC-chunk style).
+ * All flow through the normal scene pipeline (solo localStorage save).
  */
+export type MapGroup =
+  | "survival"
+  | "home"
+  | "sector"
+  | "event"
+  | "instance"
+  | "reward"
+  | "boss"
+  | "dungeon";
+
+/** Starter inventory kit applied when entering from the lobby. */
+export type MapKit = "none" | "survival" | "island";
+
 export interface MapTemplate {
   id: string;
   name: string;
@@ -37,6 +51,58 @@ export interface MapTemplate {
   build: () => WorldFile;
   /** Present on dungeon templates: the grid spec, used to draw the 2D minimap. */
   dungeon?: DungeonSpec;
+  /** Lobby section grouping (defaults derived from id when omitted). */
+  group?: MapGroup;
+  /** Emoji / glyph for the row. */
+  icon?: string;
+  /** Inventory kit on enter. */
+  kit?: MapKit;
+  /** World seed shown in the picker (procedural / fixed). */
+  seedLabel?: number;
+}
+
+/** Resolve kit for a template (explicit or id heuristics). */
+export function mapTemplateKit(tpl: MapTemplate): MapKit {
+  if (tpl.kit) return tpl.kit;
+  if (tpl.group === "survival" || tpl.id.startsWith("survival-")) return "survival";
+  if (
+    tpl.id === "pirate-test-island" ||
+    tpl.id === "lobby-hub" ||
+    tpl.id === "starter-village" ||
+    tpl.id.startsWith("sector-") ||
+    tpl.id.startsWith("event-") ||
+    tpl.id.startsWith("instance-") ||
+    tpl.id.startsWith("reward-") ||
+    tpl.id.startsWith("elven-") ||
+    tpl.id.startsWith("mountain-") ||
+    tpl.id.startsWith("reef-")
+  ) {
+    return "island";
+  }
+  return "none";
+}
+
+/** Lobby section for a template. */
+export function mapTemplateGroup(tpl: MapTemplate): MapGroup {
+  if (tpl.group) return tpl.group;
+  if (tpl.dungeon || tpl.id.startsWith("dungeon-")) return "dungeon";
+  if (tpl.id.startsWith("survival-")) return "survival";
+  if (tpl.id.startsWith("sector-")) return "sector";
+  if (tpl.id.startsWith("event-")) return "event";
+  if (tpl.id.startsWith("instance-")) return "instance";
+  if (tpl.id.startsWith("reward-")) return "reward";
+  if (tpl.id === "hollow-arena") return "boss";
+  if (
+    tpl.id === "pirate-test-island" ||
+    tpl.id === "lobby-hub" ||
+    tpl.id === "starter-village" ||
+    tpl.id.startsWith("elven-") ||
+    tpl.id.startsWith("mountain-") ||
+    tpl.id.startsWith("reef-")
+  ) {
+    return "home";
+  }
+  return "home";
 }
 
 let _seq = 0;
@@ -61,6 +127,22 @@ function npc(
 
 function prop(model: string, pos: Vec3, yaw = 0, scale = 1): PropObject {
   return { id: nextId("prop"), kind: "prop", model, pos, yaw, scale };
+}
+
+function harvestable(
+  defId: string,
+  pos: Vec3,
+  yaw = 0,
+  scale = 1,
+): HarvestableObject {
+  return {
+    id: nextId("hrv"),
+    kind: "harvestable",
+    defId,
+    pos,
+    yaw,
+    scale,
+  };
 }
 
 /* ----------------------------- Starter Village ---------------------------- */
@@ -124,6 +206,8 @@ function buildStarterVillage(): WorldFile {
     // Working blacksmith by the spawn (forge + anvil are usable in Play mode).
     prop("forge", at(36, 60), Math.PI / 2),
     prop("anvil", at(38, 60), Math.PI / 2),
+    // Advanced voxel workbench (Minecraft-style station GLB)
+    prop("workbench_advanced", at(40, 58), 0),
     prop("grindstone", at(34, 60), Math.PI / 2),
     prop("weapon_rack", at(36, 58), 0),
     prop("barrel_water", at(40, 58), 0),
@@ -384,14 +468,1054 @@ export const DUNGEON_TEMPLATES: MapTemplate[] = [
   },
 ];
 
+/* --------------------------- Pirate Test Island --------------------------- */
+/**
+ * Dual-island home + practice sandbox for grudge6 / RTS production tests.
+ *
+ * Island A (home): cleaned pirate shell, dock raft + boat, buildings, harvest.
+ * Ocean channel: sail / steer / sit / bob physics (Tactical Infinity feel).
+ * Island B (tropical practice): second shell for crossings + richer reward nodes.
+ *
+ * Raft progression: home_raft → sails/chest/cannon → upgraded_raft (QuickCraft).
+ * Modular island roles: home | practice | event | reward | sink_salvage.
+ */
+function buildPirateTestIsland(): WorldFile {
+  _seq = 0;
+  const G = 48;
+  const Y = G + 1;
+  // 256 arena — room for home island + ocean + tropical practice island
+  const CHUNK = 256;
+  const HOME = { x: 72, z: 72 }; // home island center
+  const TROP = { x: 188, z: 180 }; // tropical practice center
+
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: 8,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: 3,
+    oreLayers: 1,
+    // Wide ocean channel between the two islands (sail practice)
+    water: { x: 48, z: 110, w: 160, l: 56, depth: 22 },
+    floorBlock: "sand",
+    wallBlock: "stone",
+    grassField: true,
+    grassCenter: { x: HOME.x, z: HOME.z - 4 },
+    grassHalfExtents: { x: 26, z: 22 },
+  };
+
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+  // water surface Y for floating craft (arena pool surface = G - 2)
+  const WY = G - 1;
+
+  // Home meadow grass ellipse
+  const blockEdits: BlockEdit[] = [];
+  for (let z = HOME.z - 28; z <= HOME.z + 24; z++) {
+    for (let x = HOME.x - 30; x <= HOME.x + 30; x++) {
+      const dx = (x - HOME.x) / 28;
+      const dz = (z - (HOME.z - 4)) / 22;
+      if (dx * dx + dz * dz > 1) continue;
+      if (Math.abs(x - HOME.x) <= 2 && z >= HOME.z - 10 && z <= HOME.z + 12)
+        continue;
+      blockEdits.push({ x, y: G, z, type: "grass" });
+    }
+  }
+  // Tropical practice pad (smaller grass island east/south)
+  for (let z = TROP.z - 16; z <= TROP.z + 16; z++) {
+    for (let x = TROP.x - 18; x <= TROP.x + 18; x++) {
+      const dx = (x - TROP.x) / 18;
+      const dz = (z - TROP.z) / 16;
+      if (dx * dx + dz * dz > 1) continue;
+      blockEdits.push({ x, y: G, z, type: "grass" });
+    }
+  }
+
+  // Home beach palms
+  const palmSpots: { x: number; z: number; yaw: number }[] = [
+    { x: HOME.x - 36, z: HOME.z - 28, yaw: 0.4 },
+    { x: HOME.x - 28, z: HOME.z + 30, yaw: -0.5 },
+    { x: HOME.x + 34, z: HOME.z - 26, yaw: 1.1 },
+    { x: HOME.x + 28, z: HOME.z + 28, yaw: -0.8 },
+    { x: HOME.x - 10, z: HOME.z - 34, yaw: 0.2 },
+    { x: HOME.x + 12, z: HOME.z - 34, yaw: -0.3 },
+    { x: HOME.x - 8, z: HOME.z + 36, yaw: 1.6 },
+    { x: HOME.x + 14, z: HOME.z + 36, yaw: 2.2 },
+    { x: HOME.x - 40, z: HOME.z, yaw: 0.9 },
+    { x: HOME.x + 40, z: HOME.z + 4, yaw: -1.2 },
+  ];
+
+  // Tropical island palms (sail destination)
+  const tropPalms: { x: number; z: number; yaw: number }[] = [
+    { x: TROP.x - 14, z: TROP.z - 12, yaw: 0.3 },
+    { x: TROP.x + 12, z: TROP.z - 10, yaw: -0.7 },
+    { x: TROP.x - 10, z: TROP.z + 14, yaw: 1.4 },
+    { x: TROP.x + 14, z: TROP.z + 12, yaw: 2.1 },
+    { x: TROP.x, z: TROP.z - 16, yaw: 0.1 },
+    { x: TROP.x + 4, z: TROP.z + 16, yaw: -1.5 },
+  ];
+
+  // Home + tropical rock seeds (stylised_rocks + woods pack harvest defs)
+  const rockSpots: {
+    x: number;
+    z: number;
+    yaw: number;
+    scale: number;
+    def: string;
+    prop: string;
+  }[] = [
+    { x: HOME.x - 20, z: HOME.z - 16, yaw: 0.3, scale: 0.85, def: "rock_chunk", prop: "plain_rock" },
+    { x: HOME.x - 8, z: HOME.z - 28, yaw: 1.1, scale: 1, def: "mossy_rock_chunk", prop: "mossy_rock" },
+    { x: HOME.x + 22, z: HOME.z - 18, yaw: 2.0, scale: 0.9, def: "rock_chunk", prop: "plain_rock" },
+    { x: HOME.x + 26, z: HOME.z + 10, yaw: 0.6, scale: 1.1, def: "woods_boulder", prop: "woods_boulder" },
+    { x: HOME.x - 18, z: HOME.z + 20, yaw: -0.4, scale: 0.95, def: "mossy_rock_chunk", prop: "mossy_rock" },
+    { x: HOME.x + 16, z: HOME.z + 24, yaw: 1.4, scale: 1, def: "rock_chunk", prop: "plain_rock" },
+    { x: HOME.x - 24, z: HOME.z + 6, yaw: 0.8, scale: 0.9, def: "woods_boulder", prop: "woods_boulder" },
+    { x: HOME.x + 8, z: HOME.z - 22, yaw: -1.1, scale: 1.05, def: "mossy_rock_chunk", prop: "mossy_rock" },
+    { x: TROP.x - 8, z: TROP.z - 6, yaw: 0.5, scale: 0.9, def: "rock_chunk", prop: "plain_rock" },
+    { x: TROP.x + 10, z: TROP.z + 4, yaw: -0.9, scale: 1.05, def: "rock_chunk", prop: "plain_rock" },
+    { x: TROP.x - 4, z: TROP.z + 10, yaw: 1.2, scale: 0.8, def: "woods_boulder", prop: "woods_boulder" },
+    { x: TROP.x + 6, z: TROP.z - 12, yaw: 0.2, scale: 0.95, def: "mossy_rock_chunk", prop: "mossy_rock" },
+  ];
+  const foliageSpots: { x: number; z: number; yaw: number }[] = [
+    { x: HOME.x - 12, z: HOME.z + 14, yaw: 0.2 },
+    { x: HOME.x + 14, z: HOME.z + 8, yaw: -0.5 },
+    { x: HOME.x - 6, z: HOME.z - 14, yaw: 1.0 },
+    { x: TROP.x - 12, z: TROP.z + 8, yaw: 0.4 },
+  ];
+
+  const canopySpots: { x: number; z: number; model: string; yaw: number }[] = [
+    { x: HOME.x - 14, z: HOME.z - 6, model: "tvs_tree", yaw: 0.4 },
+    { x: HOME.x + 12, z: HOME.z - 8, model: "tvs_tree2", yaw: -0.6 },
+    { x: HOME.x, z: HOME.z + 10, model: "tvs_tree", yaw: 1.2 },
+    { x: HOME.x - 10, z: HOME.z + 4, model: "apple_tree", yaw: 0.1 },
+    { x: HOME.x + 10, z: HOME.z + 6, model: "lemon_tree", yaw: -0.9 },
+  ];
+
+  const props: PropObject[] = [
+    // --- Modular island shells ---
+    prop("pirate_test_island", at(HOME.x, HOME.z + 6, G - 2), 0, 1.05),
+    prop("tropical_practice_island", at(TROP.x, TROP.z, G - 1), Math.PI * 0.15, 1),
+    // Shore sand mounds
+    prop("sand1", at(HOME.x + 30, HOME.z + 20), 0.2, 1.1),
+    prop("sand2", at(HOME.x + 34, HOME.z + 8), -0.5, 1),
+    prop("sand1", at(HOME.x - 32, HOME.z - 10), 1.0, 0.9),
+    prop("sand2", at(TROP.x - 16, TROP.z - 8), 0.4, 1.05),
+    // Beach palms (home + tropical)
+    ...palmSpots.map((p) => prop("palm", at(p.x, p.z), p.yaw, 1)),
+    ...tropPalms.map((p) => prop("palm", at(p.x, p.z), p.yaw, 1)),
+    ...rockSpots.map((r) => prop(r.prop, at(r.x, r.z), r.yaw, r.scale)),
+    ...foliageSpots.map((f) => prop("woods_grass_bush", at(f.x, f.z), f.yaw, 1)),
+    ...canopySpots.map((c) => prop(c.model, at(c.x, c.z), c.yaw, 1)),
+    // RTS / warlords buildings on home pad
+    prop("survival_house", at(HOME.x - 12, HOME.z - 4), Math.PI / 6, 1),
+    prop("wood_shop", at(HOME.x + 14, HOME.z + 12), -Math.PI / 4, 1),
+    prop("farm_barn", at(HOME.x - 18, HOME.z + 12), Math.PI / 2, 1),
+    prop("castle_tower", at(HOME.x + 20, HOME.z - 10), 0, 0.85),
+    prop("building", at(HOME.x, HOME.z - 16), Math.PI, 1),
+    // Defensive shore battery
+    prop("cannon", at(HOME.x + 8, HOME.z + 28), Math.PI * 0.95, 1),
+    prop("cannon", at(HOME.x - 6, HOME.z + 30), Math.PI * 1.05, 1),
+    // Craft / land-height tools stations
+    prop("forge", at(HOME.x - 6, HOME.z + 2), Math.PI / 2),
+    prop("anvil", at(HOME.x - 4, HOME.z + 2), Math.PI / 2),
+    prop("workbench_advanced", at(HOME.x - 2, HOME.z + 4), 0),
+    prop("campfire", at(HOME.x, HOME.z), 0),
+    prop("torch", at(HOME.x - 10, HOME.z - 8)),
+    prop("torch", at(HOME.x + 10, HOME.z + 4)),
+    prop("chest", at(HOME.x - 2, HOME.z - 2), 0.5),
+    // --- Dock: starter raft + first boat (from pirates pack extracts) ---
+    prop("home_raft", at(HOME.x + 18, HOME.z + 38, WY), 0.2, 1),
+    prop("dock_boat", at(HOME.x + 28, HOME.z + 42, WY), -0.35, 1),
+    // Viking fisherman dock town prefab — neutral NPC pathfinding yard→dock→boat
+    prop("viking_fisherman_house", at(HOME.x + 22, HOME.z + 30, Y - 1), Math.PI * 0.9, 1),
+    // Elven treehouse sample on tropical practice (Fabled / event preview)
+    prop("elven_treehouse", at(TROP.x - 18, TROP.z + 10, Y - 1), Math.PI * 0.25, 1),
+    // Fully upgraded raft sample on tropical dock (target after QuickCraft)
+    prop("upgraded_raft", at(TROP.x - 12, TROP.z - 22, WY), Math.PI * 0.6, 1),
+    // Mid-tier rowboat on ocean for comparison
+    prop("rowboat", at(HOME.x + 40, HOME.z + 50, WY), 0.4, 1),
+    // Improved shells + green belt (redwood 4–8 m, plants pack)
+    prop("tropical_island", at(TROP.x + 22, TROP.z + 8, G - 1), Math.PI * 0.4, 0.85),
+    prop("redwood_tree", at(HOME.x - 22, HOME.z + 4), 0.2, 1),
+    prop("redwood_tree", at(HOME.x + 18, HOME.z + 14), -0.8, 1),
+    prop("green_plant", at(HOME.x - 8, HOME.z + 12), 0.1, 1),
+    prop("green_plant", at(HOME.x + 6, HOME.z + 14), 0.6, 1),
+    prop("shallowstead_pirate_tavern", at(HOME.x + 8, HOME.z - 20), Math.PI, 1),
+  ];
+
+  const harvestables: HarvestableObject[] = [
+    ...palmSpots.map((p) => harvestable("palm_tree", at(p.x, p.z), p.yaw, 1)),
+    ...tropPalms.map((p) => harvestable("palm_tree", at(p.x, p.z), p.yaw, 1)),
+    ...rockSpots.map((r) => harvestable(r.def, at(r.x, r.z), r.yaw, r.scale)),
+    ...foliageSpots.map((f) =>
+      harvestable("woods_grass_bush", at(f.x, f.z), f.yaw, 1),
+    ),
+    harvestable("berry_bush", at(HOME.x - 6, HOME.z + 8), 0, 1),
+    harvestable("berry_bush", at(HOME.x + 6, HOME.z + 10), 0.5, 1),
+    harvestable("beach_scrap", at(HOME.x + 24, HOME.z + 34, Y), 0, 1),
+    harvestable("beach_scrap", at(HOME.x + 32, HOME.z + 36, Y), 0.8, 1),
+    // Reward-tier harvest on tropical practice (sink-island concept)
+    harvestable("iron_ore_node", at(TROP.x - 6, TROP.z + 2), 0.3, 1),
+    harvestable("gold_ore_node", at(TROP.x + 8, TROP.z - 4), 1.1, 1),
+    harvestable("herb_moonpetal", at(TROP.x, TROP.z + 6), 0, 1),
+  ];
+
+  const npcs: NpcObject[] = [
+    // Grudge / RTS stand-ins on home pad
+    npc("crusader", at(HOME.x, HOME.z - 6), { yaw: Math.PI, behavior: "idle" }),
+    npc("ranger_captain", at(HOME.x + 4, HOME.z - 6), {
+      yaw: Math.PI,
+      behavior: "idle",
+    }),
+    npc("villager_knight", at(HOME.x - 10, HOME.z), {
+      yaw: Math.PI / 2,
+      behavior: "idle",
+    }),
+    npc("villager_archer", at(HOME.x + 10, HOME.z - 2), {
+      yaw: -Math.PI / 2,
+      behavior: "idle",
+    }),
+    npc("box_hero", at(HOME.x, HOME.z - 10), {
+      npcId: "blacksmith",
+      yaw: 0,
+      behavior: "idle",
+    }),
+    // light fauna
+    npc("pig", at(HOME.x - 14, HOME.z + 8), { yaw: 0.5 }),
+    npc("chicken", at(HOME.x + 8, HOME.z + 6), { yaw: -0.3 }),
+    npc("horse", at(HOME.x - 16, HOME.z + 2), { yaw: 1.1 }),
+  ];
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    npcs,
+    props,
+    harvestables,
+    blockEdits,
+    spawn: { x: HOME.x, y: Y, z: HOME.z - 8 },
+  };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: "Pirate Test Island",
+    createdAt: Date.now(),
+    // chunkIdx 5 = 256 (CHUNK_SIZES ladder)
+    world: { seed: 424242, chunkIdx: 5, tod: 11 },
+    scene,
+  };
+}
+
+/**
+ * Turtle Islands event — A'Tuin disc rises from water (runtime anim).
+ * Map seeds: turtle shell + arena3 pad + treasure/boss/crystal nodes on disc.
+ */
+function buildTurtleIslandEvent(): WorldFile {
+  _seq = 0;
+  const G = 48;
+  const Y = G + 1;
+  const C = 128; // 256 arena — room for turtle disc + water
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: 6,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: 2,
+    oreLayers: 1,
+    water: { x: C - 40, z: C - 40, w: 80, l: 80, depth: 20 },
+    floorBlock: "sand",
+    wallBlock: "stone",
+    grassField: false,
+  };
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+  const WY = G - 2;
+
+  // Disc-local pads (mirrored from turtleEvent.ts) around map center
+  const pads = [
+    { id: "north_spire", x: 0, z: 12, treasure: 2, boss: false, nodes: ["crystal_node", "rare_ore_node", "gold_ore_node"] },
+    { id: "east_vault", x: 14, z: 2, treasure: 3, boss: false, nodes: ["gold_ore_node", "iron_ore_node"] },
+    { id: "south_boss", x: 0, z: -13, treasure: 1, boss: true, nodes: ["crystal_node", "rare_ore_node"] },
+    { id: "west_garden", x: -13, z: 0, treasure: 1, boss: false, nodes: ["herb_moonpetal", "berry_bush", "crystal_node"] },
+    { id: "center_altar", x: 0, z: 0, treasure: 1, boss: true, nodes: ["rare_ore_node", "crystal_node", "gold_ore_node"] },
+  ] as const;
+
+  const props: PropObject[] = [
+    // Turtle event compound (smart meshes: turtle body, disc, water) — rises via runtime
+    prop("turtle_event", at(C, C, WY - 8), 0, 1),
+    // Sector-held arena combat pad nearby
+    prop("arena3", at(C + 48, C + 40, G - 1), Math.PI * 0.1, 1),
+    prop("home_raft", at(C - 30, C + 28, WY), 0.3, 1),
+    prop("dock_boat", at(C - 36, C + 32, WY), -0.5, 1),
+    prop("campfire", at(C - 20, C + 18), 0),
+    prop("chest", at(C - 18, C + 16), 0.4),
+  ];
+
+  const harvestables: HarvestableObject[] = [];
+  const npcs: NpcObject[] = [
+    npc("crusader", at(C - 22, C + 20), { yaw: Math.PI, behavior: "idle" }),
+  ];
+
+  for (const pad of pads) {
+    const px = C + pad.x;
+    const pz = C + pad.z;
+    // Bonus resource nodes
+    pad.nodes.forEach((defId, i) => {
+      const a = (i / pad.nodes.length) * Math.PI * 2;
+      harvestables.push(
+        harvestable(defId, at(px + Math.cos(a) * 2.5, pz + Math.sin(a) * 2.5), a, 1),
+      );
+    });
+    // Treasures
+    for (let t = 0; t < pad.treasure; t++) {
+      const a = t * 1.9;
+      props.push(
+        prop("chest", at(px + Math.cos(a) * 1.5, pz + Math.sin(a) * 1.5), a, 1),
+      );
+    }
+    // Bosses
+    if (pad.boss) {
+      npcs.push(
+        npc("box_hero", at(px, pz), {
+          yaw: 0,
+          scale: pad.id === "center_altar" ? 2.8 : 2.2,
+          npcId: pad.id === "center_altar" ? "disc_tyrant" : "shell_warden",
+          behavior: "idle",
+        }),
+      );
+    }
+  }
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    props,
+    harvestables,
+    npcs,
+    spawn: { x: C - 28, y: Y, z: C + 22 },
+  };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: "Event · Turtle Islands",
+    createdAt: Date.now(),
+    world: { seed: 44001, chunkIdx: 5, tod: 14 },
+    scene,
+  };
+}
+
+/* ---------------------- Sector / lobby / event shells --------------------- */
+/**
+ * Lightweight sandbox arenas that drop a fleet shell GLB + harvest pins.
+ * Used for the 9 ocean sectors, lobby hub, events, and instances.
+ */
+function buildFleetShellMap(opts: {
+  name: string;
+  shellModel: string;
+  seed: number;
+  floor?: string;
+  harvestRich?: boolean;
+  withRaft?: boolean;
+  /** Extra landmark (e.g. pirate tavern) */
+  landmarkModel?: string;
+  /** Scatter redwood trees 4–8 m + green plants */
+  greenScatter?: boolean;
+  beach?: boolean;
+}): WorldFile {
+  _seq = 0;
+  const G = 48;
+  const Y = G + 1;
+  const C = 64; // 128 arena center
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: 8,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: 2,
+    oreLayers: 1,
+    water: { x: 70, z: 40, w: 40, l: 48, depth: 16 },
+    floorBlock: opts.floor ?? "sand",
+    wallBlock: "stone",
+    grassField: true,
+    grassCenter: { x: C - 8, z: C },
+    grassHalfExtents: { x: 18, z: 16 },
+  };
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+  const WY = G - 1;
+
+  const palms = [
+    [C - 20, C - 14],
+    [C + 8, C - 18],
+    [C - 16, C + 16],
+    [C + 12, C + 14],
+  ] as const;
+  // Sector / event / lobby shell harvest seeds from stylised + woods packs
+  const rocks: {
+    x: number;
+    z: number;
+    def: string;
+    prop: string;
+    scale: number;
+  }[] = [
+    { x: C - 10, z: C - 8, def: "rock_chunk", prop: "plain_rock", scale: 0.9 },
+    { x: C + 6, z: C + 4, def: "mossy_rock_chunk", prop: "mossy_rock", scale: 1 },
+    { x: C - 4, z: C + 12, def: "woods_boulder", prop: "woods_boulder", scale: 0.95 },
+    { x: C + 12, z: C - 6, def: "rock_chunk", prop: "plain_rock", scale: 0.85 },
+    { x: C - 14, z: C + 8, def: "mossy_rock_chunk", prop: "mossy_rock", scale: 1.05 },
+  ];
+  const bushes = [
+    [C - 8, C + 2],
+    [C + 4, C - 10],
+  ] as const;
+  // Redwood stand (4–8 m) + plants_asset_set green scatter
+  const redwoods = opts.greenScatter !== false
+    ? [
+        [C - 18, C - 6],
+        [C - 12, C + 10],
+        [C + 10, C + 8],
+        [C + 2, C - 14],
+      ] as const
+    : [];
+  const greenPlants = opts.greenScatter !== false
+    ? [
+        [C - 6, C + 6],
+        [C + 8, C - 4],
+        [C - 2, C - 8],
+        [C + 4, C + 12],
+        [C - 16, C + 2],
+        [C + 14, C + 2],
+      ] as const
+    : [];
+
+  const props: PropObject[] = [
+    prop(opts.shellModel, at(C - 6, C, G - 1), 0, 1),
+    ...palms.map(([x, z], i) => prop("palm", at(x, z), i * 0.7, 1)),
+    ...rocks.map((r, i) => prop(r.prop, at(r.x, r.z), i, r.scale)),
+    ...bushes.map(([x, z], i) => prop("woods_grass_bush", at(x, z), i * 0.4, 1)),
+    // Tall redwoods (modelCatalog redwood_tree → 4–8 m target)
+    ...redwoods.map(([x, z], i) => prop("redwood_tree", at(x, z), i * 0.9, 1)),
+    ...greenPlants.map(([x, z], i) => prop("green_plant", at(x, z), i * 0.5, 1)),
+    // Florida understory (ferns / palm plants) on green pads
+    ...greenPlants.slice(0, 3).map(([x, z], i) =>
+      prop("florida_fern", at(x + 1.2, z - 0.8), i * 0.4, 1),
+    ),
+    prop("florida_palm_plant", at(C + 6, C - 8), 0.3, 1),
+    // Nature pack vol.1 trees + ivy polish on structures
+    prop("nature_tree_vol1", at(C - 20, C + 4), 0.5, 1),
+    prop("nature_tree_vol1", at(C + 14, C + 6), -0.3, 1),
+    prop("gameready_ivy", at(C - 13, C + 3), 0.2, 1),
+    // Faction blacksmith yard (smeltery setup)
+    prop("smeltery_setup", at(C - 16, C + 6), Math.PI / 4, 0.9),
+    prop("forge", at(C - 14, C + 2), Math.PI / 2),
+    prop("workbench_advanced", at(C - 12, C + 4), 0),
+    prop("campfire", at(C - 12, C)),
+    prop("chest", at(C - 10, C + 2), 0.3),
+  ];
+  if (opts.beach) {
+    // Underwater / shallow coral scatter near water
+    props.push(prop("alien_plant", at(C + 16, C + 18), 0.1, 0.9));
+    props.push(prop("alien_plant", at(C + 20, C + 14), 1.2, 1.1));
+    props.push(prop("alien_plant", at(C + 12, C + 22), 2.0, 0.85));
+  }
+  if (opts.landmarkModel) {
+    props.push(prop(opts.landmarkModel, at(C + 6, C + 2), -Math.PI / 5, 1));
+  }
+  if (opts.withRaft) {
+    props.push(prop("home_raft", at(C + 18, C + 20, WY), 0.2, 1));
+    props.push(prop("dock_boat", at(C + 24, C + 22, WY), -0.4, 1));
+  }
+
+  const harvestables: HarvestableObject[] = [
+    ...palms.map(([x, z], i) => harvestable("palm_tree", at(x, z), i * 0.5, 1)),
+    ...rocks.map((r, i) => harvestable(r.def, at(r.x, r.z), i, r.scale)),
+    ...bushes.map(([x, z], i) =>
+      harvestable("woods_grass_bush", at(x, z), i * 0.3, 1),
+    ),
+    // Redwoods harvest as oak_tree / pine stand-ins until dedicated def
+    ...redwoods.map(([x, z], i) =>
+      harvestable("redwood_tree", at(x, z), i * 0.4, 1),
+    ),
+    ...greenPlants.map(([x, z], i) =>
+      harvestable("green_plant", at(x, z), i * 0.3, 1),
+    ),
+  ];
+  if (opts.harvestRich) {
+    harvestables.push(
+      harvestable("iron_ore_node", at(C - 6, C + 8), 0, 1),
+      harvestable("gold_ore_node", at(C + 2, C + 10), 0.5, 1),
+      harvestable("berry_bush", at(C - 8, C - 2), 0, 1),
+      harvestable("woods_boulder", at(C + 10, C + 10), 0.7, 1),
+    );
+  }
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    props,
+    harvestables,
+    npcs: [
+      npc("crusader", at(C - 12, C - 4), { yaw: Math.PI }),
+      npc("box_hero", at(C - 10, C - 6), { npcId: "trader", yaw: 0 }),
+    ],
+    spawn: { x: C - 14, y: Y, z: C - 8 },
+  };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: opts.name,
+    createdAt: Date.now(),
+    world: { seed: opts.seed, chunkIdx: 4, tod: 11 },
+    scene,
+  };
+}
+
+function sectorTemplate(
+  index: number,
+  modelKey: string,
+  name: string,
+  blurbExtra: string,
+  harvestRich = false,
+  extra?: {
+    landmarkModel?: string;
+    floor?: string;
+    beach?: boolean;
+    greenScatter?: boolean;
+  },
+): MapTemplate {
+  const seed = 50000 + index * 97;
+  return {
+    id: `sector-${String(index).padStart(2, "0")}`,
+    name: `Sector ${index} · ${name}`,
+    blurb: `${blurbExtra} Fleet shell \`${modelKey}\`.`,
+    size: "Sector · 128",
+    group: "sector",
+    icon: "🌊",
+    kit: "island",
+    seedLabel: seed,
+    build: () =>
+      buildFleetShellMap({
+        name: `Sector ${index} · ${name}`,
+        shellModel: modelKey,
+        seed,
+        harvestRich,
+        withRaft: index <= 4,
+        landmarkModel: extra?.landmarkModel,
+        floor: extra?.floor,
+        beach: extra?.beach,
+        greenScatter: extra?.greenScatter ?? true,
+      }),
+  };
+}
+
+/* -------------------- Minecraft-style survival seed worlds ------------------- */
+/**
+ * Procedural seed world: no `scene.map` → engine genWorld (biomes, caves, ore).
+ * Places a tiny survival camp near map center so the first night is playable.
+ * Seeds are fixed so the same lobby button always opens the same terrain.
+ */
+function buildSurvivalSeed(opts: {
+  name: string;
+  seed: number;
+  /** chunkIdx on CHUNK_SIZES ladder — 4=128, 5=256, 6=512 */
+  chunkIdx?: number;
+  tod?: number;
+  /** Extra surface props (camp variants). */
+  coastal?: boolean;
+}): WorldFile {
+  _seq = 0;
+  // Procedural height varies; spawn Y is corrected by the engine on terrain.
+  // Center of a 128/256 window is a stable landmark for props.
+  const size = [16, 32, 64, 96, 128, 256, 512, 1024][opts.chunkIdx ?? 4] ?? 128;
+  const C = Math.floor(size / 2);
+  const Y = 52; // provisional; engine snaps to surface under spawn
+
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+
+  const props: PropObject[] = [
+    prop("campfire", at(C + 2, C - 1), 0),
+    prop("chest", at(C + 3, C + 1), 0.4),
+    prop("workbench_advanced", at(C - 2, C + 1), 0),
+    prop("torch", at(C, C - 2), 0),
+    prop("torch", at(C + 4, C + 2), 0),
+  ];
+  if (opts.coastal) {
+    props.push(prop("rowboat", at(C + 10, C + 8, Y - 2), 0.3));
+  }
+
+  const harvestables: HarvestableObject[] = [
+    harvestable("oak_tree", at(C - 6, C + 4), 0.2, 1),
+    harvestable("oak_tree", at(C + 8, C - 5), -0.5, 1),
+    harvestable("rock_chunk", at(C - 3, C - 6), 0.8, 0.9),
+    harvestable("berry_bush", at(C + 5, C + 5), 0.1, 1),
+  ];
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    // No map → infinite procedural terrain for this seed window
+    map: null,
+    props,
+    harvestables,
+    spawn: { x: C, y: Y, z: C },
+  };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: opts.name,
+    createdAt: Date.now(),
+    world: {
+      seed: opts.seed,
+      chunkIdx: opts.chunkIdx ?? 4,
+      tod: opts.tod ?? 8,
+    },
+    scene,
+  };
+}
+
+function survivalTemplate(
+  id: string,
+  name: string,
+  blurb: string,
+  seed: number,
+  opts?: { chunkIdx?: number; coastal?: boolean; sizeLabel?: string; icon?: string },
+): MapTemplate {
+  const chunkIdx = opts?.chunkIdx ?? 4;
+  const blocks = [16, 32, 64, 96, 128, 256, 512, 1024][chunkIdx] ?? 128;
+  return {
+    id,
+    name,
+    blurb,
+    size: opts?.sizeLabel ?? `Survival · ${blocks}`,
+    group: "survival",
+    icon: opts?.icon ?? "⛏️",
+    kit: "survival",
+    seedLabel: seed,
+    build: () =>
+      buildSurvivalSeed({
+        name,
+        seed,
+        chunkIdx,
+        coastal: opts?.coastal,
+      }),
+  };
+}
+
 export const MAP_TEMPLATES: MapTemplate[] = [
+  // —— Minecraft-like survival seeds (procedural, fixed seeds) ——
+  survivalTemplate(
+    "survival-classic",
+    "Survival · Classic",
+    "Minecraft-style seed world — biomes, caves, ore, day/night. Starter camp + stone tools. Punch trees, dig, craft.",
+    42,
+    { chunkIdx: 4, icon: "🧊" },
+  ),
+  survivalTemplate(
+    "survival-plains",
+    "Survival · Open Plains",
+    "Wide open seed for building. Same gen pipeline as Setup / Quick Play, fixed seed 70077.",
+    70077,
+    { chunkIdx: 4, icon: "🌾" },
+  ),
+  survivalTemplate(
+    "survival-coast",
+    "Survival · Coastline",
+    "Coastal seed with a rowboat — explore shore biomes and shallow water.",
+    202406,
+    { chunkIdx: 5, coastal: true, sizeLabel: "Survival · 256", icon: "🏝️" },
+  ),
+  survivalTemplate(
+    "survival-mountains",
+    "Survival · High Peaks",
+    "Rugged mountain seed — tall ranges, deep caves, snow lines. Bring torches.",
+    133742,
+    { chunkIdx: 5, sizeLabel: "Survival · 256", icon: "⛰️" },
+  ),
+  survivalTemplate(
+    "survival-epic",
+    "Survival · Epic Map",
+    "Large 512-block window into the infinite seed field (MC 16×16 chunks). Long-haul exploration.",
+    8675309,
+    { chunkIdx: 6, sizeLabel: "Survival · 512", icon: "🗺️" },
+  ),
+
   {
     id: "starter-village",
     name: "Starter Village",
     blurb:
       "A walled village with a lake, friendly villagers, farm & water animals, and a working forge. No falling off the edge.",
     size: "Medium · 128",
+    group: "home",
+    icon: "🏡",
+    kit: "island",
+    seedLabel: 70077,
     build: buildStarterVillage,
+  },
+  {
+    id: "pirate-test-island",
+    name: "Pirate Test Island",
+    blurb:
+      "Dual-island home + tropical sail target — dock raft/boat, upgraded raft, harvest & combat kits, buildings for grudge6 / RTS deployment tests. Ocean channel for steering + sit physics.",
+    size: "Archipelago · 256",
+    group: "home",
+    icon: "🏴‍☠️",
+    kit: "island",
+    seedLabel: 424242,
+    build: buildPirateTestIsland,
+  },
+  {
+    id: "lobby-hub",
+    name: "Lobby Hub",
+    blurb: "Pre-game lobby island + docks — fleet character showcase pad.",
+    size: "Lobby · 128",
+    group: "home",
+    icon: "🏛️",
+    kit: "island",
+    seedLabel: 11001,
+    build: () =>
+      buildFleetShellMap({
+        name: "Lobby Hub",
+        shellModel: "lobby_hub_island",
+        seed: 11001,
+        floor: "grass",
+        withRaft: true,
+      }),
+  },
+  // Improved shells: tropical_island / low_poly / islands_pack / chicken_gun / tavern
+  sectorTemplate(
+    1,
+    "islands_pack",
+    "Home Reef",
+    "Shallow reef (islands_pack Island mesh). Redwoods + plants on green pads.",
+    false,
+    { floor: "sand", beach: true },
+  ),
+  sectorTemplate(
+    2,
+    "tropical_island",
+    "Tropical Ring",
+    "Full tropical_island shell for sail practice.",
+    true,
+    { floor: "sand", beach: true },
+  ),
+  sectorTemplate(
+    3,
+    "low_poly_island",
+    "Lowpoly Isles",
+    "Open low_poly_island exploration pads.",
+    false,
+    { floor: "grass" },
+  ),
+  sectorTemplate(
+    4,
+    "chicken_gun_islands",
+    "Trade Docks",
+    "Chicken-gun island pack (ships + small isles) for trade & upgrades.",
+    false,
+    { floor: "sand", beach: true },
+  ),
+  sectorTemplate(
+    5,
+    "low_poly_island",
+    "Modular Terrain",
+    "Land height adjustment on low-poly shell.",
+    false,
+    { floor: "grass" },
+  ),
+  sectorTemplate(
+    6,
+    "tropical_island",
+    "Beach Arena",
+    "Landing & skirmish beach on tropical shell.",
+    false,
+    { floor: "sand", beach: true },
+  ),
+  sectorTemplate(
+    7,
+    "low_poly_island",
+    "Settlement",
+    "Village shell + Shallowstead tavern + viking fisherman dock for neutral NPCs.",
+    true,
+    {
+      floor: "grass",
+      landmarkModel: "viking_fisherman_house",
+      greenScatter: true,
+    },
+  ),
+  sectorTemplate(
+    8,
+    "chicken_gun_islands",
+    "Sky Fortress",
+    "Dramatic chicken-gun volcanic/spiked isles for siege tests.",
+    true,
+    { floor: "stone" },
+  ),
+  sectorTemplate(
+    9,
+    "islands_pack",
+    "Castle Town",
+    "Islands pack capital-edge pads + redwood green belt.",
+    true,
+    { floor: "grass" },
+  ),
+  {
+    id: "event-beach-skirmish",
+    name: "Event · Beach Skirmish",
+    blurb: "Timed beach event on tropical_island + palm/rock harvest.",
+    size: "Event · 128",
+    group: "event",
+    icon: "⛱️",
+    kit: "island",
+    seedLabel: 88001,
+    build: () =>
+      buildFleetShellMap({
+        name: "Event · Beach Skirmish",
+        shellModel: "tropical_island",
+        seed: 88001,
+        withRaft: true,
+        floor: "sand",
+        beach: true,
+        greenScatter: true,
+      }),
+  },
+  {
+    id: "event-sky-fort",
+    name: "Event · Sky Fort",
+    blurb: "Fortress assault on chicken_gun dramatic islands.",
+    size: "Event · 128",
+    group: "event",
+    icon: "🏯",
+    kit: "island",
+    seedLabel: 88002,
+    build: () =>
+      buildFleetShellMap({
+        name: "Event · Sky Fort",
+        shellModel: "chicken_gun_islands",
+        seed: 88002,
+        harvestRich: true,
+        greenScatter: true,
+      }),
+  },
+  {
+    id: "event-pirate-tavern",
+    name: "Event · Pirate Tavern",
+    blurb: "Shallowstead inn / pirate tavern landmark event pad.",
+    size: "Event · 128",
+    group: "event",
+    icon: "🍺",
+    kit: "island",
+    seedLabel: 88004,
+    build: () =>
+      buildFleetShellMap({
+        name: "Event · Pirate Tavern",
+        shellModel: "low_poly_island",
+        landmarkModel: "shallowstead_pirate_tavern",
+        seed: 88004,
+        floor: "grass",
+        harvestRich: true,
+        greenScatter: true,
+        withRaft: true,
+      }),
+  },
+  {
+    id: "elven-island",
+    name: "Elven Island",
+    blurb:
+      "Fabled / elven forest island — treehouse landmark, redwoods, green understory.",
+    size: "Elven · 128",
+    group: "home",
+    icon: "🧝",
+    kit: "island",
+    seedLabel: 55001,
+    build: () =>
+      buildFleetShellMap({
+        name: "Elven Island",
+        shellModel: "low_poly_island",
+        landmarkModel: "elven_treehouse",
+        seed: 55001,
+        floor: "grass",
+        harvestRich: true,
+        greenScatter: true,
+        withRaft: true,
+      }),
+  },
+  {
+    id: "event-elven-grove",
+    name: "Event · Elven Grove",
+    blurb: "Timed elven event — treehouse pad + nature trees.",
+    size: "Event · 128",
+    group: "event",
+    icon: "🌳",
+    kit: "island",
+    seedLabel: 55002,
+    build: () =>
+      buildFleetShellMap({
+        name: "Event · Elven Grove",
+        shellModel: "low_poly_island",
+        landmarkModel: "elven_treehouse",
+        seed: 55002,
+        floor: "grass",
+        harvestRich: true,
+        greenScatter: true,
+      }),
+  },
+  {
+    id: "event-dark-elf-canopy",
+    name: "Event · Dark Elf Canopy",
+    blurb:
+      "Dark-elf event zone — same treehouse landmark on shadowed forest pad (cooler lighting tags).",
+    size: "Event · 128",
+    group: "event",
+    icon: "🌑",
+    kit: "island",
+    seedLabel: 55003,
+    build: () =>
+      buildFleetShellMap({
+        name: "Event · Dark Elf Canopy",
+        shellModel: "low_poly_island",
+        landmarkModel: "elven_treehouse",
+        seed: 55003,
+        floor: "dirt",
+        harvestRich: true,
+        greenScatter: true,
+      }),
+  },
+  {
+    id: "event-turtle-islands",
+    name: "Event · Turtle Islands",
+    blurb:
+      "A'Tuin rises from the sector sea — disc islands with treasures, bosses, crystal & rare nodes. Smart mesh water + turtle physics. Arena3 combat pad.",
+    size: "Event · 256",
+    group: "event",
+    icon: "🐢",
+    kit: "island",
+    seedLabel: 44001,
+    build: buildTurtleIslandEvent,
+  },
+  {
+    id: "event-arena3",
+    name: "Event · Arena 3",
+    blurb: "Sector-held arena shell for boss fights and skirmishes.",
+    size: "Event · 128",
+    group: "event",
+    icon: "⚔️",
+    kit: "island",
+    seedLabel: 44002,
+    build: () =>
+      buildFleetShellMap({
+        name: "Event · Arena 3",
+        shellModel: "arena3",
+        seed: 44002,
+        floor: "stone",
+        harvestRich: true,
+        greenScatter: false,
+      }),
+  },
+  {
+    id: "reward-tropical-rich",
+    name: "Reward · Rich Tropical",
+    blurb: "High-tier harvestables on tropical_island shell.",
+    size: "Reward · 128",
+    group: "reward",
+    icon: "💎",
+    kit: "island",
+    seedLabel: 88003,
+    build: () =>
+      buildFleetShellMap({
+        name: "Reward · Rich Tropical",
+        shellModel: "tropical_island",
+        seed: 88003,
+        harvestRich: true,
+        withRaft: true,
+        floor: "sand",
+        beach: true,
+        greenScatter: true,
+      }),
+  },
+  {
+    id: "instance-dungeon-isle",
+    name: "Instance · Dungeon Isle",
+    blurb: "Instanced dungeon on low_poly_island shell.",
+    size: "Instance · 128",
+    group: "instance",
+    icon: "🕳️",
+    kit: "island",
+    seedLabel: 99001,
+    build: () =>
+      buildFleetShellMap({
+        name: "Instance · Dungeon Isle",
+        shellModel: "low_poly_island",
+        seed: 99001,
+        harvestRich: true,
+        greenScatter: true,
+      }),
+  },
+  {
+    id: "mountain-scenic-lilies",
+    name: "Mountain · Asiatic Lilies",
+    blurb:
+      "Mountain island without dungeon — asiatic lilies, ivy drape, nature vol.1 trees.",
+    size: "Mountain · 128",
+    group: "home",
+    icon: "🪷",
+    kit: "island",
+    seedLabel: 77001,
+    build: () =>
+      buildFleetShellMap({
+        name: "Mountain · Asiatic Lilies",
+        shellModel: "low_poly_island",
+        seed: 77001,
+        floor: "stone",
+        harvestRich: false,
+        greenScatter: true,
+        landmarkModel: "asiatic_lily",
+      }),
+  },
+  {
+    id: "mountain-cave-dungeon",
+    name: "Mountain · Cave Dungeon",
+    blurb:
+      "Rock mountain with cave — dungeon entrance at cave mouth + ivy polish.",
+    size: "Mountain · 128",
+    group: "home",
+    icon: "🗻",
+    kit: "island",
+    seedLabel: 77002,
+    build: () =>
+      buildFleetShellMap({
+        name: "Mountain · Cave Dungeon",
+        shellModel: "mountain_cave",
+        seed: 77002,
+        floor: "stone",
+        harvestRich: true,
+        greenScatter: true,
+        withRaft: false,
+      }),
+  },
+  {
+    id: "reef-underwater-garden",
+    name: "Reef · Underwater Garden",
+    blurb: "Shallow reef with alien plants / coral kit for underwater greens.",
+    size: "Reef · 128",
+    group: "home",
+    icon: "🪸",
+    kit: "island",
+    seedLabel: 66001,
+    build: () =>
+      buildFleetShellMap({
+        name: "Reef · Underwater Garden",
+        shellModel: "tropical_island",
+        seed: 66001,
+        floor: "sand",
+        beach: true,
+        withRaft: true,
+        greenScatter: true,
+        landmarkModel: "alien_plant",
+      }),
   },
   {
     id: "hollow-arena",
@@ -399,6 +1523,10 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     blurb:
       "A walled boss arena with cover columns and a three-stage boss — The Hollow Knight — plus two adds. Bring friends: gang up, kite around the pillars, dodge the ground-slam.",
     size: "Boss · 96",
+    group: "boss",
+    icon: "☠️",
+    kit: "none",
+    seedLabel: 1337,
     build: buildHollowArena,
   },
   {

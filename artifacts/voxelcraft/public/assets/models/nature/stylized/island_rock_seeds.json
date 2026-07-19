@@ -1,0 +1,64 @@
+{
+  "islandKinds": {
+    "sector": [
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "woods_boulder",
+      "woods_grass_bush"
+    ],
+    "event": [
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "woods_boulder",
+      "iron_ore_node"
+    ],
+    "home": [
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "woods_boulder",
+      "woods_grass_bush"
+    ]
+  },
+  "version": 1,
+  "packs": [
+    {
+      "cdn": "https://assets.grudge-studio.com/models/nature/stylized/rocks/stylised_rocks.glb",
+      "r2Key": "models/nature/stylized/rocks/stylised_rocks.glb",
+      "roles": [
+        "home",
+        "event",
+        "sector",
+        "harvestable"
+      ],
+      "families": [
+        "Plain_Rock",
+        "Mossy_Rock",
+        "Snowy_Rock",
+        "Desert_Rock"
+      ]
+    },
+    {
+      "cdn": "https://assets.grudge-studio.com/models/nature/stylized/harvest/rocks_and_foliage_woods.glb",
+      "r2Key": "models/nature/stylized/harvest/rocks_and_foliage_woods.glb",
+      "roles": [
+        "home",
+        "sector",
+        "event",
+        "harvestable",
+        "forest"
+      ],
+      "families": [
+        "Icosphere",
+        "Cube",
+        "grass",
+        "Plane"
+      ]
+    }
+  ],
+  "harvestDefs": [
+    "rock_chunk",
+    "mossy_rock_chunk",
+    "woods_boulder",
+    "woods_grass_bush"
+  ]
+}

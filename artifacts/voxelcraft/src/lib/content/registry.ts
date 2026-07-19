@@ -188,10 +188,11 @@ function registerPlayableTools() {
       combat: {
         damage: t.damage,
         ranged: t.ranged,
+        gun: t.gun,
         ammo: t.ammo,
         harvestFamily: harvest,
       },
-      tags: ["playable", "tool-line"],
+      tags: ["playable", "tool-line", ...(t.gun ? ["gun", "seeker"] : [])],
     });
   }
 }
@@ -587,7 +588,16 @@ export function resolveHeldFromContent(
   else if (PLACEABLE_BLOCK_TYPES[item.id]) placeType = PLACEABLE_BLOCK_TYPES[item.id]!;
 
   const ranged =
-    item.ranged || def?.combat?.ranged || item.id === "crossbow" || false;
+    item.ranged ||
+    def?.combat?.ranged ||
+    item.id === "crossbow" ||
+    item.id === "seeker_gun" ||
+    !!item.gun ||
+    false;
+  const gun =
+    !!item.gun ||
+    item.id === "seeker_gun" ||
+    /seeker|bomb.?gun|missile.?gun/i.test(item.id + item.name);
   const magic = item.magic || def?.combat?.magic || false;
   const damage =
     typeof item.damage === "number"
@@ -619,6 +629,7 @@ export function resolveHeldFromContent(
     count: item.count,
     damage,
     ranged: behavior === "ranged",
+    gun: gun && behavior === "ranged",
     ammo: item.ammo === "arrow" || def?.combat?.ammo === "arrow" ? "arrow" : "bolt",
     magic,
     trap,

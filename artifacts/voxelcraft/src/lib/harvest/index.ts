@@ -7,3 +7,13 @@ export * from "./animation";
 export * from "./world";
 export * from "./twoBoneIk";
 export * from "./debrisPool";
+// Foliage growth shaders live next to harvest (moss on rocks + leaf regrow)
+export {
+  mossGrowthVert,
+  mossGrowthFrag,
+  leafSwayVertFixed,
+  leafSwayFrag,
+  createMossGrowthUniforms,
+  createLeafSwayUniforms,
+  growthBands,
+} from "../foliageGrowthShaders";

@@ -140,6 +140,8 @@ export function intentForIdle(def: HarvestDef): HarvestAnimIntent {
 
 export function intentForRegrow(def: HarvestDef, stage: number): HarvestAnimIntent {
   return {
+    // Regrow phases drive leaf canopy stages (plant_generation_only_leaves)
+    // and moss growth on nearby rocks — see foliageGrowth / foliageGrowthShaders.
     phase: "regrow",
     playerClips: [],
     nodeClips: def.anim.idle?.length ? def.anim.idle : ["Idle", "Grow"],

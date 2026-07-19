@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { resolveClipName, clipCandidates } from "./animRetarget";
 
 /* =====================================================
    CHARACTER ANIMATOR
@@ -7,6 +8,9 @@ import * as THREE from "three";
    can overlay a clamped one-shot action (Attack/Hit/Death/Cast) that fades back
    to the base when it finishes. Built for the rigged "box" humanoid GLB whose
    clips were baked in modelLibrary's animated-character pipeline.
+
+   Clip lookup goes through animRetarget aliases so explorer, box_hero, and
+   Grudge Bip001 packs share one animation library (retarget-friendly names).
 ===================================================== */
 export class CharacterAnimator {
   readonly mixer: THREE.AnimationMixer;
@@ -30,13 +34,18 @@ export class CharacterAnimator {
   }
 
   has(name: string): boolean {
-    return !!this.actions[name];
+    if (this.actions[name]) return true;
+    return resolveClipName(this.actions, name) != null;
   }
 
-  /** Pick the first clip that exists from an ordered candidate list. */
+  /** Pick the first clip that exists from an ordered candidate list (+ aliases). */
   private resolve(names: string[]): string | null {
-    for (const n of names) if (this.actions[n]) return n;
-    return null;
+    return resolveClipName(this.actions, names);
+  }
+
+  /** Expose alias expansion for debug / retarget audits. */
+  static candidatesFor(name: string): string[] {
+    return clipCandidates(name);
   }
 
   /** Crossfade the looping base (locomotion) state. Accepts a single name or an

@@ -1,0 +1,183 @@
+{
+  "generatedAt": "2026-07-17T19:23:26.466Z",
+  "cdnBase": "https://assets.grudge-studio.com",
+  "prefix": "models/islands/world-fleet",
+  "assets": [
+    {
+      "name": "dock_boat",
+      "r2Key": "models/islands/world-fleet/dock_boat.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/dock_boat.glb",
+      "grudgeUuid": "7a4a10ed-f3dc-54be-b17c-f1c374e99abc",
+      "fileSize": 76084,
+      "relative": "dock_boat.glb"
+    },
+    {
+      "name": "event_beach_skirmish",
+      "r2Key": "models/islands/world-fleet/events/event_beach_skirmish.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/events/event_beach_skirmish.glb",
+      "grudgeUuid": "23806999-deea-59fa-a473-a4e567d0a0a4",
+      "fileSize": 3025632,
+      "relative": "events/event_beach_skirmish.glb"
+    },
+    {
+      "name": "event_sky_fort",
+      "r2Key": "models/islands/world-fleet/events/event_sky_fort.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/events/event_sky_fort.glb",
+      "grudgeUuid": "04f85307-31ea-55ee-bcf3-5c475f9035b7",
+      "fileSize": 2502032,
+      "relative": "events/event_sky_fort.glb"
+    },
+    {
+      "name": "reward_tropical_rich",
+      "r2Key": "models/islands/world-fleet/events/reward_tropical_rich.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/events/reward_tropical_rich.glb",
+      "grudgeUuid": "46ce9f4f-443c-5ec6-91c0-acef999d091a",
+      "fileSize": 353596,
+      "relative": "events/reward_tropical_rich.glb"
+    },
+    {
+      "name": "sink_salvage_isle",
+      "r2Key": "models/islands/world-fleet/events/sink_salvage_isle.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/events/sink_salvage_isle.glb",
+      "grudgeUuid": "6f67d4aa-51ce-51f9-bc91-d9f309ed7684",
+      "fileSize": 3150148,
+      "relative": "events/sink_salvage_isle.glb"
+    },
+    {
+      "name": "home_raft",
+      "r2Key": "models/islands/world-fleet/home_raft.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/home_raft.glb",
+      "grudgeUuid": "98c8fa92-6b12-5a4e-9a92-a69563024d1b",
+      "fileSize": 107112,
+      "relative": "home_raft.glb"
+    },
+    {
+      "name": "instance_dungeon_isle",
+      "r2Key": "models/islands/world-fleet/instances/instance_dungeon_isle.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/instances/instance_dungeon_isle.glb",
+      "grudgeUuid": "68e0b814-ce74-584c-ad66-5364893a2697",
+      "fileSize": 5839264,
+      "relative": "instances/instance_dungeon_isle.glb"
+    },
+    {
+      "name": "instance_raft_encounter",
+      "r2Key": "models/islands/world-fleet/instances/instance_raft_encounter.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/instances/instance_raft_encounter.glb",
+      "grudgeUuid": "1e7486bc-b925-573b-aa3d-1d55ee5c445e",
+      "fileSize": 1352040,
+      "relative": "instances/instance_raft_encounter.glb"
+    },
+    {
+      "name": "lobby_docks",
+      "r2Key": "models/islands/world-fleet/lobby/lobby_docks.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/lobby/lobby_docks.glb",
+      "grudgeUuid": "4dafdf0c-ba26-583f-ad8a-16cfd68ef1f8",
+      "fileSize": 1693840,
+      "relative": "lobby/lobby_docks.glb"
+    },
+    {
+      "name": "lobby_hub_island",
+      "r2Key": "models/islands/world-fleet/lobby/lobby_hub_island.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/lobby/lobby_hub_island.glb",
+      "grudgeUuid": "1e879756-5a06-5181-9816-ae4f0b274d52",
+      "fileSize": 3150148,
+      "relative": "lobby/lobby_hub_island.glb"
+    },
+    {
+      "name": "pirate_test_island",
+      "r2Key": "models/islands/world-fleet/pirate_test_island.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/pirate_test_island.glb",
+      "grudgeUuid": "89abe50c-d8e7-5a75-9e05-c96e0bc6fc67",
+      "fileSize": 1303868,
+      "relative": "pirate_test_island.glb"
+    },
+    {
+      "name": "sector_01_home_reef",
+      "r2Key": "models/islands/world-fleet/sectors/sector_01_home_reef.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_01_home_reef.glb",
+      "grudgeUuid": "e84026e3-9892-526a-a1b8-62388cd62f98",
+      "fileSize": 3150148,
+      "relative": "sectors/sector_01_home_reef.glb"
+    },
+    {
+      "name": "sector_02_tropical",
+      "r2Key": "models/islands/world-fleet/sectors/sector_02_tropical.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_02_tropical.glb",
+      "grudgeUuid": "e52f7c9b-6473-524a-834f-d05669628145",
+      "fileSize": 353596,
+      "relative": "sectors/sector_02_tropical.glb"
+    },
+    {
+      "name": "sector_03_lowpoly",
+      "r2Key": "models/islands/world-fleet/sectors/sector_03_lowpoly.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_03_lowpoly.glb",
+      "grudgeUuid": "e969f975-984e-59ce-b799-3234126911e8",
+      "fileSize": 5839264,
+      "relative": "sectors/sector_03_lowpoly.glb"
+    },
+    {
+      "name": "sector_04_docks",
+      "r2Key": "models/islands/world-fleet/sectors/sector_04_docks.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_04_docks.glb",
+      "grudgeUuid": "0f17b44e-1ae7-5909-bcac-2c2099be5ac2",
+      "fileSize": 1693840,
+      "relative": "sectors/sector_04_docks.glb"
+    },
+    {
+      "name": "sector_05_terrain",
+      "r2Key": "models/islands/world-fleet/sectors/sector_05_terrain.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_05_terrain.glb",
+      "grudgeUuid": "4a4ce795-edd2-56c1-89e5-88ea5d1c3c74",
+      "fileSize": 145456,
+      "relative": "sectors/sector_05_terrain.glb"
+    },
+    {
+      "name": "sector_06_beach",
+      "r2Key": "models/islands/world-fleet/sectors/sector_06_beach.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_06_beach.glb",
+      "grudgeUuid": "6733b749-7e2b-526e-a445-f8258a76b25a",
+      "fileSize": 3025632,
+      "relative": "sectors/sector_06_beach.glb"
+    },
+    {
+      "name": "sector_07_village",
+      "r2Key": "models/islands/world-fleet/sectors/sector_07_village.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_07_village.glb",
+      "grudgeUuid": "947e0141-ae58-5aec-bae0-bb599ff78dc8",
+      "fileSize": 1211432,
+      "relative": "sectors/sector_07_village.glb"
+    },
+    {
+      "name": "sector_08_skycastle",
+      "r2Key": "models/islands/world-fleet/sectors/sector_08_skycastle.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_08_skycastle.glb",
+      "grudgeUuid": "87e1af27-af72-544e-bc81-cad836279f43",
+      "fileSize": 2502032,
+      "relative": "sectors/sector_08_skycastle.glb"
+    },
+    {
+      "name": "sector_09_castle_town",
+      "r2Key": "models/islands/world-fleet/sectors/sector_09_castle_town.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/sectors/sector_09_castle_town.glb",
+      "grudgeUuid": "d36c6cf2-7861-5d83-a5f2-497895e627da",
+      "fileSize": 2115668,
+      "relative": "sectors/sector_09_castle_town.glb"
+    },
+    {
+      "name": "tropical_practice_island",
+      "r2Key": "models/islands/world-fleet/tropical_practice_island.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/tropical_practice_island.glb",
+      "grudgeUuid": "6b002049-614c-5929-a843-538334befa12",
+      "fileSize": 531124,
+      "relative": "tropical_practice_island.glb"
+    },
+    {
+      "name": "upgraded_raft",
+      "r2Key": "models/islands/world-fleet/upgraded_raft.glb",
+      "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/upgraded_raft.glb",
+      "grudgeUuid": "eb922902-e6ed-5160-aac0-51fa96a91e90",
+      "fileSize": 43063028,
+      "relative": "upgraded_raft.glb"
+    }
+  ]
+}

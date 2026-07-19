@@ -53,6 +53,11 @@ export interface ModelDef {
    * a broken full-size map or 100× prop.
    */
   displayOnly?: boolean;
+  /** Optional R2 key when binary lives on assets.grudge-studio.com */
+  cdnKey?: string;
+  /** Multi-mesh pack isolation (never place whole pack) */
+  meshName?: string;
+  meshNames?: string[];
 }
 
 /* ---------- CATALOG ---------- */
@@ -119,6 +124,349 @@ export const PROPS: ModelDef[] = [
   // beach / tropical / village
   { key: "palm", kind: "prop", format: "fbx", dir: "props", file: "PalmTree.fbx", targetHeight: 9 },
   { key: "rock4", kind: "prop", format: "fbx", dir: "props", file: "Rock_4.fbx", targetHeight: 3 },
+  // Stylized rock multipack (CDN) — isolate meshName Plain_Rock* / Mossy_Rock*
+  {
+    key: "stylised_rocks",
+    kind: "prop",
+    format: "glb",
+    dir: "models/nature/stylized/rocks",
+    file: "stylised_rocks.glb",
+    targetHeight: 2.5,
+    cdnKey: "models/nature/stylized/rocks/stylised_rocks.glb",
+    meshNames: [
+      "Plain_Rock1", "Plain_Rock2", "Plain_Rock5", "Plain_Rock10", "Plain_Rock16",
+      "Mossy_Rock1", "Mossy_Rock4", "Mossy_Rock8",
+    ],
+  },
+  {
+    key: "70_stylized_rocks",
+    kind: "prop",
+    format: "glb",
+    dir: "models/nature/stylized/rocks",
+    file: "70_stylized_rocks.glb",
+    targetHeight: 0.35,
+    cdnKey: "models/nature/stylized/rocks/70_stylized_rocks.glb",
+    meshNames: Array.from({ length: 24 }, (_, i) => `Object_${i + 2}`),
+  },
+  {
+    key: "rocks_and_foliage_woods",
+    kind: "prop",
+    format: "glb",
+    dir: "models/nature/stylized/harvest",
+    file: "rocks_and_foliage_woods.glb",
+    targetHeight: 1.8,
+    cdnKey: "models/nature/stylized/harvest/rocks_and_foliage_woods.glb",
+    meshNames: [
+      "Icosphere", "Icosphere.001", "Cube.001", "grass", "grass bush", "Plane.012",
+    ],
+  },
+  // Harvest seed aliases → pack isolations
+  { key: "plain_rock", kind: "prop", format: "glb", dir: "models/nature/stylized/rocks", file: "stylised_rocks.glb", targetHeight: 2.2, meshName: "Plain_Rock5", cdnKey: "models/nature/stylized/rocks/stylised_rocks.glb" },
+  { key: "mossy_rock", kind: "prop", format: "glb", dir: "models/nature/stylized/rocks", file: "stylised_rocks.glb", targetHeight: 2.2, meshName: "Mossy_Rock3", cdnKey: "models/nature/stylized/rocks/stylised_rocks.glb" },
+  { key: "woods_boulder", kind: "prop", format: "glb", dir: "models/nature/stylized/harvest", file: "rocks_and_foliage_woods.glb", targetHeight: 1.6, meshName: "Icosphere.002", cdnKey: "models/nature/stylized/harvest/rocks_and_foliage_woods.glb" },
+  { key: "woods_grass_bush", kind: "prop", format: "glb", dir: "models/nature/stylized/harvest", file: "rocks_and_foliage_woods.glb", targetHeight: 0.8, meshName: "grass bush", cdnKey: "models/nature/stylized/harvest/rocks_and_foliage_woods.glb" },
+  // beach sand mounds (decorative shore props)
+  { key: "sand1", kind: "prop", format: "fbx", dir: "props", file: "Sand_1.fbx", targetHeight: 1.2 },
+  { key: "sand2", kind: "prop", format: "fbx", dir: "props", file: "Sand_2.fbx", targetHeight: 0.9 },
+  // cleaned pirate village island shell (trees/camp/pack rocks stripped)
+  {
+    key: "pirate_test_island",
+    kind: "prop",
+    format: "glb",
+    dir: "islands",
+    file: "pirate_test_island.glb",
+    targetHeight: 26,
+  },
+  // tropical practice island (sail target / modular event island)
+  {
+    key: "tropical_practice_island",
+    kind: "prop",
+    format: "glb",
+    dir: "islands",
+    file: "tropical_practice_island.glb",
+    targetHeight: 18,
+  },
+  // Improved fleet shells (sectors / events / beaches)
+  {
+    key: "tropical_island",
+    kind: "prop",
+    format: "glb",
+    dir: "islands/shells",
+    file: "tropical_island.glb",
+    targetHeight: 16,
+    cdnKey: "models/islands/shells/tropical_island.glb",
+  },
+  {
+    key: "low_poly_island",
+    kind: "prop",
+    format: "glb",
+    dir: "islands/shells",
+    file: "low_poly_island.glb",
+    targetHeight: 14,
+    cdnKey: "models/islands/shells/low_poly_island.glb",
+  },
+  {
+    key: "islands_pack",
+    kind: "prop",
+    format: "glb",
+    dir: "islands/shells",
+    file: "islands_pack.glb",
+    targetHeight: 12,
+    cdnKey: "models/islands/shells/islands_pack.glb",
+    meshNames: ["Island 1", "Island 2", "Island 3", "Island 4", "Island 5", "Island 6"],
+  },
+  {
+    key: "chicken_gun_islands",
+    kind: "prop",
+    format: "glb",
+    dir: "islands/shells",
+    file: "chicken_gun_islands.glb",
+    targetHeight: 14,
+    cdnKey: "models/islands/shells/chicken_gun_islands.glb",
+    meshNames: ["island_base", "island_small", "island_tiny", "island_vulcano", "palm", "palm_high"],
+  },
+  {
+    key: "shallowstead_pirate_tavern",
+    kind: "prop",
+    format: "glb",
+    dir: "islands/landmarks",
+    file: "shallowstead_pirate_tavern.glb",
+    targetHeight: 8,
+    cdnKey: "models/islands/landmarks/shallowstead_pirate_tavern.glb",
+  },
+  // Redwood trees 4–8 m (isolate Wood + TreeBranch pairs)
+  {
+    key: "redwood_tree",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/biome",
+    file: "stylised_redwood_trees.glb",
+    targetHeight: 6,
+    cdnKey: "models/nature/stylized/biome/stylised_redwood_trees.glb",
+    meshName: "TreePackDisplayScene_TreeBig001:Wood_0",
+    meshNames: [
+      "TreePackDisplayScene_TreeBig001:Wood_0",
+      "TreePackDisplayScene_TreeBig002:Wood_0",
+      "TreePackDisplayScene_TreeMedium001:Wood_0",
+      "TreePackDisplayScene_TreeSmall001:Wood_0",
+    ],
+  },
+  {
+    key: "green_plant",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "plants_asset_set.glb",
+    targetHeight: 0.9,
+    cdnKey: "models/nature/stylized/harvest/plants_asset_set.glb",
+    meshNames: Array.from({ length: 16 }, (_, i) => `Object_${i + 2}`),
+  },
+  {
+    key: "florida_foliage",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "florida_foliage.glb",
+    targetHeight: 1.2,
+    cdnKey: "models/nature/stylized/harvest/florida_foliage.glb",
+    meshNames: ["fern_3", "fern1_5", "leaves02_7", "palm_plant03_13", "trunk01_10", "trunk03_15"],
+  },
+  {
+    key: "florida_fern",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "florida_foliage.glb",
+    targetHeight: 0.85,
+    cdnKey: "models/nature/stylized/harvest/florida_foliage.glb",
+    meshName: "fern_3",
+  },
+  {
+    key: "florida_palm_plant",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "florida_foliage.glb",
+    targetHeight: 1.4,
+    cdnKey: "models/nature/stylized/harvest/florida_foliage.glb",
+    meshName: "palm_plant03_13",
+  },
+  {
+    key: "leaf_generation",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "plant_generation_only_leaves.glb",
+    targetHeight: 0.6,
+    cdnKey: "models/nature/stylized/harvest/plant_generation_only_leaves.glb",
+    meshNames: Array.from({ length: 24 }, (_, i) => `gwIvy001_mesh_2_${i}`),
+  },
+  // Underwater coral / alien plants
+  {
+    key: "alien_plant",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/underwater",
+    file: "alien_plants_kit.glb",
+    targetHeight: 1.2,
+    cdnKey: "models/nature/stylized/underwater/alien_plants_kit.glb",
+    meshNames: Array.from({ length: 11 }, (_, i) => {
+      const n = String(i + 1).padStart(3, "0");
+      return `Alien Plant_${n}_gameasset`;
+    }),
+  },
+  // Nature pack vol.1 trees
+  {
+    key: "nature_tree_vol1",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/biome",
+    file: "stylized_nature_pack_vol1.glb",
+    targetHeight: 5.5,
+    cdnKey: "models/nature/stylized/biome/stylized_nature_pack_vol1.glb",
+    meshNames: ["Object_2", "Object_3", "Object_4", "Object_5", "Object_6"],
+  },
+  // Faction smeltery / blacksmith yard
+  {
+    key: "smeltery_setup",
+    kind: "prop",
+    format: "glb",
+    dir: "buildings/smeltery",
+    file: "stylized_smeltery_setup.glb",
+    targetHeight: 6,
+    cdnKey: "models/buildings/smeltery/stylized_smeltery_setup.glb",
+  },
+  // Placeable / drape / grow ivy
+  {
+    key: "gameready_ivy",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "gameready_ivy.glb",
+    targetHeight: 2.5,
+    cdnKey: "models/nature/stylized/harvest/gameready_ivy.glb",
+    meshNames: ["IVY_Curve_2", "IvyLeaf_1", "IVY_Curve.001_4", "IvyLeaf.001_3"],
+  },
+  // Mountain scenic (no dungeon)
+  {
+    key: "asiatic_lily",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/stylized/harvest",
+    file: "asiatic_lily.glb",
+    targetHeight: 1.1,
+    cdnKey: "models/nature/stylized/harvest/asiatic_lily.glb",
+    meshNames: ["GFAL01", "GFAL04", "GFAL05"],
+  },
+  // Mountain with cave dungeon entrance
+  {
+    key: "mountain_cave",
+    kind: "prop",
+    format: "glb",
+    dir: "nature/mountain",
+    file: "rock_mountain_with_cave_realistic_85k.glb",
+    targetHeight: 48,
+    cdnKey: "models/nature/mountain/rock_mountain_with_cave_realistic_85k.glb",
+  },
+  // dock raft + boat extracted from pirates village pack (home-island start)
+  {
+    key: "home_raft",
+    kind: "prop",
+    format: "glb",
+    dir: "islands",
+    file: "home_raft.glb",
+    targetHeight: 1.2,
+  },
+  {
+    key: "dock_boat",
+    kind: "prop",
+    format: "glb",
+    dir: "islands",
+    file: "dock_boat.glb",
+    targetHeight: 2.4,
+  },
+  // Viking fisherman house — island town dock + neutral NPC nav
+  {
+    key: "viking_fisherman_house",
+    kind: "prop",
+    format: "glb",
+    dir: "buildings/docks",
+    file: "viking_fisherman_house.glb",
+    targetHeight: 8,
+    cdnKey: "models/buildings/docks/viking_fisherman_house.glb",
+    meshNames: [
+      "DAE_Villages",
+      "pPlane104",
+      "pPlane76",
+      "polySurface1346",
+      "polySurface5508",
+      "pCylinder55",
+    ],
+  },
+  // Elven treehouse — Fabled islands + dark-elf event zones
+  {
+    key: "elven_treehouse",
+    kind: "prop",
+    format: "glb",
+    dir: "buildings/elven",
+    file: "elven_treehouse.glb",
+    targetHeight: 14,
+    cdnKey: "models/buildings/elven/elven_treehouse.glb",
+    meshNames: ["Stairs_and_Treehouse", "Tree"],
+  },
+  // Turtle event (A'Tuin + disc islands) + arena3 combat pad
+  {
+    key: "turtle_event",
+    kind: "prop",
+    format: "glb",
+    dir: "events/turtle",
+    file: "turtle_event.glb",
+    targetHeight: 28,
+    cdnKey: "models/events/turtle/turtle_event.glb",
+    meshNames: [
+      "ATuin.005_Turtle_0",
+      "RootTurtle_0250",
+      "OnlyFlatWorld1_World_0",
+      "OnlyFlatWorld1_Water_0",
+      "Discworld",
+    ],
+  },
+  {
+    key: "arena3",
+    kind: "prop",
+    format: "glb",
+    dir: "events/arena",
+    file: "arena3.glb",
+    targetHeight: 12,
+    cdnKey: "models/events/arena/arena3.glb",
+  },
+  // QuickCraft full upgrade visual (sails + structure; engine attaches chest/cannon modules)
+  {
+    key: "upgraded_raft",
+    kind: "prop",
+    format: "glb",
+    dir: "islands",
+    file: "upgraded_raft.glb",
+    targetHeight: 3.2,
+  },
+  // --- World fleet: 9 sectors / lobby / events / instances (process-world-fleet) ---
+  { key: "sector_01_home_reef", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_01_home_reef.glb", targetHeight: 14 },
+  { key: "sector_02_tropical", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_02_tropical.glb", targetHeight: 16 },
+  { key: "sector_03_lowpoly", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_03_lowpoly.glb", targetHeight: 18 },
+  { key: "sector_04_docks", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_04_docks.glb", targetHeight: 8 },
+  { key: "sector_05_terrain", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_05_terrain.glb", targetHeight: 10 },
+  { key: "sector_06_beach", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_06_beach.glb", targetHeight: 12 },
+  { key: "sector_07_village", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_07_village.glb", targetHeight: 16 },
+  { key: "sector_08_skycastle", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_08_skycastle.glb", targetHeight: 22 },
+  { key: "sector_09_castle_town", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_09_castle_town.glb", targetHeight: 20 },
+  { key: "lobby_hub_island", kind: "prop", format: "glb", dir: "islands/lobby", file: "lobby_hub_island.glb", targetHeight: 14 },
+  { key: "lobby_docks", kind: "prop", format: "glb", dir: "islands/lobby", file: "lobby_docks.glb", targetHeight: 6 },
+  { key: "event_beach_skirmish", kind: "prop", format: "glb", dir: "islands/events", file: "event_beach_skirmish.glb", targetHeight: 12 },
+  { key: "event_sky_fort", kind: "prop", format: "glb", dir: "islands/events", file: "event_sky_fort.glb", targetHeight: 22 },
+  { key: "reward_tropical_rich", kind: "prop", format: "glb", dir: "islands/events", file: "reward_tropical_rich.glb", targetHeight: 16 },
+  { key: "sink_salvage_isle", kind: "prop", format: "glb", dir: "islands/events", file: "sink_salvage_isle.glb", targetHeight: 12 },
+  { key: "instance_dungeon_isle", kind: "prop", format: "glb", dir: "islands/instances", file: "instance_dungeon_isle.glb", targetHeight: 18 },
+  { key: "instance_raft_encounter", kind: "prop", format: "glb", dir: "islands/instances", file: "instance_raft_encounter.glb", targetHeight: 4 },
   { key: "building", kind: "prop", format: "fbx", dir: "props", file: "Building_1.fbx", targetHeight: 7, structure: { footprint: { w: 7, d: 7 }, door: { side: "-z", offset: 0 } } },
   { key: "bridge", kind: "prop", format: "fbx", dir: "props", file: "Bridge_2.fbx", targetHeight: 3 },
   // classic Minecraft-style chest GLB (rigged lid; replaces the old Chest.fbx
@@ -164,6 +512,24 @@ export const PROPS: ModelDef[] = [
   { key: "dwarven_minecart", kind: "prop", format: "glb", dir: "stations", file: "dwarven_minecart.glb", targetHeight: 1.6 },
   { key: "campfire", kind: "prop", format: "glb", dir: "stations", file: "campfire.glb", targetHeight: 0.8 },
   { key: "torch", kind: "prop", format: "glb", dir: "stations", file: "torch.glb", targetHeight: 1.2 },
+  // Advanced voxel workbench (Minecraft-style GLB) — craft / timed jobs / RMB menu
+  {
+    key: "workbench_advanced",
+    kind: "prop",
+    format: "glb",
+    dir: "stations",
+    file: "workbench_advanced.glb",
+    targetHeight: 1.1,
+  },
+  // alias used by interact / job systems
+  {
+    key: "workbench",
+    kind: "prop",
+    format: "glb",
+    dir: "stations",
+    file: "workbench_advanced.glb",
+    targetHeight: 1.1,
+  },
   // onboarded hero structures — editor-placeable landmark builds
   // footprints below were measured offline from each GLB's bounds (scaled by
   // targetHeight / bboxHeight) and rounded up to whole voxels; door sides are

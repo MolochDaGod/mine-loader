@@ -1,0 +1,52 @@
+[
+  {
+    "id": "models_islands_world-fleet_instances_instance_dungeon_isle_glb",
+    "grudgeUuid": "68e0b814-ce74-584c-ad66-5364893a2697",
+    "name": "instance_dungeon_isle",
+    "r2Key": "models/islands/world-fleet/instances/instance_dungeon_isle.glb",
+    "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/instances/instance_dungeon_isle.glb",
+    "category": "environment",
+    "boneMap": null,
+    "animationPacks": null,
+    "fileSize": 5839264,
+    "metadata": {
+      "version": 1,
+      "sourceSet": "islands",
+      "format": "glb",
+      "mimeType": "model/gltf-binary",
+      "sourceHash": "0ad3d54274304918aab73dcfedc45298",
+      "sourcePath": "models/islands/world-fleet/instances/instance_dungeon_isle.glb",
+      "scaleProfile": "world_static",
+      "baselineHumanMeters": 2,
+      "recommendedTargetMeters": null,
+      "attachmentProfile": null,
+      "supportedSkeletons": null,
+      "weaponType": null
+    }
+  },
+  {
+    "id": "models_islands_world-fleet_instances_instance_raft_encounter_glb",
+    "grudgeUuid": "1e7486bc-b925-573b-aa3d-1d55ee5c445e",
+    "name": "instance_raft_encounter",
+    "r2Key": "models/islands/world-fleet/instances/instance_raft_encounter.glb",
+    "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/instances/instance_raft_encounter.glb",
+    "category": "environment",
+    "boneMap": null,
+    "animationPacks": null,
+    "fileSize": 1352040,
+    "metadata": {
+      "version": 1,
+      "sourceSet": "islands",
+      "format": "glb",
+      "mimeType": "model/gltf-binary",
+      "sourceHash": "98bd7b05ae481568e92dba8e30bc558a",
+      "sourcePath": "models/islands/world-fleet/instances/instance_raft_encounter.glb",
+      "scaleProfile": "world_static",
+      "baselineHumanMeters": 2,
+      "recommendedTargetMeters": null,
+      "attachmentProfile": null,
+      "supportedSkeletons": null,
+      "weaponType": null
+    }
+  }
+]

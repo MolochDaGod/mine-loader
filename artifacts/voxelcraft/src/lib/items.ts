@@ -34,6 +34,19 @@ export const TOOL_ITEMS: InventoryItem[] = [
   // the engine (model key "crossbow", no asset file — the 🏹 emoji is the
   // inventory icon). Equipping it shows the precise reticle and fires bolts.
   { id: "crossbow", name: "Crossbow", emoji: "🏹", count: 1, model: "crossbow", ranged: true, ammo: "bolt" },
+  // Seeker bomb gun — projectilebomb.glb from the barrel (seeker + charged beam).
+  {
+    id: "seeker_gun",
+    name: "Seeker Bomb Gun",
+    emoji: "🔫",
+    count: 1,
+    model: "crossbow",
+    ranged: true,
+    gun: true,
+    ammo: "bolt",
+    damage: 4,
+    kind: "weapon",
+  },
 ];
 
 const tool = (id: string) => TOOL_ITEMS.find((t) => t.id === id)!;

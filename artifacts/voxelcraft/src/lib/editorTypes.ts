@@ -157,6 +157,12 @@ export interface ArenaSpec {
   floorBlock?: string;
   /** Perimeter-wall + pillar block override. Default "brickGrey". */
   wallBlock?: string;
+  /** Dense Three.js grass field over the interior meadow (island test maps). */
+  grassField?: boolean;
+  /** Optional meadow center for grass scatter (defaults to arena center). */
+  grassCenter?: { x: number; z: number };
+  /** Half-extent of grass scatter box (defaults ~30% of chunk). */
+  grassHalfExtents?: { x: number; z: number };
   /** Unbreakable cover columns: square pillars (half-extent r) rising `height`
    *  blocks above the floor — line-of-sight blockers + kiting cover for boss
    *  fights. */

@@ -51,6 +51,14 @@ const SECTIONS: Section[] = [
       { keys: "LMB + block", label: "Place held block (consumes 1)" },
       { keys: "LMB + pick", label: "Mine stone / ores → bag" },
       { keys: "LMB + shovel / fist", label: "Dig dirt / sand / grass" },
+      {
+        keys: "RMB (Harvest mode)",
+        label: "Asset menu: open chest, deck, jobs, auto-harvest units",
+      },
+      {
+        keys: "RMB (Combat mode)",
+        label: "Aim / ADS with ranged weapons",
+      },
       { keys: "LMB + axe", label: "Chop logs" },
       { keys: "LMB + sword", label: "Melee attack (stamina)" },
       { keys: "Right-click", label: "Aim down sights (zoom) — hold" },

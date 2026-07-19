@@ -1,0 +1,103 @@
+.ix-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 210px;
+  max-width: 280px;
+  max-height: min(70vh, 420px);
+  overflow-y: auto;
+  padding: 6px 0 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  background: linear-gradient(165deg, rgba(18, 22, 28, 0.96), rgba(10, 14, 18, 0.98));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  font-family: ui-monospace, "Cascadia Code", monospace;
+  color: #e8e4d8;
+  pointer-events: auto;
+}
+
+.ix-menu__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 4px;
+}
+
+.ix-menu__kind {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #c9a227;
+  opacity: 0.9;
+}
+
+.ix-menu__title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f5f0e4;
+}
+
+.ix-menu__section {
+  padding: 2px 0;
+}
+
+.ix-menu__group {
+  padding: 6px 12px 2px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(200, 190, 160, 0.55);
+}
+
+.ix-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.ix-menu__item:hover:not(:disabled) {
+  background: rgba(201, 162, 39, 0.16);
+}
+
+.ix-menu__item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ix-menu__emoji {
+  width: 1.25rem;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.ix-menu__cancel {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 6px 8px 4px;
+  padding: 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.25);
+  color: rgba(230, 220, 200, 0.7);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.ix-menu__cancel:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.22);
+}

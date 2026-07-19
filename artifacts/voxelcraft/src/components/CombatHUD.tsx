@@ -1,6 +1,5 @@
 import type { CombatState, SpellId } from "@/lib/voxelEngine";
 import { GameIcon } from "@/components/GameIcon";
-import { MMO } from "@/lib/mmoUi";
 
 /** Spell-bar display order + presentation (keys shown are the defaults; the
  *  actions themselves are rebindable in Controls, like F Parry / Q Dodge). */
@@ -17,6 +16,8 @@ const SPELL_META: { id: SpellId; icon: string; name: string; key: string }[] = [
  * health bar (with stage), a hurt-flash vignette, and the death/respawn screen.
  * Driven entirely by the engine's throttled onCombat snapshot. Hearts/health
  * stay in the existing HUD (fed from the same snapshot via useGame).
+ *
+ * Ally frames (right rail) show F1–F3 quick keys for party commands.
  */
 export function CombatHUD({ combat }: { combat: CombatState | null }) {
   if (!combat || !combat.active) return null;
@@ -29,6 +30,7 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
   );
   const usesArrows = combat.ammoKind === "arrow";
   const shots = usesArrows ? combat.arrows : combat.ammo;
+  const gunChargePct = Math.round((combat.gunCharge ?? 0) * 100);
 
   const ROLE_META: Record<
     string,
@@ -63,6 +65,11 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
                 Enraged
               </span>
             )}
+            {!combat.bossFightActive && (
+              <span className="rounded bg-emerald-700/90 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-white shadow">
+                Team holding
+              </span>
+            )}
           </div>
           <div className="relative h-4 w-full overflow-hidden rounded-sm border-2 border-black/70 bg-black/60">
             <div
@@ -73,49 +80,62 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
         </div>
       )}
 
-      {/* party / team widget — compact ally roster with role + health */}
+      {/* party / ally frames with quick keys (F1–F3) */}
       {combat.allies.length > 0 && (
-        <div className="pointer-events-none absolute right-4 top-24 z-20 flex w-44 flex-col gap-1.5">
-          <div className="font-mono text-[10px] font-black uppercase tracking-widest text-white/70 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
-            Party
+        <div className="pointer-events-none absolute right-3 top-20 z-20 flex w-52 flex-col gap-2">
+          <div className="flex items-center justify-between font-mono text-[10px] font-black uppercase tracking-widest text-white/75 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+            <span>Allies</span>
+            <span className="text-white/45">
+              {combat.bossFightActive ? "Engage" : "Hold rear"}
+            </span>
           </div>
           {combat.allies.map((a, i) => {
             const meta = ROLE_META[a.role] ?? ROLE_META.melee;
-            const pct = Math.max(
-              0,
-              Math.min(100, (a.hp / a.maxHp) * 100),
-            );
+            const pct = Math.max(0, Math.min(100, (a.hp / a.maxHp) * 100));
+            const key = a.quickKey || `F${a.slot || i + 1}`;
             return (
               <div
                 key={i}
-                className={`rounded-sm border border-black/60 bg-black/55 px-2 py-1 ${
+                className={`relative overflow-hidden rounded-md border-2 border-black/70 bg-gradient-to-b from-black/70 to-black/50 px-2 py-1.5 shadow-lg ${
                   a.dead ? "opacity-40 grayscale" : ""
                 }`}
               >
-                <div className="flex items-center justify-between font-mono text-[10px] font-bold text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
-                  <span className="flex items-center gap-1 truncate">
-                    <span>{meta.icon}</span>
-                    <span className="truncate">{a.name}</span>
+                <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(255,255,255,0.08),transparent_55%)]" />
+                <div className="relative flex items-center gap-2">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-white/20 bg-black/50 text-lg shadow-inner">
+                    {meta.icon}
                   </span>
-                  <span className="text-white/60">
-                    {a.dead ? "DOWN" : `${a.hp}/${a.maxHp}`}
-                  </span>
-                </div>
-                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-sm border border-black/50 bg-black/50">
-                  <div
-                    className={`h-full bg-gradient-to-r ${meta.color} transition-all duration-200`}
-                    style={{ width: `${a.dead ? 0 : pct}%` }}
-                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 font-mono text-[11px] font-bold text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+                      <span className="truncate">{a.name}</span>
+                      <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-cyan-200">
+                        {key}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono text-white/55">
+                      <span>{meta.label}</span>
+                      <span>{a.dead ? "DOWN" : `${a.hp}/${a.maxHp}`}</span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-sm border border-black/50 bg-black/60">
+                      <div
+                        className={`h-full bg-gradient-to-r ${meta.color} transition-all duration-200`}
+                        style={{ width: `${a.dead ? 0 : pct}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             );
           })}
+          <div className="font-mono text-[9px] text-white/45 drop-shadow">
+            Press F1–F3 to command · starts the fight if holding
+          </div>
         </div>
       )}
 
       {/* readiness pips — stamina lives on PlayModeHud (part_3 harvest/combat) */}
       <div className="pointer-events-none absolute bottom-[9.5rem] left-1/2 z-20 w-full max-w-xl -translate-x-1/2 px-4">
-        <div className="mt-1 flex items-center justify-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
           <span>STAMINA</span>
           <span
             className={`rounded px-1.5 py-0.5 ${
@@ -153,12 +173,12 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
               }`}
             >
               {shots <= 0 ? (
-                usesArrows ? "OUT OF ARROWS" : "OUT OF BOLTS"
+                usesArrows ? "OUT OF ARROWS" : combat.gun ? "OUT OF ROUNDS" : "OUT OF BOLTS"
               ) : (
                 <span className="flex items-center gap-1">
                   <GameIcon
                     name="projectile-launcher"
-                    fallback={usesArrows ? "🏹" : "➳"}
+                    fallback={combat.gun ? "🔫" : usesArrows ? "🏹" : "➳"}
                     size={14}
                   />
                   {shots}
@@ -167,12 +187,26 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
               )}
             </span>
           )}
+          {combat.gun && gunChargePct > 0 && (
+            <span className="rounded bg-violet-600/85 px-1.5 py-0.5 text-white">
+              CHARGE {gunChargePct}%
+              {gunChargePct >= 100 ? " · release BEAM" : ""}
+            </span>
+          )}
           {combat.barrier > 0 && (
             <span className="flex items-center gap-1 rounded bg-indigo-500/80 px-1.5 py-0.5 text-white">
               🔮 {Math.ceil(combat.barrier)}
             </span>
           )}
         </div>
+        {combat.gun && (
+          <div className="mx-auto mt-1 h-1.5 max-w-xs overflow-hidden rounded-sm border border-black/50 bg-black/50">
+            <div
+              className="h-full bg-gradient-to-r from-cyan-500 via-violet-500 to-fuchsia-400 transition-all duration-75"
+              style={{ width: `${gunChargePct}%` }}
+            />
+          </div>
+        )}
       </div>
 
       {/* mage kit — mana bar + spell bar, shown while a magic weapon is held */}

@@ -19,3 +19,9 @@ artifacts/**/.tsbuildinfo
 
 Thumbs.db
 **/Thumbs.db
+
+# Oversize island shells — load from R2/CDN (cdnKey) instead of git
+artifacts/voxelcraft/public/assets/islands/upgraded_raft.glb
+# Local scratch / non-SPA roots
+/public/
+/shared/

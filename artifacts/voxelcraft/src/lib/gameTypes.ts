@@ -55,6 +55,11 @@ export interface InventoryItem {
   /** ranged weapon: which consumable it fires ("bolt" for crossbows, "arrow"
    *  for bows). Defaults to "bolt" when absent so legacy saves keep working. */
   ammo?: AmmoKind;
+  /**
+   * Seeker-bomb gun (projectilebomb.glb): barrel seeker taps + 1s charged beams.
+   * Still counts as ranged for ADS / ammo HUD when ammo is set.
+   */
+  gun?: boolean;
   /** magic weapon (staff/wand): holding it enables the spell bar (fireball,
    *  blizzard, heal, barrier, push) powered by mana */
   magic?: boolean;

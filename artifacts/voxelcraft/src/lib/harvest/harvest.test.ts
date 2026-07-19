@@ -96,7 +96,18 @@ describe("harvest defs + layers", () => {
 
   it("block map covers terrain", () => {
     expect(BLOCK_TO_HARVEST.log).toBe("oak_tree");
-    expect(BLOCK_TO_HARVEST.stone).toBe("stone_node");
+    expect(BLOCK_TO_HARVEST.stone).toBe("rock_chunk");
+  });
+
+  it("beach harvest defs resolve palm + rock chunk", () => {
+    const palm = getHarvestDef("palm_tree");
+    const rock = getHarvestDef("rock_chunk");
+    expect(palm?.modelKey).toBe("palm");
+    expect(rock?.modelKey).toBe("plain_rock");
+    expect(rock?.packKey).toBe("stylised_rocks");
+    expect(rock?.meshName).toMatch(/Plain_Rock/);
+    expect(palm?.zones).toContain("beach");
+    expect(rock?.requiredTool).toBe("pickaxe");
   });
 
   it("tool hit mask includes harvestables", () => {
