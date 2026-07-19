@@ -17,6 +17,10 @@ import { CombatHUD } from "@/components/CombatHUD";
 import { CharacterCard } from "@/components/mmo/CharacterCard";
 import { SkillTreePanel } from "@/components/mmo/SkillTreePanel";
 import { MmoTheme } from "@/components/mmo/MmoChrome";
+import {
+  NexusMainPanel,
+  useNexusMainPanelHotkeys,
+} from "@/components/mmo/NexusMainPanel";
 import { MMO } from "@/lib/mmoUi";
 import { GameIcon } from "@/components/GameIcon";
 import { CoopPanel } from "@/components/CoopPanel";
@@ -179,6 +183,8 @@ export default function Game() {
   const canvasRef = useRef<VoxelCanvasHandle>(null);
   const [tab, setTab] = useState<Tab>("world");
   const [panelOpen, setPanelOpen] = useState(true);
+  const [mainPanelOpen, setMainPanelOpen] = useState(false);
+  useNexusMainPanelHotkeys(mainPanelOpen, setMainPanelOpen);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState({ pct: 0, msg: "INITIALIZING..." });
 
@@ -1234,6 +1240,18 @@ export default function Game() {
       {mode === "play" && <PlayModeHud combat={combat} />}
       {/* Boss / hurt / spell overlay keeps sitting above the part_3 chrome */}
       {mode === "play" && <CombatHUD combat={combat} />}
+      {/* Attached character MainPanel (C) — arena / boss / survival production */}
+      <NexusMainPanel
+        open={mainPanelOpen}
+        onClose={() => setMainPanelOpen(false)}
+        contextLabel={
+          mode === "play"
+            ? combat?.boss
+              ? "Boss Fight"
+              : "Survival · Arena"
+            : "Nexus"
+        }
+      />
 
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (
