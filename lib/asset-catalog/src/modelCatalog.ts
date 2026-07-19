@@ -322,6 +322,15 @@ export const PROPS: ModelDef[] = [
   { key: "tome", kind: "prop", format: "glb", dir: "tvs/props", file: "tome.glb", targetHeight: 0.6 },
   { key: "knights_arrow", kind: "prop", format: "glb", dir: "tvs/props", file: "knights_arrow.glb", targetHeight: 0.19 },
   { key: "ranger_arrow", kind: "prop", format: "glb", dir: "tvs/props", file: "ranger_arrow.glb", targetHeight: 0.19 },
+  /** Fallen Kings Horn — survival portal relic (Codex item + world prop). */
+  {
+    key: "the_fallen_kings_horn",
+    kind: "prop",
+    format: "glb",
+    dir: "props",
+    file: "the_fallen_kings_horn.glb",
+    targetHeight: 0.85,
+  },
 ];
 
 /* Animated GLB animals (skeletal; carry Walk/Idle/Run/... clips). Placed as

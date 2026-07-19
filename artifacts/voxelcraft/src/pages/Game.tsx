@@ -43,6 +43,23 @@ import {
   type LootStack,
 } from "@/lib/items";
 import { resolveHeldFromContent } from "@/lib/content";
+import {
+  FALLEN_KINGS_HORN_ID,
+  FALLEN_KINGS_HORN_ITEM,
+  FALLEN_KINGS_PORTAL_AOE,
+  activateHorn,
+  buildFallenKingBossArena,
+  buildRealmChunk,
+  completeBossRun,
+  failBossRun,
+  isFallenKingsHorn,
+  loadProgress,
+  markBossSlain,
+  recordHornFound,
+  saveProgress,
+  entitiesInAoe,
+} from "@/lib/fallenKingsHorn";
+import { cloneScene } from "@/lib/editorTypes";
 import type { HarvestSwingResult } from "@/lib/harvest";
 import { Crosshair } from "@/components/Crosshair";
 import {
@@ -223,6 +240,10 @@ export default function Game() {
     if (h !== lastHealthRef.current) {
       lastHealthRef.current = h;
       setPlayer((p) => ({ ...p, health: Math.max(0, Math.min(p.maxHealth, h)) }));
+      // Death during Fallen Kings boss run → return home, portal stays pending
+      if (h <= 0 && loadProgress().activeRun) {
+        returnFromBossRun(false);
+      }
     }
     if (s.active) {
       const a = Math.max(0, Math.round(s.ammo));
@@ -480,6 +501,9 @@ export default function Game() {
       }
       return next;
     });
+    if (loot.some((l) => l.id === FALLEN_KINGS_HORN_ID)) {
+      saveProgress(recordHornFound(loadProgress()));
+    }
     const bolts = loot
       .filter((l) => l.id === BOLT_ITEM_ID)
       .reduce((n, l) => n + l.count, 0);
@@ -502,6 +526,13 @@ export default function Game() {
     // the inventory fold above; see applyMissionUpdates)
     for (const stack of loot) {
       fireMissionEvent({ type: "collect", itemId: stack.id, count: stack.count });
+    }
+    // After Fallen King is slain, chest loot seals the portal link home
+    const run = loadProgress().activeRun;
+    if (run?.bossSlain && loot.length > 0) {
+      setTimeout(() => {
+        if (loadProgress().activeRun?.bossSlain) returnFromBossRun(true);
+      }, 600);
     }
   };
 
@@ -670,10 +701,165 @@ export default function Game() {
     setInventory((inv) => removeItem(inv, itemId, 1));
   };
 
+  /** Load a WorldFile mid-play (boss arena / new realm). */
+  const loadWorldFileLive = (file: {
+    world: { seed: number; chunkIdx: number; tod: number };
+    scene: import("@/lib/editorTypes").SceneDoc;
+    name?: string;
+  }) => {
+    const eng = canvasRef.current?.engine;
+    flushWorld(
+      {
+        seed: file.world.seed,
+        chunkIdx: file.world.chunkIdx,
+        tod: file.world.tod,
+        name: file.name ?? world.name,
+        biome: world.biome,
+      },
+      file.scene,
+    );
+    if (!eng) return;
+    setLoading(true);
+    setProgress({ pct: 0, msg: "OPENING PORTAL..." });
+    eng.cfg.chunkIdx = file.world.chunkIdx;
+    eng
+      .generate(file.world.seed)
+      .then(() => {
+        const sp = file.scene.spawn;
+        if (sp) {
+          eng.restorePlayerTransform({
+            x: sp.x,
+            y: sp.y,
+            z: sp.z,
+            yaw: 0,
+            pitch: 0,
+          });
+        }
+        eng.setTimeOfDay(file.world.tod);
+      })
+      .catch(() => setLoading(false));
+  };
+
+  const returnFromBossRun = (won: boolean) => {
+    const prog = loadProgress();
+    const run = prog.activeRun;
+    if (!run) return;
+    if (won) {
+      const done = completeBossRun(prog);
+      if (!done) return;
+      saveProgress(done.progress);
+      const portal = done.progress.portals.find((p) => p.id === run.portalId);
+      flushWorld(
+        {
+          seed: run.returnSeed,
+          chunkIdx: run.returnChunkIdx,
+          tod: run.returnTod,
+        },
+        run.returnScene,
+      );
+      const eng = canvasRef.current?.engine;
+      if (eng) {
+        setLoading(true);
+        setProgress({ pct: 0, msg: "RETURNING HOME..." });
+        eng.cfg.chunkIdx = run.returnChunkIdx;
+        eng.generate(run.returnSeed).then(() => {
+          eng.restorePlayerTransform({
+            x: run.returnPos.x,
+            y: run.returnPos.y,
+            z: run.returnPos.z,
+            yaw: 0,
+            pitch: 0,
+          });
+          const realmFile = buildRealmChunk({
+            realmIndex: done.newRealmIndex,
+            seed: done.linkedSeed,
+            chunkIdx: done.linkedChunkIdx,
+            returnPortalPos: portal?.pos,
+          });
+          showToast(
+            `📯 Portal linked · Realm ${done.newRealmIndex} opens — one Horn waits ahead.`,
+          );
+          setTimeout(() => loadWorldFileLive(realmFile), 800);
+        });
+      }
+    } else {
+      saveProgress(failBossRun(prog));
+      flushWorld(
+        {
+          seed: run.returnSeed,
+          chunkIdx: run.returnChunkIdx,
+          tod: run.returnTod,
+        },
+        run.returnScene,
+      );
+      const eng = canvasRef.current?.engine;
+      if (eng) {
+        setLoading(true);
+        setProgress({ pct: 0, msg: "FLEEING THE ARENA..." });
+        eng.cfg.chunkIdx = run.returnChunkIdx;
+        eng.generate(run.returnSeed).then(() => {
+          eng.restorePlayerTransform({
+            x: run.returnPos.x,
+            y: run.returnPos.y,
+            z: run.returnPos.z,
+            yaw: 0,
+            pitch: 0,
+          });
+          showToast("💀 Defeated — portal still waits for another try.");
+        });
+      }
+    }
+  };
+
   // A held consumable/throwable was used (eaten, drunk, or thrown) — consume
   // one from the inventory (same contract as onTrapPlaced).
+  // Fallen Kings Horn: one-time portal blast → boss arena (AOE radius).
   const onItemUsed = (itemId: string) => {
     setInventory((inv) => removeItem(inv, itemId, 1));
+    if (!isFallenKingsHorn(itemId)) return;
+
+    const eng = canvasRef.current?.engine;
+    const st = eng?.getLocalPlayerState?.();
+    const pos = st
+      ? { x: st.x, y: st.y, z: st.z }
+      : { x: player.pos.x, y: player.pos.y, z: player.pos.z };
+
+    // Solo always hits self; co-op local client always teleports (peers would
+    // need a host world-share of the arena — toast notes AOE radius).
+    const hit = entitiesInAoe(pos, FALLEN_KINGS_PORTAL_AOE, [
+      { id: "local", pos },
+    ]);
+    const prog = loadProgress();
+    const { progress, portal } = activateHorn({
+      progress: prog,
+      pos,
+      realmIndex: prog.realmIndex,
+      returnSeed: world.seed,
+      returnChunkIdx: world.chunkIdx,
+      returnTod: world.tod,
+      returnScene: cloneScene(scene),
+    });
+    const nextScene = cloneScene(scene);
+    nextScene.props = [
+      ...(nextScene.props ?? []),
+      {
+        id: portal.id,
+        kind: "prop",
+        model: FALLEN_KINGS_HORN_ITEM.model!,
+        pos: { ...portal.pos },
+        yaw: 0,
+        scale: 1.4,
+      },
+    ];
+    if (progress.activeRun) progress.activeRun.returnScene = nextScene;
+    saveProgress(progress);
+    flushScene(nextScene);
+
+    showToast(
+      `📯 Horn sounds — ${hit.length} in AOE (${FALLEN_KINGS_PORTAL_AOE}m) pulled to the Fallen King!`,
+    );
+    const arena = buildFallenKingBossArena(Date.now() % 1_000_000);
+    loadWorldFileLive(arena);
   };
 
   // Push the player's custom control scheme into the engine so its Play-mode
@@ -859,13 +1045,17 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
-        onFoeKilled={(kill) =>
+        onFoeKilled={(kill) => {
           fireMissionEvent({
             type: "kill",
             customId: kill.customId,
             isBoss: kill.isBoss,
-          })
-        }
+          });
+          if (kill.isBoss && loadProgress().activeRun) {
+            saveProgress(markBossSlain(loadProgress()));
+            showToast("👑 Fallen King defeated — open the chest to seal the portal link.");
+          }
+        }}
         onReachTarget={(missionId) => fireMissionEvent({ type: "reach", missionId })}
         onBlockEdit={(e) => {
           coop.relayBlock(e);

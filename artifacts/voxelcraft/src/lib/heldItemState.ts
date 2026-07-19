@@ -37,6 +37,11 @@ export interface ThrowSpec {
 export interface ConsumeSpec {
   heal: number;
   mana: number;
+  /**
+   * Special relic use (e.g. Fallen Kings Horn). Engine still fires onItemUsed;
+   * React intercepts by item id / this flag — no heal applied when portal is set.
+   */
+  portal?: "fallen_kings_horn";
 }
 
 /** The fully-resolved held-item state the engine consumes. */
@@ -138,6 +143,7 @@ export const SMART_HELD_MODEL: Record<string, string> = {
   bread: "food_bread_loaf",
   health_potion: "potion_red",
   mana_potion: "potion_blue",
+  fallen_kings_horn: "the_fallen_kings_horn",
 };
 
 /** Consumables by id: heal/mana restored on use. Food heals a little;
@@ -148,6 +154,8 @@ export const SMART_CONSUME: Record<string, ConsumeSpec> = {
   bread: { heal: 25, mana: 0 },
   health_potion: { heal: 60, mana: 0 },
   mana_potion: { heal: 0, mana: 60 },
+  /** One-time portal opener — no heal; Game.tsx runs the realm loop. */
+  fallen_kings_horn: { heal: 0, mana: 0, portal: "fallen_kings_horn" },
 };
 
 /** Throwables by id. The thrown projectile reuses the held hand mesh. */

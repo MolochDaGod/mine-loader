@@ -19,6 +19,7 @@ import {
   type WorldFile,
   type WorldFileParams,
 } from "./worldShare";
+import { buildFallenKingBossArena } from "./fallenKingsHorn";
 
 /**
  * Pre-made bounded "arena" maps: hand-authored, self-contained worlds the
@@ -399,5 +400,13 @@ export const MAP_TEMPLATES: MapTemplate[] = [
       "A walled boss arena with cover columns and a three-stage boss — The Hollow Knight — plus two adds. Bring friends: gang up, kite around the pillars, dodge the ground-slam.",
     size: "Boss · 96",
     build: buildHollowArena,
+  },
+  {
+    id: "fallen-king-arena",
+    name: "Fallen King Arena",
+    blurb:
+      "Boss trial opened by the Fallen Kings Horn. Defeat the King, open the chest, and the survival portal links to a new land chunk.",
+    size: "Boss · Horn",
+    build: () => buildFallenKingBossArena(9001),
   },
 ];

@@ -1,5 +1,11 @@
 import type { AmmoKind, CosmeticSlot, InventoryItem, ItemKind } from "./gameTypes";
 import { blockMeta } from "./blockCatalogMeta";
+import {
+  FALLEN_KINGS_HORN_ID,
+  FALLEN_KINGS_HORN_ITEM,
+  hornChestChance,
+  loadProgress,
+} from "./fallenKingsHorn";
 
 /** Fixed hotbar length (keys 1–9). Declared early so inventory helpers can use it. */
 export const HOTBAR_SIZE = 9;
@@ -489,6 +495,15 @@ const DUNGEON_LOOT: LootDef[] = [
   { id: "health_potion", name: "Health Potion", emoji: "🧪", min: 1, max: 2 },
   { id: "mana_potion", name: "Mana Potion", emoji: "🔮", min: 1, max: 2 },
   { id: "bomb", name: "Throwing Bomb", emoji: "💣", min: 1, max: 2 },
+  // Survival realm key — rare dungeon drop of the Fallen Kings Horn
+  {
+    id: FALLEN_KINGS_HORN_ID,
+    name: FALLEN_KINGS_HORN_ITEM.name,
+    emoji: FALLEN_KINGS_HORN_ITEM.emoji,
+    min: 1,
+    max: 1,
+    model: FALLEN_KINGS_HORN_ITEM.model,
+  },
 ];
 
 // Blueprint drops teach a locked grid-crafting recipe instead of stacking in
@@ -630,7 +645,7 @@ export function blockMineHits(blockType: string): number {
 /** Roll the contents of a chest. Dungeon chests yield more bolts, more stacks,
  *  and a chance at a rarer tool than ordinary village chests. Always returns at
  *  least one stack so opening a chest is never empty. */
-export function rollChestLoot(dungeon: boolean): LootStack[] {
+export function rollChestLoot(dungeon: boolean, opts?: { guaranteeHorn?: boolean }): LootStack[] {
   const loot: LootStack[] = [];
   // Bolts are the headline reward and the second way to restock ammo.
   const bolts = dungeon ? randInt(10, 18) : randInt(4, 9);
@@ -650,6 +665,23 @@ export function rollChestLoot(dungeon: boolean): LootStack[] {
       emoji: "📜",
       count: 1,
     });
+  }
+  // Fallen Kings Horn — survival realm key (guaranteed on new realm seed chests,
+  // else chance scales with realm progress).
+  const realm = loadProgress().realmIndex;
+  if (
+    opts?.guaranteeHorn ||
+    Math.random() < hornChestChance(dungeon, realm)
+  ) {
+    if (!loot.some((s) => s.id === FALLEN_KINGS_HORN_ID)) {
+      loot.push({
+        id: FALLEN_KINGS_HORN_ID,
+        name: FALLEN_KINGS_HORN_ITEM.name,
+        emoji: FALLEN_KINGS_HORN_ITEM.emoji,
+        count: 1,
+        model: FALLEN_KINGS_HORN_ITEM.model,
+      });
+    }
   }
   // Rare cosmetic wearable (dungeon-only) — purely visual flex. Which one
   // drops is rarity-weighted, so epics like the crown are genuine trophies.
