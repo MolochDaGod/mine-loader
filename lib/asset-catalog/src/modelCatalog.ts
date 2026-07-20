@@ -490,6 +490,8 @@ export const PROPS: ModelDef[] = [
   { key: "pillar", kind: "prop", format: "obj", dir: "dungeon", file: "pillar.obj", targetHeight: 5 },
   { key: "dungeon_chest", kind: "prop", format: "obj", dir: "dungeon", file: "chest.obj", targetHeight: 1.4 },
   { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
+  /** Hinged leaf for dungeon door cells — wall-mounted; engine swings open on E. */
+  { key: "door", kind: "prop", format: "obj", dir: "dungeon", file: "door.obj", targetHeight: 3.2 },
   // blacksmith station (MagicaVoxel OBJ + per-prop textures) — placed in villages
   { key: "forge", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.4 },
   { key: "anvil", kind: "prop", format: "obj", dir: "blacksmith", file: "anvil.obj", targetHeight: 1.1 },

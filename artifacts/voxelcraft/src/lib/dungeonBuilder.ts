@@ -74,6 +74,8 @@ const KIT: Record<DungeonFeature, KitEntry> = {
   torch: { prop: { model: "torch" } },
   statue: { prop: { model: "knight_statue" } },
   ritual: { floorBlock: "brickRed", prop: { model: "torch" } },
+  // Frame + leaf; leaf is opened by Play-mode interact (E). Yaw is set in
+  // dungeonContent() so the door sits flush on the corridor wall (±90°).
   door: { prop: { model: "door_frame" } },
   cracked: {},
 };
@@ -377,15 +379,43 @@ export function dungeonContent(d: ResolvedDungeon): DungeonContent {
         };
       if (info.role === "enemy") enemies.push({ x: wx, z: wz });
       const kit = info.feature ? KIT[info.feature] : undefined;
-      if (kit?.prop)
+      if (kit?.prop) {
+        // Orient doors along the solid-wall axis: if N/S neighbors are solid,
+        // face E-W (±90°); if E/W solid, face N-S (0). Puts the leaf "up on
+        // the wall" instead of floating in the corridor center.
+        let yaw = kit.prop.yaw ?? 0;
+        if (info.feature === "door") {
+          const solid = (x: number, z: number) => {
+            if (x < 0 || z < 0 || x >= d.gw || z >= d.gh) return true;
+            const c = d.cellInfo[z * d.gw + x];
+            return !c || !c.open;
+          };
+          const ns = solid(gx, gz - 1) || solid(gx, gz + 1);
+          const ew = solid(gx - 1, gz) || solid(gx + 1, gz);
+          if (ns && !ew) yaw = Math.PI / 2;
+          else if (ew && !ns) yaw = 0;
+          else yaw = ns ? Math.PI / 2 : 0;
+        }
         props.push({
           model: kit.prop.model,
           x: wx,
           z: wz,
           y: d.floorY + 1,
-          yaw: kit.prop.yaw ?? 0,
+          yaw,
           scale: kit.prop.scale ?? 1,
         });
+        // Companion door leaf (same pose); engine tags it for E-open swing
+        if (info.feature === "door") {
+          props.push({
+            model: "door",
+            x: wx,
+            z: wz,
+            y: d.floorY + 1,
+            yaw,
+            scale: 1,
+          });
+        }
+      }
       if (kit?.spike)
         spikes.push({
           x: wx,

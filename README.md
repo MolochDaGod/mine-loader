@@ -179,6 +179,35 @@ Default playable seeds use **idx 5 (256²)**; large exploration uses **idx 6–7
 
 ---
 
+## Play controls (doors, leave, weapons)
+
+### Interact vs leave (no shared key)
+
+| Action | Default key | Scope |
+|--------|-------------|--------|
+| **Interact** | **E** | Open/close dungeon doors, chests, forge, cannon, board boat |
+| **Leave dungeon** | **L** | Exit dungeon near the **entrance** only (`leaveDungeon` bind) |
+
+Defined in `artifacts/voxelcraft/src/lib/keybindings.ts` (`GAME_ACTIONS` + `DEFAULT_BINDINGS`). Engine: `voxelEngine.firePress` → `interact` / `tryLeaveDungeon`.
+
+### Animated dungeon doors
+
+- Kit cell **`D`** places `door_frame` + `door` leaf (`lib/asset-catalog` + `dungeonBuilder`).
+- Leaf **yaw** aligns to corridor walls (±90°) so doors sit on the wall, not mid-air.
+- **E** toggles open; leaf swings ±90° on hinge — **no idle animation** when settled.
+- Prompt: “Press E to open/close the door”; at entrance “Press **L** to leave the dungeon”.
+
+### Weapons held by units / orientation
+
+- MagicaVoxel `rpg_weapons` OBJ arsenal: uprighted at load (`modelLibrary`) so grip plants at min.y.
+- Hand attach: `characterEquipment.resolveHandGrip` + expanded bone candidates (Mixamo / Bip001 / fuzzy `Hand_R`).
+- Enemies always get style weapons (`attachStyleWeapon`); boneless rigs get a chest-level fallback.
+- Per-weapon FP/TP grip overrides for `mc_*` packs and MagicaVoxel blades.
+
+### Scale SSOT
+
+- Humanoid / ORC target height: **2.0 m** where this client normalizes held / character props (see fleet scale notes in RTS-Grudge / warlord-genesis).
+
 ## Dungeon liquids (Minecraft-style)
 
 | Feature | Behavior |

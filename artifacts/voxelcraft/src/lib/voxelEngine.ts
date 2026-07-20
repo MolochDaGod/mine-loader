@@ -175,6 +175,7 @@ import {
   findBone,
   normalizeEquipmentSummary,
   resolveCosmeticAttach,
+  resolveHandGrip,
   styleWeaponKey,
   tierTint,
   type AttachPoint,
@@ -1594,6 +1595,18 @@ export class VoxelEngine {
   // mixers of chests whose lid-open clip is playing (short one-shots; ticked in
   // animate, cleared whenever the chest list resets)
   private chestAnims: THREE.AnimationMixer[] = [];
+  /**
+   * Dungeon door leaves: hinged swing on Interact (E) only — never idle-animate.
+   * `open` is the target; `amount` lerps in the play loop. Yaw base stored so
+   * we can offset ±90° for open without losing wall orientation.
+   */
+  private dungeonDoors: {
+    holder: THREE.Object3D;
+    baseYaw: number;
+    open: boolean;
+    amount: number;
+    hinge: number; // +1 or -1 swing direction
+  }[] = [];
   // blacksmith forges/anvils (villages). Walking up to one in Play mode and
   // pressing E opens the React crafting/forge UI to craft RPG weapons.
   private forges: THREE.Object3D[] = [];
@@ -4284,6 +4297,7 @@ export class VoxelEngine {
     this.cannons = [];
     this.chests = [];
     this.chestAnims = [];
+    this.dungeonDoors = [];
     this.forges = [];
     this.mountedBoat = null;
     // entityGroup.clear() below detaches the canopy too — drop our reference and
@@ -4474,6 +4488,16 @@ export class VoxelEngine {
           opened: false,
           mixer: inst.mixer ?? null,
           open: Object.values(inst.actions ?? {})[0] ?? null,
+        });
+      } else if (p.model === "door") {
+        // Wall-mounted leaf: keep matrixAutoUpdate so E can swing it open
+        inst.holder.userData.dungeonDoor = true;
+        this.dungeonDoors.push({
+          holder: inst.holder,
+          baseYaw: p.yaw,
+          open: false,
+          amount: 0,
+          hinge: (this.dungeonDoors.length % 2 === 0) ? 1 : -1,
         });
       } else {
         // static decor: freeze the matrix (perf), like the procedural path
@@ -4796,9 +4820,11 @@ export class VoxelEngine {
       const style = ROLE_STYLE[role];
       this.humanoids.push({ holder: inst.holder, animator, role, style });
       this.foeAnim.set(inst.holder, { animator, style });
-      // style weapons attach to box_hero hand bones; TVS rigs have their own
-      // bone names (and authored props baked in), so skip them there.
-      if (!useTvs) this.attachStyleWeapon(inst.holder, style);
+      // Attach style weapons to Mixamo *and* TVS/Bip001/fuzzy hand bones.
+      // TVS packs that already bake a prop into the mesh still get a held
+      // weapon when style is sword/magic (harmless double-prop is better
+      // than empty hands). Unarmed styles skip via styleWeaponKey(null).
+      this.attachStyleWeapon(inst.holder, style);
       if (patrol)
         this.patrols.push({
           holder: inst.holder,
@@ -5899,7 +5925,7 @@ export class VoxelEngine {
   } {
     // grip anchored slightly into the fist (a touch forward into the fingers)
     const pos: [number, number, number] = [0.18, -0.17, -0.16];
-    // sword family — blade up; lean the tip a little forward, off the face
+    // swords (pixel tools + MagicaVoxel — load-time flip uprights OBJ arsenal)
     if (
       key.startsWith("sword_") ||
       key === "knight_sword" ||
@@ -5914,6 +5940,15 @@ export class VoxelEngine {
     // axes — turn the head a touch so its profile shows
     if (key.startsWith("axe_") || key === "battle_axe")
       return { pos, rot: [-10, 10, 6], scale: 0.42 };
+    // premium meshopt packs often lie on +Z — pitch upright
+    if (
+      key === "mc_sword" ||
+      key === "mc_scythe" ||
+      key === "mc_spear" ||
+      key === "mc_iron_spear" ||
+      key === "mc_mace"
+    )
+      return { pos, rot: [90, 0, 6], scale: 0.38 };
     if (key.startsWith("pickaxe_"))
       return { pos, rot: [-10, 8, 6], scale: 0.42 };
     if (key.startsWith("shovel_"))
@@ -5921,7 +5956,7 @@ export class VoxelEngine {
     // heavy two-handers — keep them a bit smaller so they don't fill the screen
     if (key === "war_maul" || key === "flail")
       return { pos: [0.18, -0.16, -0.16], rot: [-8, 6, 6], scale: 0.36 };
-    // long shafts (bow/staff) — held more upright, smaller so the tip stays in view
+    // long shafts (bow/staff) — held more upright after load-time plant
     if (key === "longbow")
       return { pos: [0.16, -0.15, -0.18], rot: [2, 14, 4], scale: 0.34 };
     if (key === "runed_staff")
@@ -7371,35 +7406,40 @@ export class VoxelEngine {
         rig.objs.push(mesh);
       }
     }
-    // --- held weapon in the right hand ---
+    // --- held weapon in the right hand (per-weapon grip for MagicaVoxel flips) ---
     if (held === "crossbow") {
-      const bone = findBone(root, "handR");
-      if (bone) {
-        const xb = this.buildEquipCrossbow();
-        const comp = this.boneComp(root, bone);
-        xb.scale.setScalar(comp * HAND_GRIP.scale);
+      const bone = findBone(root, "handR") ?? root;
+      const grip = resolveHandGrip("crossbow");
+      const xb = this.buildEquipCrossbow();
+      const comp = bone === root ? 1 : this.boneComp(root, bone);
+      xb.scale.setScalar(comp * grip.scale);
+      if (bone === root) {
+        // boneless rig fallback: float weapon at chest height so it's still visible
+        xb.position.set(0.35 * comp, 1.1 * comp, 0.15 * comp);
+      } else {
         xb.position.set(
-          HAND_GRIP.offset[0] * comp,
-          HAND_GRIP.offset[1] * comp,
-          HAND_GRIP.offset[2] * comp,
+          grip.offset[0] * comp,
+          grip.offset[1] * comp,
+          grip.offset[2] * comp,
         );
-        xb.rotation.set(
-          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[0]),
-          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[1]),
-          THREE.MathUtils.degToRad(HAND_GRIP.rotDeg[2]),
-        );
-        bone.add(xb);
-        rig.objs.push(xb);
       }
+      xb.rotation.set(
+        THREE.MathUtils.degToRad(grip.rotDeg[0]),
+        THREE.MathUtils.degToRad(grip.rotDeg[1]),
+        THREE.MathUtils.degToRad(grip.rotDeg[2]),
+      );
+      bone.add(xb);
+      rig.objs.push(xb);
     } else if (held) {
+      const grip = resolveHandGrip(held);
       this.attachModelToBone(
         root,
         rig.token,
         held,
         "handR",
-        HAND_GRIP.offset,
-        HAND_GRIP.rotDeg,
-        HAND_GRIP.scale,
+        grip.offset,
+        grip.rotDeg,
+        grip.scale,
       );
     }
     // --- cosmetics (hat / cape) ---
@@ -7444,21 +7484,39 @@ export class VoxelEngine {
     scale: number,
   ) {
     const def = findModelDef(modelKey);
-    if (!def) return;
-    const bone = findBone(root, point);
-    if (!bone) return;
+    if (!def) {
+      if (eqDebugEnabled())
+        console.warn(`[eq] unknown model key "${modelKey}" — cannot attach`);
+      return;
+    }
+    // Prefer the named bone; fall back to root so enemies still *show* a
+    // weapon even on boneless static FBX / TVS packs without mixamorig hands.
+    const bone = findBone(root, point) ?? (point === "handR" ? root : null);
+    if (!bone) {
+      if (eqDebugEnabled())
+        console.warn(
+          `[eq] no ${point} bone on "${root.name || "rig"}" for ${modelKey}`,
+        );
+      return;
+    }
+    const rootFallback = bone === root && point === "handR";
     void getTemplate(def).then((tmpl) => {
       if (this.disposed || !tmpl) return;
       const rig = this.equipRigs.get(root);
       if (!rig || rig.token !== token) return; // superseded — drop it
       const inst = instantiate(def, tmpl);
-      const comp = this.boneComp(root, bone);
+      const comp = rootFallback ? 1 : this.boneComp(root, bone);
       inst.holder.scale.multiplyScalar(scale * comp);
-      inst.holder.position.set(
-        offset[0] * comp,
-        offset[1] * comp,
-        offset[2] * comp,
-      );
+      if (rootFallback) {
+        // Chest-right float so weapon is visible even without a hand socket
+        inst.holder.position.set(0.35 * comp, 1.15 * comp, 0.2 * comp);
+      } else {
+        inst.holder.position.set(
+          offset[0] * comp,
+          offset[1] * comp,
+          offset[2] * comp,
+        );
+      }
       inst.holder.rotation.set(
         THREE.MathUtils.degToRad(rotDeg[0]),
         THREE.MathUtils.degToRad(rotDeg[1]),
@@ -8419,6 +8477,9 @@ export class VoxelEngine {
       case "interact":
         this.interact();
         break;
+      case "leaveDungeon":
+        this.tryLeaveDungeon();
+        break;
       case "camera":
         this.toggleCamView();
         break;
@@ -9138,6 +9199,7 @@ export class VoxelEngine {
     this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
+    this.updateDungeonDoors(dt);
     this.checkTriggers();
     this.updatePrompt();
     this.emitCombat(false, dt);
@@ -9147,12 +9209,19 @@ export class VoxelEngine {
      BOATS (Play mode) — rideable rowboat mounts
      ===================================================== */
 
-  /** E: fire cannon / forge / chest / board. Mounted: E fires deck gun. */
+  /** E: door / cannon / forge / chest / board. Mounted: E fires deck gun.
+   *  Leave dungeon is intentionally NOT here — bound to L (leaveDungeon). */
   private interact() {
     if (this.mode !== "play" || this.playDead) return;
     if (this.mountedBoat) {
       if (this.fireNearestCannon(true)) return;
       this.dismountBoat();
+      return;
+    }
+    // Prefer dungeon doors so E opens the leaf instead of a chest behind it
+    const door = this.nearestDungeonDoor();
+    if (door && door.d < 2.8) {
+      this.toggleDungeonDoor(door.entry);
       return;
     }
     const cannon = this.nearestCannon();
@@ -9177,6 +9246,64 @@ export class VoxelEngine {
       return;
     }
     if (boat) this.toggleBoat();
+  }
+
+  private nearestDungeonDoor(): {
+    entry: (typeof this.dungeonDoors)[0];
+    d: number;
+  } | null {
+    let best: { entry: (typeof this.dungeonDoors)[0]; d: number } | null = null;
+    const px = this.playPos.x;
+    const pz = this.playPos.z;
+    for (const d of this.dungeonDoors) {
+      if (!d.holder.visible) continue;
+      const dx = d.holder.position.x - px;
+      const dz = d.holder.position.z - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 3.2 && (!best || dist < best.d)) best = { entry: d, d: dist };
+    }
+    return best;
+  }
+
+  /** E near door: swing leaf 90° on hinge. Only animates on this toggle. */
+  private toggleDungeonDoor(d: (typeof this.dungeonDoors)[0]) {
+    d.open = !d.open;
+    this.updatePrompt();
+  }
+
+  /** Advance door open amounts each play frame (no idle motion when settled). */
+  private updateDungeonDoors(dt: number) {
+    for (const d of this.dungeonDoors) {
+      const target = d.open ? 1 : 0;
+      if (Math.abs(d.amount - target) < 0.002) {
+        d.amount = target;
+      } else {
+        d.amount += (target - d.amount) * Math.min(1, dt * 3.2);
+      }
+      // Swing ±90° from wall-flush base yaw
+      d.holder.rotation.y = d.baseYaw + d.hinge * (Math.PI / 2) * d.amount;
+    }
+  }
+
+  /**
+   * L: leave dungeon when near entrance spawn.
+   * Does not share E with doors — avoids open+leave state fights.
+   */
+  private tryLeaveDungeon() {
+    if (this.mode !== "play" || this.playDead) return;
+    if (!this.dungeonActive || !this.dungeon) {
+      this.onPrompt?.("Not in a dungeon");
+      return;
+    }
+    const spawn = dungeonContent(this.dungeon).spawn;
+    const d = Math.hypot(this.playPos.x - spawn.x, this.playPos.z - spawn.z);
+    if (d > 4.5) {
+      this.onPrompt?.("Move to the dungeon entrance, then press L to leave");
+      return;
+    }
+    // Exit play back to editor/view — React may re-enter world map
+    this.exitPlay("editor");
+    this.onPrompt?.("Left the dungeon");
   }
 
   /** Mount a cannon.glb on a boat/raft deck (stern). Token-guarded async load. */
@@ -9634,6 +9761,7 @@ export class VoxelEngine {
     this.updateMagic(dt);
     this.updateMovers(dt);
     this.updateAuthoredPatrols(now);
+    this.updateDungeonDoors(dt);
     this.checkTriggers();
     this.updatePrompt();
     this.emitCombat(false, dt);
@@ -9656,11 +9784,25 @@ export class VoxelEngine {
         text = "Press P to open the parachute";
       } else {
         // prefer whichever interactable is closer (matches interact())
+        const door = this.nearestDungeonDoor();
         const chest = this.nearestChest();
         const boat = this.nearestBoat();
         const forge = this.nearestForge();
         const cannon = this.nearestCannon();
-        if (
+        // Near dungeon entrance → show leave (L), never E
+        if (this.dungeonActive && this.dungeon) {
+          const spawn = dungeonContent(this.dungeon).spawn;
+          const ed = Math.hypot(this.playPos.x - spawn.x, this.playPos.z - spawn.z);
+          if (ed < 4.5) {
+            text = "Press L to leave the dungeon";
+          }
+        }
+        if (!text && door && door.d < 2.8) {
+          text = door.entry.open
+            ? "Press E to close the door"
+            : "Press E to open the door";
+        } else if (
+          !text &&
           cannon &&
           (!forge || cannon.d <= forge.d) &&
           (!chest || cannon.d <= chest.d) &&
@@ -9670,13 +9812,13 @@ export class VoxelEngine {
             cannon.entry.cd > 0
               ? "Cannon reloading…"
               : "Press E to fire the cannon";
-        } else if (forge && (!chest || forge.d <= chest.d) && (!boat || forge.d <= boat.d)) {
+        } else if (!text && forge && (!chest || forge.d <= chest.d) && (!boat || forge.d <= boat.d)) {
           text = "Press E to use the forge";
-        } else if (chest && (!boat || chest.d <= boat.d)) {
+        } else if (!text && chest && (!boat || chest.d <= boat.d)) {
           text = chest.entry.dungeon
             ? "Press E to open the dungeon chest"
             : "Press E to open the chest";
-        } else if (boat) {
+        } else if (!text && boat) {
           text = "Press E to board the boat";
         }
       }
@@ -9866,6 +10008,7 @@ export class VoxelEngine {
         const def = n.customFoeId
           ? defs.find((d) => d.id === n.customFoeId)
           : undefined;
+        let weaponModel: string | null = null;
         if (def) {
           const s = resolveFoeStats(def);
           foe.customId = def.id;
@@ -9883,10 +10026,12 @@ export class VoxelEngine {
           foe.aoeRadius = s.aoeRadius;
           if (s.style !== "auto") foe.style = s.style;
           if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
-          // authored weapon (or style-derived fallback) in the foe's hand —
-          // silently no-ops on boneless rigs (static FBX characters)
-          this.attachStyleWeapon(node, foe.style, s.weaponModel);
+          weaponModel = s.weaponModel;
         }
+        // Always put a style/authored weapon in the foe's hand — previously
+        // only custom-foe defs attached, so generic enemy NPCs stood empty-handed.
+        // Boneless rigs get a chest-level root fallback (see attachModelToBone).
+        this.attachStyleWeapon(node, foe.style, weaponModel);
         this.foes.push(foe);
         this.playDirty = true; // authored nodes get rebuilt on exit
       }

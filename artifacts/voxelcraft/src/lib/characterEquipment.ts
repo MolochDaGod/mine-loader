@@ -184,15 +184,45 @@ export type AttachPoint =
 
 /** Bone-name candidates per attach point, checked in order. The baked
  *  box_hero.glb uses un-separated names (mixamorigRightHand); the colon and
- *  bare variants cover other Mixamo export flavors. */
+ *  bare variants cover other Mixamo export flavors. TVS / Bip001 / generic
+ *  Human_* rigs are also listed so foes/allies can hold weapons. */
 export const BONE_CANDIDATES: Record<AttachPoint, string[]> = {
-  handR: ["mixamorigRightHand", "mixamorig:RightHand", "RightHand"],
-  head: ["mixamorigHead", "mixamorig:Head", "Head"],
-  chest: ["mixamorigSpine2", "mixamorig:Spine2", "Spine2", "mixamorigSpine1"],
-  legL: ["mixamorigLeftUpLeg", "mixamorig:LeftUpLeg", "LeftUpLeg"],
-  legR: ["mixamorigRightUpLeg", "mixamorig:RightUpLeg", "RightUpLeg"],
-  footL: ["mixamorigLeftFoot", "mixamorig:LeftFoot", "LeftFoot"],
-  footR: ["mixamorigRightFoot", "mixamorig:RightFoot", "RightFoot"],
+  handR: [
+    "mixamorigRightHand",
+    "mixamorig:RightHand",
+    "RightHand",
+    "rightHand",
+    "Hand_R",
+    "hand_r",
+    "hand.R",
+    "R_hand_container",
+    "Bip001 R Hand",
+    "Bip001_R_Hand",
+    "Human_RightHand",
+    "Right_Hand",
+    "Weapon_R",
+    "weapon_r",
+  ],
+  head: [
+    "mixamorigHead",
+    "mixamorig:Head",
+    "Head",
+    "Bip001 Head",
+    "Human_Head",
+  ],
+  chest: [
+    "mixamorigSpine2",
+    "mixamorig:Spine2",
+    "Spine2",
+    "mixamorigSpine1",
+    "Bip001 Spine2",
+    "Human_Spine2",
+    "Chest",
+  ],
+  legL: ["mixamorigLeftUpLeg", "mixamorig:LeftUpLeg", "LeftUpLeg", "Bip001 L Thigh"],
+  legR: ["mixamorigRightUpLeg", "mixamorig:RightUpLeg", "RightUpLeg", "Bip001 R Thigh"],
+  footL: ["mixamorigLeftFoot", "mixamorig:LeftFoot", "LeftFoot", "Bip001 L Foot"],
+  footR: ["mixamorigRightFoot", "mixamorig:RightFoot", "RightFoot", "Bip001 R Foot"],
 };
 
 /** Right-arm chain for two-bone IK (shoulder → elbow → hand). */
@@ -219,21 +249,39 @@ export interface BoneLike {
   children: BoneLike[];
 }
 
+/** Fuzzy right-hand match for rigs that use non-catalog bone spellings
+ *  (e.g. `HandRight`, `righthand_jnt`, `mixamorig_RightHand`). */
+function looksLikeRightHand(name: string): boolean {
+  const n = name.replace(/[:\s._-]+/g, "").toLowerCase();
+  if (!n) return false;
+  if (n.includes("left") || n.includes("lhand") || n === "handl") return false;
+  return (
+    n === "righthand" ||
+    n === "handr" ||
+    n.endsWith("righthand") ||
+    n.includes("rhand") ||
+    n.includes("handright") ||
+    (n.includes("weapon") && n.includes("r") && !n.includes("l"))
+  );
+}
+
 /** Depth-first search for the first bone matching an attach point's candidate
- *  list. Returns null when the rig has no such bone (e.g. static FBX
- *  characters with no skeleton — attachment is silently skipped). */
+ *  list. For `handR`, also accepts fuzzy right-hand names. Returns null when
+ *  the rig has no such bone (e.g. static FBX — caller may root-fallback). */
 export function findBone<T extends BoneLike>(
   root: T,
   point: AttachPoint,
 ): T | null {
-  const names = BONE_CANDIDATES[point];
+  const names = new Set(BONE_CANDIDATES[point]);
   const stack: T[] = [root];
+  let fuzzy: T | null = null;
   while (stack.length) {
     const n = stack.pop()!;
-    if (names.includes(n.name)) return n;
+    if (names.has(n.name)) return n;
+    if (point === "handR" && !fuzzy && looksLikeRightHand(n.name)) fuzzy = n;
     for (const c of n.children) stack.push(c as T);
   }
-  return null;
+  return fuzzy;
 }
 
 /** One procedural armor box: attach point + size/offset in character-local
@@ -317,9 +365,7 @@ export function resolveCosmeticAttach(
 
 /** Grip transform for a weapon model attached to an NPC/avatar right hand.
  *  Weapon models are normalized vertical with the grip at their origin; the
- *  Mixamo hand bone's +Y runs from wrist toward fingers. These constants are
- *  REASONED, NOT VISUALLY VERIFIED — tune here (single source) if the held
- *  pose looks off in a real browser. */
+ *  Mixamo hand bone's +Y runs from wrist toward fingers. */
 export const HAND_GRIP = {
   // negative Y = choke the grip up the shaft (weapon origin is at its BASE,
   // so without it the whole length hangs below the fist and long weapons
@@ -332,3 +378,53 @@ export const HAND_GRIP = {
   /** uniform scale on the catalog-normalized weapon instance */
   scale: 0.7,
 };
+
+export type HandGripSpec = {
+  offset: [number, number, number];
+  rotDeg: [number, number, number];
+  scale: number;
+};
+
+/**
+ * Per-weapon hand grip tweaks.
+ *
+ * MagicaVoxel OBJ arsenal (`rpg_weapons/`) is uprighted at *load* time in
+ * modelLibrary (180° X flip when long axis is Y) so defaults match pixel tools.
+ * Overrides here are for scale/choke and for packs that still lie on Z.
+ */
+export const WEAPON_HAND_GRIP: Record<string, Partial<HandGripSpec>> = {
+  knight_sword: { offset: [0, -0.18, 0.03], scale: 0.55 },
+  saber: { offset: [0, -0.16, 0.03], scale: 0.55 },
+  scimitar: { offset: [0, -0.16, 0.03], scale: 0.55 },
+  falchion: { offset: [0, -0.16, 0.03], scale: 0.55 },
+  flail: { offset: [0, -0.14, 0.03], scale: 0.5 },
+  war_maul: { offset: [0, -0.14, 0.03], scale: 0.48 },
+  battle_axe: { rotDeg: [-15, 10, 0], offset: [0, -0.16, 0.03], scale: 0.5 },
+  rondel_dagger: { offset: [0, -0.12, 0.03], scale: 0.65 },
+  longbow: { rotDeg: [0, 0, 0], offset: [0, -0.1, 0.05], scale: 0.45 },
+  runed_staff: { offset: [0, -0.2, 0.02], scale: 0.5 },
+  // premium meshopt GLBs — often export along +Z; pitch upright into hand
+  mc_sword: { rotDeg: [90, 0, 0], offset: [0, -0.12, 0.04], scale: 0.55 },
+  mc_scythe: { rotDeg: [90, 0, 0], offset: [0, -0.14, 0.04], scale: 0.48 },
+  mc_spear: { rotDeg: [90, 0, 0], offset: [0, -0.18, 0.04], scale: 0.45 },
+  mc_iron_spear: { rotDeg: [90, 0, 0], offset: [0, -0.18, 0.04], scale: 0.45 },
+  mc_mace: { rotDeg: [90, 0, 0], offset: [0, -0.12, 0.04], scale: 0.55 },
+  sawed_shotgun: { rotDeg: [0, 90, 0], offset: [0, -0.08, 0.06], scale: 0.7 },
+};
+
+/** Merge default HAND_GRIP with any per-weapon override. */
+export function resolveHandGrip(modelKey: string | null | undefined): HandGripSpec {
+  const over = modelKey ? WEAPON_HAND_GRIP[modelKey] : undefined;
+  if (!over) {
+    return {
+      offset: [...HAND_GRIP.offset] as [number, number, number],
+      rotDeg: [...HAND_GRIP.rotDeg] as [number, number, number],
+      scale: HAND_GRIP.scale,
+    };
+  }
+  return {
+    offset: (over.offset ?? HAND_GRIP.offset) as [number, number, number],
+    rotDeg: (over.rotDeg ?? HAND_GRIP.rotDeg) as [number, number, number],
+    scale: over.scale ?? HAND_GRIP.scale,
+  };
+}

@@ -7,6 +7,8 @@ import {
   styleWeaponKey,
   tierTint,
   findBone,
+  resolveHandGrip,
+  HAND_GRIP,
   TIER_TINTS,
   DEFAULT_TIER,
   ARMOR_PIECES,
@@ -153,9 +155,40 @@ describe("findBone", () => {
     expect(findBone(alt, "handR")?.name).toBe("mixamorig:RightHand");
   });
 
+  it("finds fuzzy right-hand names (TVS / Bip001 / joints)", () => {
+    const tvs: BoneLike = {
+      name: "Armature",
+      children: [{ name: "Hand_R", children: [] }],
+    };
+    expect(findBone(tvs, "handR")?.name).toBe("Hand_R");
+    const bip: BoneLike = {
+      name: "root",
+      children: [{ name: "Bip001 R Hand", children: [] }],
+    };
+    expect(findBone(bip, "handR")?.name).toBe("Bip001 R Hand");
+  });
+
   it("returns null on skeleton-less rigs", () => {
     expect(findBone({ name: "static", children: [] }, "handR")).toBeNull();
     expect(findBone(rig, "footL")).toBeNull();
+  });
+});
+
+describe("resolveHandGrip", () => {
+  it("scales knight_sword for hand attach (load-time flip uprights the mesh)", () => {
+    const g = resolveHandGrip("knight_sword");
+    expect(g.scale).toBeLessThan(HAND_GRIP.scale);
+    expect(g.rotDeg).toEqual(HAND_GRIP.rotDeg); // uprighted in modelLibrary
+  });
+
+  it("keeps pixel-tool default for sword_diamond", () => {
+    const g = resolveHandGrip("sword_diamond");
+    expect(g.rotDeg).toEqual(HAND_GRIP.rotDeg);
+    expect(g.offset).toEqual(HAND_GRIP.offset);
+  });
+
+  it("pitches mc_sword from +Z export into the hand", () => {
+    expect(resolveHandGrip("mc_sword").rotDeg[0]).toBe(90);
   });
 });
 

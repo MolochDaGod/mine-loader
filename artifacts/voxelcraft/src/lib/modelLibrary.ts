@@ -256,6 +256,20 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
       }
     });
 
+    // MagicaVoxel OBJ arsenal (rpg_weapons/): plant so the denser "grip" end sits
+    // at min.y. Those packs often export tip-down; flipping 180° on X before
+    // measuring puts the pommel/handle at the base so hand attach is upright.
+    if (def.kind === "tool" && def.format === "obj" && def.dir === "rpg_weapons") {
+      obj.updateMatrixWorld(true);
+      const pre = new THREE.Box3().setFromObject(obj);
+      const preSize = new THREE.Vector3();
+      pre.getSize(preSize);
+      // Only flip when the long axis is mostly Y (vertical sword/staff)
+      if (preSize.y >= preSize.x * 0.85 && preSize.y >= preSize.z * 0.85) {
+        obj.rotation.x += Math.PI;
+      }
+    }
+
     // Prefer skinned body AABB (props/weapons inflate full-object boxes → 100× scale).
     obj.updateMatrixWorld(true);
     let box = new THREE.Box3();
