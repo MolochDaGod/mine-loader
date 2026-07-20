@@ -1,0 +1,819 @@
+/**
+ * Island seed system — generative island archetypes for world map + lobby.
+ *
+ * Model:
+ *   IslandArchetype  →  biome kit (assets, nodes, animals, NPCs, floor)
+ *   shellModel+cdnKey →  visual terrain (fleet GLB on R2)
+ *   seed (number)     →  deterministic scatter of harvest / props / NPCs
+ *   IslandPrefab      →  fixed seed for world-map placement & playtests
+ *
+ * Editor path: pick archetype + seed → buildWorldFile → play / export WorldFile.
+ * Bake path: shells already via process-world-fleet + upload_world_fleet_r2;
+ *   content (this file) is data-driven and does not re-bake GLBs.
+ *
+ * @see docs/ISLAND_SEEDS.md
+ * @see worldFleet.ts (shell registry)
+ * @see mapTemplates.ts (lobby MapTemplate export)
+ */
+
+import type {
+  HarvestableObject,
+  MapSpec,
+  NpcBehavior,
+  NpcObject,
+  PropObject,
+  SceneDoc,
+  Vec3,
+} from "./editorTypes";
+import { emptyScene } from "./editorTypes";
+import {
+  WORLD_FILE_FORMAT,
+  type WorldFile,
+  type WorldFileParams,
+} from "./worldShare";
+
+/* -------------------------------------------------------------------------- */
+/* Types                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/** High-level island product types for world fill. */
+export type IslandArchetype =
+  | "home"
+  | "mountain"
+  | "volcanic"
+  | "tropical"
+  | "plains"
+  | "boss"
+  | "event";
+
+/** Biome kit: which content may appear (seed picks subset + positions). */
+export interface IslandBiomeKit {
+  /** modelCatalog shell key (local + cdnKey) */
+  shellModel: string;
+  /** Arena floor block */
+  floor: string;
+  beach?: boolean;
+  greenScatter?: boolean;
+  harvestRich?: boolean;
+  withRaft?: boolean;
+  landmarkModel?: string;
+  /** Harvest def ids (harvest/defs.ts) */
+  harvestPool: string[];
+  /** Prop keys for decorative scatter */
+  propPool: string[];
+  /** Animal / creature model keys */
+  animalPool: string[];
+  /** Friendly or ambient NPCs */
+  npcPool: { model: string; npcId?: string; behavior?: NpcBehavior }[];
+  /** Optional boss-style NPC for boss/event */
+  bossNpc?: { model: string; npcId?: string; scale?: number; behavior?: NpcBehavior };
+  chunkIdx: number;
+  tod: number;
+  sizeLabel: string;
+  blurbDefault: string;
+}
+
+/** Fixed prefab for world map / lobby — always same seed → same layout. */
+export interface IslandPrefab {
+  id: string;
+  archetype: IslandArchetype;
+  name: string;
+  blurb: string;
+  /** Deterministic world seed */
+  seed: number;
+  /** Always present on the ocean world map (not random fill) */
+  alwaysInWorld: boolean;
+  /** Override shell if prefab needs a specific GLB */
+  shellModel?: string;
+  landmarkModel?: string;
+  icon?: string;
+}
+
+export interface BuildIslandOpts {
+  name?: string;
+  seed: number;
+  archetype: IslandArchetype;
+  shellModel?: string;
+  landmarkModel?: string;
+  /** Arena ground Y (default 48) */
+  ground?: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Deterministic PRNG (mulberry32)                                            */
+/* -------------------------------------------------------------------------- */
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pick<T>(rng: () => number, arr: T[]): T {
+  return arr[Math.floor(rng() * arr.length) % arr.length]!;
+}
+
+function pickN<T>(rng: () => number, arr: T[], n: number): T[] {
+  if (arr.length === 0 || n <= 0) return [];
+  const copy = [...arr];
+  const out: T[] = [];
+  const count = Math.min(n, copy.length);
+  for (let i = 0; i < count; i++) {
+    const j = Math.floor(rng() * copy.length) % copy.length;
+    out.push(copy.splice(j, 1)[0]!);
+  }
+  return out;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Biome kits per archetype                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Shell keys prefer fleet / catalog entries that already have (or get) cdnKey.
+ * Local: public/assets/islands/**
+ * CDN:   models/islands/world-fleet/** or models/islands/shells/**
+ */
+export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
+  home: {
+    shellModel: "pirate_test_island",
+    floor: "grass",
+    beach: true,
+    greenScatter: true,
+    harvestRich: true,
+    withRaft: true,
+    harvestPool: [
+      "palm_tree",
+      "oak_tree",
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "berry_bush",
+      "iron_ore_node",
+    ],
+    propPool: [
+      "palm",
+      "campfire",
+      "chest",
+      "workbench_advanced",
+      "survival_house",
+      "forge",
+      "home_raft",
+      "dock_boat",
+    ],
+    animalPool: ["pig", "sheep", "chicken", "cat", "dog"],
+    npcPool: [
+      { model: "box_hero", npcId: "blacksmith" },
+      { model: "box_hero", npcId: "trader" },
+      { model: "villager_knight" },
+    ],
+    chunkIdx: 5,
+    tod: 11,
+    sizeLabel: "Home · 256",
+    blurbDefault: "Player home shell — dock, harvest, stations, animals.",
+  },
+  mountain: {
+    shellModel: "mountain_cave",
+    floor: "stone",
+    greenScatter: true,
+    harvestRich: true,
+    harvestPool: [
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "iron_ore_node",
+      "gold_ore_node",
+      "crystal_node",
+      "oak_tree",
+    ],
+    propPool: [
+      "rock3",
+      "rock11",
+      "campfire",
+      "chest",
+      "nature_tree_vol1",
+      "gameready_ivy",
+      "asiatic_lily",
+    ],
+    animalPool: ["sheep", "wolf", "owl"],
+    npcPool: [
+      { model: "box_hero", npcId: "explorer" },
+      { model: "villager_archer" },
+    ],
+    landmarkModel: "asiatic_lily",
+    chunkIdx: 4,
+    tod: 10,
+    sizeLabel: "Mountain · 128",
+    blurbDefault: "Rocky peaks, ore nodes, cave-ready pads.",
+  },
+  volcanic: {
+    shellModel: "chicken_gun_islands",
+    floor: "stone",
+    greenScatter: false,
+    harvestRich: true,
+    harvestPool: [
+      "rock_chunk",
+      "iron_ore_node",
+      "gold_ore_node",
+      "rare_ore_node",
+      "crystal_node",
+    ],
+    propPool: ["rock3", "rock12", "meteor", "campfire", "chest", "cannon"],
+    animalPool: [],
+    npcPool: [{ model: "box_hero", npcId: "explorer" }],
+    bossNpc: { model: "box_hero", npcId: "shell_warden", scale: 2.2 },
+    chunkIdx: 4,
+    tod: 17,
+    sizeLabel: "Volcanic · 128",
+    blurbDefault: "Ash pads, rare ore, siege / heat events.",
+  },
+  tropical: {
+    shellModel: "tropical_island",
+    floor: "sand",
+    beach: true,
+    greenScatter: true,
+    harvestRich: true,
+    withRaft: true,
+    harvestPool: [
+      "palm_tree",
+      "berry_bush",
+      "rock_chunk",
+      "herb_moonpetal",
+      "beach_scrap",
+    ],
+    propPool: [
+      "palm",
+      "florida_palm_plant",
+      "florida_fern",
+      "campfire",
+      "chest",
+      "rowboat",
+      "alien_plant",
+    ],
+    animalPool: ["pig", "chicken", "axolotl", "glow_squid"],
+    npcPool: [
+      { model: "box_hero", npcId: "trader" },
+      { model: "box_hero", npcId: "explorer" },
+    ],
+    chunkIdx: 4,
+    tod: 12,
+    sizeLabel: "Tropical · 128",
+    blurbDefault: "Palm coasts, beach harvest, sail practice.",
+  },
+  plains: {
+    shellModel: "low_poly_island",
+    floor: "grass",
+    greenScatter: true,
+    harvestRich: false,
+    withRaft: true,
+    harvestPool: [
+      "oak_tree",
+      "berry_bush",
+      "rock_chunk",
+      "mossy_rock_chunk",
+      "herb_moonpetal",
+    ],
+    propPool: [
+      "redwood_tree",
+      "nature_tree_vol1",
+      "green_plant",
+      "campfire",
+      "chest",
+      "workbench_advanced",
+    ],
+    animalPool: ["pig", "sheep", "chicken", "horse"],
+    npcPool: [
+      { model: "box_hero", npcId: "trader" },
+      { model: "box_hero", npcId: "librarian" },
+      { model: "villager_knight" },
+    ],
+    chunkIdx: 4,
+    tod: 9,
+    sizeLabel: "Plains · 128",
+    blurbDefault: "Open grass pads, farms, settlement tests.",
+  },
+  boss: {
+    shellModel: "arena3",
+    floor: "stone",
+    greenScatter: false,
+    harvestRich: false,
+    harvestPool: ["rock_chunk", "crystal_node"],
+    propPool: ["campfire", "chest", "weapon_rack", "torch"],
+    animalPool: [],
+    npcPool: [{ model: "villager_knight" }, { model: "villager_archer" }],
+    bossNpc: { model: "box_hero", npcId: "disc_tyrant", scale: 2.6 },
+    chunkIdx: 3,
+    tod: 18,
+    sizeLabel: "Boss · 96",
+    blurbDefault: "Combat pad — boss + adds, telegraph ring ready.",
+  },
+  event: {
+    shellModel: "tropical_island",
+    floor: "sand",
+    beach: true,
+    greenScatter: true,
+    harvestRich: true,
+    withRaft: true,
+    harvestPool: [
+      "palm_tree",
+      "gold_ore_node",
+      "crystal_node",
+      "berry_bush",
+      "rock_chunk",
+    ],
+    propPool: [
+      "palm",
+      "campfire",
+      "chest",
+      "home_raft",
+      "shallowstead_pirate_tavern",
+    ],
+    animalPool: ["pig", "chicken"],
+    npcPool: [
+      { model: "box_hero", npcId: "trader" },
+      { model: "crusader" },
+    ],
+    landmarkModel: "shallowstead_pirate_tavern",
+    chunkIdx: 4,
+    tod: 14,
+    sizeLabel: "Event · 128",
+    blurbDefault: "Timed event pad — richer loot and landmarks.",
+  },
+};
+
+/* -------------------------------------------------------------------------- */
+/* Prefab seeds — a few of each for world map + lobby                         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Curated prefabs. `alwaysInWorld` islands are permanent world-map anchors;
+ * others can be used as random sector fill or lobby playtests.
+ */
+export const ISLAND_PREFABS: IslandPrefab[] = [
+  // —— Home (always) ——
+  {
+    id: "prefab-home-pirate",
+    archetype: "home",
+    name: "Home · Pirate Anchorage",
+    blurb: "Primary home — dock, raft, harvest, stations. Always on the map.",
+    seed: 424242,
+    alwaysInWorld: true,
+    shellModel: "pirate_test_island",
+    icon: "🏴‍☠️",
+  },
+  {
+    id: "prefab-home-reef",
+    archetype: "home",
+    name: "Home · Reef Watch",
+    blurb: "Secondary home pad / sector-1 reef shell.",
+    seed: 424243,
+    alwaysInWorld: true,
+    shellModel: "sector_01_home_reef",
+    icon: "🏠",
+  },
+  // —— Tropical ——
+  {
+    id: "prefab-tropical-alpha",
+    archetype: "tropical",
+    name: "Tropical · Palm Ring",
+    blurb: "Classic palm coast seed — sail + beach harvest.",
+    seed: 202406,
+    alwaysInWorld: true,
+    shellModel: "tropical_island",
+    icon: "🏝️",
+  },
+  {
+    id: "prefab-tropical-beta",
+    archetype: "tropical",
+    name: "Tropical · Practice Atoll",
+    blurb: "Alternate tropical seed for practice sails.",
+    seed: 202407,
+    alwaysInWorld: false,
+    shellModel: "tropical_practice_island",
+    icon: "🌴",
+  },
+  // —— Mountain ——
+  {
+    id: "prefab-mountain-spire",
+    archetype: "mountain",
+    name: "Mountain · Spire Ridge",
+    blurb: "Ore-rich mountain seed with cave shell.",
+    seed: 77002,
+    alwaysInWorld: true,
+    shellModel: "mountain_cave",
+    icon: "⛰️",
+  },
+  {
+    id: "prefab-mountain-lilies",
+    archetype: "mountain",
+    name: "Mountain · Lily Slope",
+    blurb: "Scenic mountain pad — lilies + ivy.",
+    seed: 77001,
+    alwaysInWorld: false,
+    shellModel: "low_poly_island",
+    landmarkModel: "asiatic_lily",
+    icon: "🪷",
+  },
+  // —— Volcanic ——
+  {
+    id: "prefab-volcanic-ash",
+    archetype: "volcanic",
+    name: "Volcanic · Ash Crown",
+    blurb: "Volcano pack islands — rare nodes, siege heat.",
+    seed: 88002,
+    alwaysInWorld: true,
+    shellModel: "chicken_gun_islands",
+    icon: "🌋",
+  },
+  {
+    id: "prefab-volcanic-rim",
+    archetype: "volcanic",
+    name: "Volcanic · Rim Camp",
+    blurb: "Second volcanic seed for event rotation.",
+    seed: 88022,
+    alwaysInWorld: false,
+    shellModel: "chicken_gun_islands",
+    icon: "🔥",
+  },
+  // —— Plains ——
+  {
+    id: "prefab-plains-meadow",
+    archetype: "plains",
+    name: "Plains · Open Meadow",
+    blurb: "Grass settlement seed — farms and redwoods.",
+    seed: 55010,
+    alwaysInWorld: true,
+    shellModel: "low_poly_island",
+    icon: "🌾",
+  },
+  {
+    id: "prefab-plains-isles",
+    archetype: "plains",
+    name: "Plains · Pack Isles",
+    blurb: "islands_pack multi-pad plains seed.",
+    seed: 55011,
+    alwaysInWorld: false,
+    shellModel: "islands_pack",
+    icon: "🟩",
+  },
+  // —— Boss ——
+  {
+    id: "prefab-boss-arena3",
+    archetype: "boss",
+    name: "Boss · Arena 3",
+    blurb: "Sector-held boss pad — always available for fights.",
+    seed: 44002,
+    alwaysInWorld: true,
+    shellModel: "arena3",
+    icon: "⚔️",
+  },
+  {
+    id: "prefab-boss-hollow-seed",
+    archetype: "boss",
+    name: "Boss · Hollow Seed",
+    blurb: "Boss archetype seed (arena3 shell) for world map pin.",
+    seed: 1337,
+    alwaysInWorld: false,
+    shellModel: "arena3",
+    icon: "☠️",
+  },
+  // —— Event ——
+  {
+    id: "prefab-event-tavern",
+    archetype: "event",
+    name: "Event · Pirate Tavern",
+    blurb: "Landmark event pad — Shallowstead inn.",
+    seed: 88004,
+    alwaysInWorld: true,
+    shellModel: "low_poly_island",
+    landmarkModel: "shallowstead_pirate_tavern",
+    icon: "🍺",
+  },
+  {
+    id: "prefab-event-beach",
+    archetype: "event",
+    name: "Event · Beach Skirmish",
+    blurb: "Timed beach event shell + rich harvest.",
+    seed: 88001,
+    alwaysInWorld: false,
+    shellModel: "event_beach_skirmish",
+    icon: "⛱️",
+  },
+  {
+    id: "prefab-event-sky",
+    archetype: "event",
+    name: "Event · Sky Fort",
+    blurb: "Fortress assault event seed.",
+    seed: 88003,
+    alwaysInWorld: false,
+    shellModel: "event_sky_fort",
+    icon: "🏯",
+  },
+];
+
+export function prefabsByArchetype(
+  arch: IslandArchetype,
+): IslandPrefab[] {
+  return ISLAND_PREFABS.filter((p) => p.archetype === arch);
+}
+
+export function alwaysInWorldPrefabs(): IslandPrefab[] {
+  return ISLAND_PREFABS.filter((p) => p.alwaysInWorld);
+}
+
+export function getPrefab(id: string): IslandPrefab | undefined {
+  return ISLAND_PREFABS.find((p) => p.id === id);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Shell → CDN mapping helpers                                                */
+/* -------------------------------------------------------------------------- */
+
+/** R2 prefix used by upload_world_fleet_r2.mjs */
+export const ISLAND_CDN_PREFIX = "models/islands/world-fleet";
+
+/**
+ * Expected cdnKey for a fleet relative path under public/assets/islands/.
+ * e.g. sectors/sector_01_home_reef.glb → models/islands/world-fleet/sectors/...
+ */
+export function fleetCdnKey(relativeUnderIslands: string): string {
+  const rel = relativeUnderIslands.replace(/^\/+/, "").replace(/\\/g, "/");
+  return `${ISLAND_CDN_PREFIX}/${rel}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Build WorldFile from archetype + seed                                      */
+/* -------------------------------------------------------------------------- */
+
+let _seq = 0;
+const nextId = (prefix: string) => `isl_${prefix}_${++_seq}`;
+
+function npc(
+  model: string,
+  pos: Vec3,
+  opts: Partial<NpcObject> = {},
+): NpcObject {
+  return {
+    id: nextId("npc"),
+    kind: "npc",
+    model,
+    pos,
+    yaw: opts.yaw ?? 0,
+    scale: opts.scale ?? 1,
+    npcId: opts.npcId ?? null,
+    behavior: opts.behavior ?? "idle",
+  };
+}
+
+function prop(model: string, pos: Vec3, yaw = 0, scale = 1): PropObject {
+  return { id: nextId("prop"), kind: "prop", model, pos, yaw, scale };
+}
+
+function harvestable(
+  defId: string,
+  pos: Vec3,
+  yaw = 0,
+  scale = 1,
+): HarvestableObject {
+  return {
+    id: nextId("hrv"),
+    kind: "harvestable",
+    defId,
+    pos,
+    yaw,
+    scale,
+  };
+}
+
+/**
+ * Build a playable island WorldFile from archetype + seed.
+ * Same seed + archetype ⇒ same layout (deterministic).
+ */
+export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
+  _seq = 0;
+  const kit = ISLAND_BIOME_KITS[opts.archetype];
+  const rng = mulberry32(opts.seed ^ (opts.archetype.length * 9973));
+  const G = opts.ground ?? 48;
+  const Y = G + 1;
+  const chunkIdx = kit.chunkIdx;
+  const size =
+    [16, 32, 64, 96, 128, 256, 512, 1024][chunkIdx] ?? 128;
+  const C = Math.floor(size / 2);
+  const shell = opts.shellModel ?? kit.shellModel;
+  const landmark = opts.landmarkModel ?? kit.landmarkModel;
+
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: opts.archetype === "boss" ? 12 : 8,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: opts.archetype === "mountain" || opts.archetype === "volcanic" ? 3 : 2,
+    oreLayers: kit.harvestRich ? 1 : 0,
+    water: {
+      x: C - 20,
+      z: C - 28,
+      w: Math.min(48, Math.floor(size * 0.35)),
+      l: Math.min(40, Math.floor(size * 0.3)),
+      depth: 16,
+    },
+    floorBlock: kit.floor,
+    wallBlock: opts.archetype === "volcanic" ? "stone" : "brickGrey",
+    grassField: kit.greenScatter !== false && opts.archetype !== "boss",
+    grassCenter: { x: C - 6, z: C },
+    grassHalfExtents: { x: 16, z: 14 },
+  };
+
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+  const WY = G - 1;
+
+  // Shell at center
+  const props: PropObject[] = [
+    prop(shell, at(C - 4, C, G - 1), rng() * Math.PI * 2, 1),
+  ];
+
+  // Landmark
+  if (landmark) {
+    props.push(
+      prop(landmark, at(C + 10, C - 8), rng() * 2, 1),
+    );
+  }
+
+  // Stations (home / plains / event)
+  if (
+    opts.archetype === "home" ||
+    opts.archetype === "plains" ||
+    opts.archetype === "event"
+  ) {
+    props.push(prop("campfire", at(C - 10, C + 2)));
+    props.push(prop("chest", at(C - 8, C + 4), 0.3));
+    props.push(prop("workbench_advanced", at(C - 12, C + 4)));
+    if (opts.archetype === "home") {
+      props.push(prop("forge", at(C - 14, C + 2), Math.PI / 2));
+      props.push(prop("survival_house", at(C - 18, C - 6), Math.PI / 6, 1));
+    }
+  } else {
+    props.push(prop("campfire", at(C - 8, C + 2)));
+    props.push(prop("chest", at(C - 6, C + 3), 0.2));
+  }
+
+  // Raft / boat
+  if (kit.withRaft || opts.archetype === "tropical" || opts.archetype === "home") {
+    props.push(prop("home_raft", at(C + 14, C + 18, WY), 0.4, 1));
+    if (opts.archetype === "home" || rng() > 0.4) {
+      props.push(prop("dock_boat", at(C + 18, C + 16, WY), -0.5, 1));
+    }
+  }
+
+  // Prop scatter from pool
+  const propCount = 4 + Math.floor(rng() * 5);
+  const propsPicked = pickN(rng, kit.propPool, Math.min(propCount, kit.propPool.length));
+  propsPicked.forEach((key, i) => {
+    if (key === shell || key === landmark) return;
+    if (
+      key === "home_raft" ||
+      key === "dock_boat" ||
+      key === "campfire" ||
+      key === "chest" ||
+      key === "workbench_advanced" ||
+      key === "forge" ||
+      key === "survival_house"
+    ) {
+      return; // already placed
+    }
+    const ang = rng() * Math.PI * 2;
+    const dist = 8 + rng() * 18;
+    props.push(
+      prop(
+        key,
+        at(C + Math.cos(ang) * dist, C + Math.sin(ang) * dist),
+        rng() * Math.PI * 2,
+        0.85 + rng() * 0.3,
+      ),
+    );
+  });
+
+  // Harvest nodes
+  const harvestables: HarvestableObject[] = [];
+  const hCount = kit.harvestRich ? 8 + Math.floor(rng() * 6) : 4 + Math.floor(rng() * 4);
+  for (let i = 0; i < hCount; i++) {
+    const defId = pick(rng, kit.harvestPool);
+    const ang = (i / hCount) * Math.PI * 2 + rng() * 0.4;
+    const dist = 6 + rng() * 20;
+    harvestables.push(
+      harvestable(
+        defId,
+        at(C + Math.cos(ang) * dist, C + Math.sin(ang) * dist),
+        rng() * Math.PI * 2,
+        0.9 + rng() * 0.2,
+      ),
+    );
+  }
+
+  // Animals
+  const npcs: NpcObject[] = [];
+  const animalN = Math.min(kit.animalPool.length, 2 + Math.floor(rng() * 4));
+  for (let i = 0; i < animalN; i++) {
+    const model = pick(rng, kit.animalPool);
+    // Skip unknown animal keys that may not exist (e.g. cow)
+    const ang = rng() * Math.PI * 2;
+    const dist = 5 + rng() * 12;
+    npcs.push(
+      npc(model, at(C + Math.cos(ang) * dist, C + Math.sin(ang) * dist), {
+        yaw: rng() * Math.PI * 2,
+      }),
+    );
+  }
+
+  // Ambient NPCs
+  const npcN = Math.min(kit.npcPool.length, 1 + Math.floor(rng() * 3));
+  const npcPick = pickN(rng, kit.npcPool, npcN);
+  npcPick.forEach((n, i) => {
+    npcs.push(
+      npc(n.model, at(C - 10 + i * 3, C + 6 + i), {
+        npcId: n.npcId,
+        behavior: (n.behavior ?? "idle") as NpcBehavior,
+        yaw: rng() * Math.PI * 2,
+      }),
+    );
+  });
+
+  // Boss
+  if (kit.bossNpc) {
+    npcs.push(
+      npc(kit.bossNpc.model, at(C + 6, C - 4), {
+        npcId: kit.bossNpc.npcId,
+        scale: kit.bossNpc.scale ?? 2.4,
+        behavior: (kit.bossNpc.behavior ?? "boss") as NpcBehavior,
+        yaw: Math.PI,
+      }),
+    );
+  }
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    props,
+    harvestables,
+    npcs,
+    spawn: { x: C - 12, y: Y, z: C + 4 },
+  };
+
+  const world: WorldFileParams = {
+    seed: opts.seed,
+    chunkIdx,
+    tod: kit.tod,
+  };
+
+  const name =
+    opts.name ??
+    `${opts.archetype[0]!.toUpperCase()}${opts.archetype.slice(1)} · seed ${opts.seed}`;
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name,
+    createdAt: Date.now(),
+    world,
+    scene,
+  };
+}
+
+/** Build from a named prefab (lobby / world map). */
+export function buildPrefabIsland(prefab: IslandPrefab): WorldFile {
+  return buildIslandWorldFile({
+    archetype: prefab.archetype,
+    seed: prefab.seed,
+    name: prefab.name,
+    shellModel: prefab.shellModel,
+    landmarkModel: prefab.landmarkModel,
+  });
+}
+
+/**
+ * Editor / test helper: arbitrary seed for an archetype.
+ * Use from Setup, console, or future Island Seed Editor UI.
+ */
+export function buildIslandForEditor(
+  archetype: IslandArchetype,
+  seed: number,
+  name?: string,
+): WorldFile {
+  return buildIslandWorldFile({ archetype, seed, name });
+}
+
+/** Stable fingerprint for tests (prop models + harvest defs + seed). */
+export function islandContentFingerprint(file: WorldFile): string {
+  const props = (file.scene.props ?? [])
+    .map((p) => p.model)
+    .sort()
+    .join(",");
+  const hrv = (file.scene.harvestables ?? [])
+    .map((h) => h.defId)
+    .sort()
+    .join(",");
+  return `${file.world.seed}|${file.world.chunkIdx}|${props}|${hrv}`;
+}

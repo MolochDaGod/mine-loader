@@ -64,10 +64,12 @@ Lobby → templates:
 
 | Module | Path |
 |--------|------|
-| Registry | `src/lib/worldFleet.ts` |
-| Map builders | `src/lib/mapTemplates.ts` |
-| Catalog keys | `lib/asset-catalog` PROPS `sector_*` / `lobby_*` / `event_*` / `instance_*` |
-| Bake | `scripts/process_world_fleet.mjs` |
+| Registry | `src/lib/worldFleet.ts` (shells + **cdnKey** + archetype) |
+| **Island seeds** | `src/lib/islandSeeds.ts` — archetypes, prefabs, deterministic fill |
+| Map builders | `src/lib/mapTemplates.ts` (`ISLAND_SEED_TEMPLATES` lobby group) |
+| Catalog keys | `lib/asset-catalog` PROPS + **cdnKey** → `models/islands/world-fleet/**` |
+| Bake | `scripts/process_world_fleet.mjs` + `upload_world_fleet_r2.mjs` |
+| Docs | [ISLAND_SEEDS.md](./ISLAND_SEEDS.md) |
 
 ## Production note
 

@@ -2,7 +2,13 @@
  * World fleet registry — home, 9 sectors, lobby, events, instances.
  * Paths match public/assets/islands/** after `pnpm process-world-fleet`.
  * Manifest: public/assets/islands/world_fleet_manifest.json
+ *
+ * Content seeds (harvest/NPCs/animals by archetype) live in `islandSeeds.ts`.
+ * Shells here are the visual GLBs; pair with IslandArchetype for generative fill.
  */
+
+import type { IslandArchetype } from "./islandSeeds";
+import { fleetCdnKey } from "./islandSeeds";
 
 export type FleetSlotKind =
   | "home"
@@ -26,11 +32,25 @@ export interface FleetShell {
   sectorIndex?: number;
   /** harvest richness 1–5 for event/reward scaling */
   harvestTier?: number;
+  /** Island seed archetype this shell is best for */
+  archetype?: IslandArchetype;
+  /** R2 key (models/islands/world-fleet/…) */
+  cdnKey?: string;
+}
+
+function shell(
+  partial: FleetShell & { assetPath: string },
+): FleetShell {
+  const rel = partial.assetPath.replace(/^islands\//, "");
+  return {
+    ...partial,
+    cdnKey: partial.cdnKey ?? fleetCdnKey(rel),
+  };
 }
 
 /** Nine ocean sectors for sail graph / world map. */
 export const FLEET_SECTORS: FleetShell[] = [
-  {
+  shell({
     id: "sector_01_home_reef",
     kind: "sector",
     modelKey: "sector_01_home_reef",
@@ -39,8 +59,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Shallow reef next to the home island.",
     sectorIndex: 1,
     harvestTier: 2,
-  },
-  {
+    archetype: "home",
+  }),
+  shell({
     id: "sector_02_tropical",
     kind: "sector",
     modelKey: "sector_02_tropical",
@@ -49,8 +70,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Palm isles — practice sails and beach harvest.",
     sectorIndex: 2,
     harvestTier: 3,
-  },
-  {
+    archetype: "tropical",
+  }),
+  shell({
     id: "sector_03_lowpoly",
     kind: "sector",
     modelKey: "sector_03_lowpoly",
@@ -59,8 +81,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Exploration islands with open pads.",
     sectorIndex: 3,
     harvestTier: 2,
-  },
-  {
+    archetype: "plains",
+  }),
+  shell({
     id: "sector_04_docks",
     kind: "sector",
     modelKey: "sector_04_docks",
@@ -69,8 +92,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Wooden docks — trade and raft upgrade stations.",
     sectorIndex: 4,
     harvestTier: 1,
-  },
-  {
+    archetype: "home",
+  }),
+  shell({
     id: "sector_05_terrain",
     kind: "sector",
     modelKey: "sector_05_terrain",
@@ -79,8 +103,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Height-adjustable modular ground for land tests.",
     sectorIndex: 5,
     harvestTier: 2,
-  },
-  {
+    archetype: "mountain",
+  }),
+  shell({
     id: "sector_06_beach",
     kind: "sector",
     modelKey: "sector_06_beach",
@@ -89,8 +114,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Open beach — skirmish and landing practice.",
     sectorIndex: 6,
     harvestTier: 2,
-  },
-  {
+    archetype: "tropical",
+  }),
+  shell({
     id: "sector_07_village",
     kind: "sector",
     modelKey: "sector_07_village",
@@ -99,8 +125,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Village pack — RTS building placement tests.",
     sectorIndex: 7,
     harvestTier: 3,
-  },
-  {
+    archetype: "plains",
+  }),
+  shell({
     id: "sector_08_skycastle",
     kind: "sector",
     modelKey: "sector_08_skycastle",
@@ -109,8 +136,9 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Fortress shell — defense and siege tests.",
     sectorIndex: 8,
     harvestTier: 4,
-  },
-  {
+    archetype: "boss",
+  }),
+  shell({
     id: "sector_09_castle_town",
     kind: "sector",
     modelKey: "sector_09_castle_town",
@@ -119,11 +147,12 @@ export const FLEET_SECTORS: FleetShell[] = [
     blurb: "Capital edge — late-game sector.",
     sectorIndex: 9,
     harvestTier: 4,
-  },
+    archetype: "event",
+  }),
 ];
 
 export const FLEET_HOME: FleetShell[] = [
-  {
+  shell({
     id: "home_pirate",
     kind: "home",
     modelKey: "pirate_test_island",
@@ -131,8 +160,9 @@ export const FLEET_HOME: FleetShell[] = [
     name: "Home · Pirate Island",
     blurb: "Primary home shell — buildings, dock, harvest, defense.",
     harvestTier: 3,
-  },
-  {
+    archetype: "home",
+  }),
+  shell({
     id: "home_tropical_practice",
     kind: "home",
     modelKey: "tropical_practice_island",
@@ -140,7 +170,8 @@ export const FLEET_HOME: FleetShell[] = [
     name: "Home · Tropical Practice",
     blurb: "Secondary pad / sail target off home.",
     harvestTier: 3,
-  },
+    archetype: "tropical",
+  }),
 ];
 
 export const FLEET_LOBBY: FleetShell[] = [

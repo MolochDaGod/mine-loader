@@ -33,6 +33,12 @@ function inviteUrl(code: string): string {
 
 const GROUP_ORDER: { id: MapGroup; title: string; blurb: string }[] = [
   {
+    id: "islands",
+    title: "Island Seed Prefabs",
+    blurb:
+      "Home · mountain · volcanic · tropical · plains · boss · event — fixed seeds for world-map pins + playtests.",
+  },
+  {
     id: "survival",
     title: "Survival Seeds",
     blurb: "Minecraft-style procedural worlds — fixed seeds, biomes, caves, ore.",

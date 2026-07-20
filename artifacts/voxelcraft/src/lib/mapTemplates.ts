@@ -22,15 +22,23 @@ import {
   type WorldFileParams,
 } from "./worldShare";
 import { buildFallenKingBossArena } from "./fallenKingsHorn";
+import {
+  ISLAND_BIOME_KITS,
+  ISLAND_PREFABS,
+  buildPrefabIsland,
+  type IslandPrefab,
+} from "./islandSeeds";
 
 /**
  * Pre-made maps + Minecraft-style survival seed worlds. Arena/dungeon templates
  * use a finite containment box (genArena / genDungeon). Survival templates omit
  * `scene.map` so the engine builds procedural seed terrain (MC-chunk style).
+ * Island prefabs: archetype + seed → shell + biome kit (see islandSeeds.ts).
  * All flow through the normal scene pipeline (solo localStorage save).
  */
 export type MapGroup =
   | "survival"
+  | "islands"
   | "home"
   | "sector"
   | "event"
@@ -66,6 +74,8 @@ export function mapTemplateKit(tpl: MapTemplate): MapKit {
   if (tpl.kit) return tpl.kit;
   if (tpl.group === "survival" || tpl.id.startsWith("survival-")) return "survival";
   if (
+    tpl.group === "islands" ||
+    tpl.id.startsWith("prefab-") ||
     tpl.id === "pirate-test-island" ||
     tpl.id === "lobby-hub" ||
     tpl.id === "starter-village" ||
@@ -87,6 +97,7 @@ export function mapTemplateGroup(tpl: MapTemplate): MapGroup {
   if (tpl.group) return tpl.group;
   if (tpl.dungeon || tpl.id.startsWith("dungeon-")) return "dungeon";
   if (tpl.id.startsWith("survival-")) return "survival";
+  if (tpl.id.startsWith("prefab-")) return "islands";
   if (tpl.id.startsWith("sector-")) return "sector";
   if (tpl.id.startsWith("event-")) return "event";
   if (tpl.id.startsWith("instance-")) return "instance";
@@ -1105,7 +1116,30 @@ function survivalTemplate(
   };
 }
 
+/** Convert island prefabs → lobby MapTemplates (seed island system). */
+function prefabToMapTemplate(p: IslandPrefab): MapTemplate {
+  const kit = ISLAND_BIOME_KITS[p.archetype];
+  return {
+    id: p.id,
+    name: p.name,
+    blurb: p.blurb,
+    size: kit.sizeLabel + (p.alwaysInWorld ? " · map pin" : ""),
+    group: "islands",
+    icon: p.icon ?? "🏝️",
+    kit: p.archetype === "boss" ? "none" : "island",
+    seedLabel: p.seed,
+    build: () => buildPrefabIsland(p),
+  };
+}
+
+/** Prefab seeds for world-map placement + lobby playtests. */
+export const ISLAND_SEED_TEMPLATES: MapTemplate[] =
+  ISLAND_PREFABS.map(prefabToMapTemplate);
+
 export const MAP_TEMPLATES: MapTemplate[] = [
+  // —— Island seed prefabs (home / mountain / volcanic / tropical / plains / boss / event) ——
+  ...ISLAND_SEED_TEMPLATES,
+
   // —— Minecraft-like survival seeds (procedural, fixed seeds) ——
   survivalTemplate(
     "survival-classic",

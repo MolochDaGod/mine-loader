@@ -176,6 +176,7 @@ export const PROPS: ModelDef[] = [
     dir: "islands",
     file: "pirate_test_island.glb",
     targetHeight: 26,
+    cdnKey: "models/islands/world-fleet/pirate_test_island.glb",
   },
   // tropical practice island (sail target / modular event island)
   {
@@ -185,6 +186,7 @@ export const PROPS: ModelDef[] = [
     dir: "islands",
     file: "tropical_practice_island.glb",
     targetHeight: 18,
+    cdnKey: "models/islands/world-fleet/tropical_practice_island.glb",
   },
   // Improved fleet shells (sectors / events / beaches)
   {
@@ -376,6 +378,7 @@ export const PROPS: ModelDef[] = [
     dir: "islands",
     file: "home_raft.glb",
     targetHeight: 1.2,
+    cdnKey: "models/islands/world-fleet/home_raft.glb",
   },
   {
     key: "dock_boat",
@@ -384,6 +387,7 @@ export const PROPS: ModelDef[] = [
     dir: "islands",
     file: "dock_boat.glb",
     targetHeight: 2.4,
+    cdnKey: "models/islands/world-fleet/dock_boat.glb",
   },
   // Viking fisherman house — island town dock + neutral NPC nav
   {
@@ -450,23 +454,24 @@ export const PROPS: ModelDef[] = [
     targetHeight: 3.2,
   },
   // --- World fleet: 9 sectors / lobby / events / instances (process-world-fleet) ---
-  { key: "sector_01_home_reef", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_01_home_reef.glb", targetHeight: 14 },
-  { key: "sector_02_tropical", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_02_tropical.glb", targetHeight: 16 },
-  { key: "sector_03_lowpoly", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_03_lowpoly.glb", targetHeight: 18 },
-  { key: "sector_04_docks", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_04_docks.glb", targetHeight: 8 },
-  { key: "sector_05_terrain", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_05_terrain.glb", targetHeight: 10 },
-  { key: "sector_06_beach", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_06_beach.glb", targetHeight: 12 },
-  { key: "sector_07_village", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_07_village.glb", targetHeight: 16 },
-  { key: "sector_08_skycastle", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_08_skycastle.glb", targetHeight: 22 },
-  { key: "sector_09_castle_town", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_09_castle_town.glb", targetHeight: 20 },
-  { key: "lobby_hub_island", kind: "prop", format: "glb", dir: "islands/lobby", file: "lobby_hub_island.glb", targetHeight: 14 },
-  { key: "lobby_docks", kind: "prop", format: "glb", dir: "islands/lobby", file: "lobby_docks.glb", targetHeight: 6 },
-  { key: "event_beach_skirmish", kind: "prop", format: "glb", dir: "islands/events", file: "event_beach_skirmish.glb", targetHeight: 12 },
-  { key: "event_sky_fort", kind: "prop", format: "glb", dir: "islands/events", file: "event_sky_fort.glb", targetHeight: 22 },
-  { key: "reward_tropical_rich", kind: "prop", format: "glb", dir: "islands/events", file: "reward_tropical_rich.glb", targetHeight: 16 },
-  { key: "sink_salvage_isle", kind: "prop", format: "glb", dir: "islands/events", file: "sink_salvage_isle.glb", targetHeight: 12 },
-  { key: "instance_dungeon_isle", kind: "prop", format: "glb", dir: "islands/instances", file: "instance_dungeon_isle.glb", targetHeight: 18 },
-  { key: "instance_raft_encounter", kind: "prop", format: "glb", dir: "islands/instances", file: "instance_raft_encounter.glb", targetHeight: 4 },
+  // CDN: models/islands/world-fleet/** (upload_world_fleet_r2.mjs)
+  { key: "sector_01_home_reef", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_01_home_reef.glb", targetHeight: 14, cdnKey: "models/islands/world-fleet/sectors/sector_01_home_reef.glb" },
+  { key: "sector_02_tropical", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_02_tropical.glb", targetHeight: 16, cdnKey: "models/islands/world-fleet/sectors/sector_02_tropical.glb" },
+  { key: "sector_03_lowpoly", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_03_lowpoly.glb", targetHeight: 18, cdnKey: "models/islands/world-fleet/sectors/sector_03_lowpoly.glb" },
+  { key: "sector_04_docks", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_04_docks.glb", targetHeight: 8, cdnKey: "models/islands/world-fleet/sectors/sector_04_docks.glb" },
+  { key: "sector_05_terrain", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_05_terrain.glb", targetHeight: 10, cdnKey: "models/islands/world-fleet/sectors/sector_05_terrain.glb" },
+  { key: "sector_06_beach", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_06_beach.glb", targetHeight: 12, cdnKey: "models/islands/world-fleet/sectors/sector_06_beach.glb" },
+  { key: "sector_07_village", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_07_village.glb", targetHeight: 16, cdnKey: "models/islands/world-fleet/sectors/sector_07_village.glb" },
+  { key: "sector_08_skycastle", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_08_skycastle.glb", targetHeight: 22, cdnKey: "models/islands/world-fleet/sectors/sector_08_skycastle.glb" },
+  { key: "sector_09_castle_town", kind: "prop", format: "glb", dir: "islands/sectors", file: "sector_09_castle_town.glb", targetHeight: 20, cdnKey: "models/islands/world-fleet/sectors/sector_09_castle_town.glb" },
+  { key: "lobby_hub_island", kind: "prop", format: "glb", dir: "islands/lobby", file: "lobby_hub_island.glb", targetHeight: 14, cdnKey: "models/islands/world-fleet/lobby/lobby_hub_island.glb" },
+  { key: "lobby_docks", kind: "prop", format: "glb", dir: "islands/lobby", file: "lobby_docks.glb", targetHeight: 6, cdnKey: "models/islands/world-fleet/lobby/lobby_docks.glb" },
+  { key: "event_beach_skirmish", kind: "prop", format: "glb", dir: "islands/events", file: "event_beach_skirmish.glb", targetHeight: 12, cdnKey: "models/islands/world-fleet/events/event_beach_skirmish.glb" },
+  { key: "event_sky_fort", kind: "prop", format: "glb", dir: "islands/events", file: "event_sky_fort.glb", targetHeight: 22, cdnKey: "models/islands/world-fleet/events/event_sky_fort.glb" },
+  { key: "reward_tropical_rich", kind: "prop", format: "glb", dir: "islands/events", file: "reward_tropical_rich.glb", targetHeight: 16, cdnKey: "models/islands/world-fleet/events/reward_tropical_rich.glb" },
+  { key: "sink_salvage_isle", kind: "prop", format: "glb", dir: "islands/events", file: "sink_salvage_isle.glb", targetHeight: 12, cdnKey: "models/islands/world-fleet/events/sink_salvage_isle.glb" },
+  { key: "instance_dungeon_isle", kind: "prop", format: "glb", dir: "islands/instances", file: "instance_dungeon_isle.glb", targetHeight: 18, cdnKey: "models/islands/world-fleet/instances/instance_dungeon_isle.glb" },
+  { key: "instance_raft_encounter", kind: "prop", format: "glb", dir: "islands/instances", file: "instance_raft_encounter.glb", targetHeight: 4, cdnKey: "models/islands/world-fleet/instances/instance_raft_encounter.glb" },
   { key: "building", kind: "prop", format: "fbx", dir: "props", file: "Building_1.fbx", targetHeight: 7, structure: { footprint: { w: 7, d: 7 }, door: { side: "-z", offset: 0 } } },
   { key: "bridge", kind: "prop", format: "fbx", dir: "props", file: "Bridge_2.fbx", targetHeight: 3 },
   // classic Minecraft-style chest GLB (rigged lid; replaces the old Chest.fbx
