@@ -27,6 +27,7 @@ export const CANON_LOCO = [
 export const CANON_COMBAT = [
   "Punch",
   "Kick",
+  "Headbutt",
   "Hit",
   "Death",
   "SwordIdle",
@@ -121,7 +122,11 @@ export const CLIP_ALIASES: Record<string, string[]> = {
     "Overhead",
     "2h_melee_attack",
     "Attack_Heavy",
+    "GreatSwordSlash",
+    "TwoHandAttack",
+    "2H_Sword_Attack",
   ],
+  Headbutt: ["Headbutt", "HeadButt", "Head_Butt", "HeadBash", "HeadAttack"],
   MagicCast: [
     "MagicCast",
     "Cast",

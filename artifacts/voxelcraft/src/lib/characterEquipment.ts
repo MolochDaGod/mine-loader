@@ -399,6 +399,11 @@ export const WEAPON_HAND_GRIP: Record<string, Partial<HandGripSpec>> = {
   falchion: { offset: [0, -0.16, 0.03], scale: 0.55 },
   flail: { offset: [0, -0.14, 0.03], scale: 0.5 },
   war_maul: { offset: [0, -0.14, 0.03], scale: 0.48 },
+  // 2H / greatsword — slightly smaller so end frames don't bury the blade
+  greatsword: { offset: [0, -0.2, 0.02], scale: 0.42, rotDeg: [0, 0, 0] },
+  great_sword: { offset: [0, -0.2, 0.02], scale: 0.42 },
+  two_handed_sword: { offset: [0, -0.2, 0.02], scale: 0.42 },
+  claymore: { offset: [0, -0.2, 0.02], scale: 0.42 },
   battle_axe: { rotDeg: [-15, 10, 0], offset: [0, -0.16, 0.03], scale: 0.5 },
   rondel_dagger: { offset: [0, -0.12, 0.03], scale: 0.65 },
   longbow: { rotDeg: [0, 0, 0], offset: [0, -0.1, 0.05], scale: 0.45 },

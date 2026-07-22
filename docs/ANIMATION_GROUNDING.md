@@ -76,11 +76,33 @@ Aliases map grudge6 pack names (`sword_shield_attack`, `SS_Attack`, …) onto th
 - ❌ Fit character height onto weapons/projectiles  
 - ❌ Different anim systems per race without alias SSOT  
 
+## Lesson learned: GreatSword / 2H / Headbutt (look-down + through terrain)
+
+### What was wrong
+1. **Hip/root position tracks** on combat clips shifted the body during the swing.
+2. **`clampWhenFinished = true`** froze the **last frame** of GreatSword (bent over, blade/head low).
+3. **`reGroundAfterAnimSample` ran on that end pose** — skinned AABB min.y was the sword tip or head through the ground, so feet correction pushed the whole mesh wrong.
+4. Idle then faded in **on top of** a still-weighted end pose → character stayed pointing down / skating through terrain.
+
+### What we did
+1. Strip hip **position** (+ root **scale**) on biped character load (`prepareClipsForGroundedKit`).
+2. For combat one-shots (`GreatSword`, `SwordAttack`, `Headbutt`, `Kick`, Attack1–3, …): **`clampWhenFinished = false`**.
+3. On clip **finished**: fully **stop** one-shot (weight 0) → restore **Idle** weight → `mixer.update(0)` → **then** re-ground feet.
+4. Milder **lunge** on 2H skill defs; smaller **greatsword** hand grip scale.
+5. List of risky clips in `COMBAT_ONESHOT_NO_CLAMP_END` / `HIGH_RISK_ROOT_MOTION_CLIPS` — audit any new attack the same way.
+
+### Check other clips for the same bug
+If a clip **ends bent/lunged** and is used with `playOnce` + clamp + re-ground-from-end:
+- Add name to `COMBAT_ONESHOT_NO_CLAMP_END`
+- Ensure aliases resolve in `animRetarget.ts`
+- Prefer recover-to-Idle before any feet math
+
 ## Confirmation
 
 ```
 [ ] Idle: |feet minY| < 0.12
-[ ] SwordAttack one-shot: no permanent float after end
+[ ] GreatSword / SwordAttack end: upright Idle, no look-down freeze
+[ ] Headbutt / Kick: no terrain pierce after end
 [ ] Foe + player same Idle/Attack names resolve
 [ ] animGrounding tests green
 ```

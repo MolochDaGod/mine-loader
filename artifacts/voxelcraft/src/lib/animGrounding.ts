@@ -45,23 +45,38 @@ function trackIsRootMotion(track: THREE.KeyframeTrack): boolean {
   return ROOT_MOTION_BONE_HINTS.some((h) => bone.includes(h));
 }
 
+/** Root scale tracks also skew AABB / "giant" 2H poses. */
+function trackIsRootScale(track: THREE.KeyframeTrack): boolean {
+  const lower = track.name.toLowerCase().replace(/\s+/g, "");
+  if (!lower.endsWith(".scale") && lower !== "scale") return false;
+  if (lower === "scale") return true;
+  const bone = lower.replace(/\.scale.*/, "").split("/").pop() || "";
+  return ROOT_MOTION_BONE_HINTS.some((h) => bone.includes(h));
+}
+
 /**
- * Clone clip with hip/root position tracks removed (rotation-only locomotion/combat).
- * Use for ALL grounded kits (box_hero, grudge6, TVS) unless true root-motion gameplay.
+ * Clone clip with hip/root position (+ optional root scale) removed.
+ * Use for ALL grounded biped kits unless true root-motion gameplay.
+ *
+ * LESSON (GreatSword / 2H / Headbutt):
+ * Position tracks on hips + clampWhenFinished on deep end poses caused
+ * feet-through-terrain and "pointing at ground" until idle restored.
+ * Always strip hip position; never re-ground from a clamped attack pose.
  */
 export function stripPositionTracks(
   clip: THREE.AnimationClip,
-  opts?: { keepRootTranslationXZ?: boolean },
+  opts?: { keepRootTranslationXZ?: boolean; stripRootScale?: boolean },
 ): THREE.AnimationClip {
   const keepXZ = opts?.keepRootTranslationXZ === true;
+  const stripScale = opts?.stripRootScale !== false;
   const tracks: THREE.KeyframeTrack[] = [];
   for (const t of clip.tracks) {
+    if (stripScale && trackIsRootScale(t)) continue;
     if (!trackIsRootMotion(t)) {
       tracks.push(t);
       continue;
     }
     if (keepXZ && t instanceof THREE.VectorKeyframeTrack) {
-      // Zero Y channel only — rare; default is full strip
       const vals = t.values.slice();
       for (let i = 1; i < vals.length; i += 3) vals[i] = 0;
       tracks.push(
@@ -73,15 +88,50 @@ export function stripPositionTracks(
   return new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
 }
 
-/** Apply stripPositionTracks to every clip in a list (idempotent names). */
+/** Apply stripPositionTracks to every clip in a list (idempotent). */
 export function prepareClipsForGroundedKit(
   clips: THREE.AnimationClip[],
 ): THREE.AnimationClip[] {
   return clips.map((c) => {
-    // Skip pure locomotion root-motion if already clean (no hip position)
-    const hasRootPos = c.tracks.some(trackIsRootMotion);
-    return hasRootPos ? stripPositionTracks(c) : c;
+    const dirty =
+      c.tracks.some(trackIsRootMotion) || c.tracks.some(trackIsRootScale);
+    return dirty ? stripPositionTracks(c) : c;
   });
+}
+
+/**
+ * Combat one-shots that often end in a deep bend / lunge (risk: look-down +
+ * terrain pierce if clampWhenFinished freezes last frame).
+ * Prefer Idle recover without holding end pose.
+ */
+export const COMBAT_ONESHOT_NO_CLAMP_END = [
+  "GreatSword",
+  "SwordAttack",
+  "Punch",
+  "Kick",
+  "Headbutt",
+  "HeadButt",
+  "HeavyAttack",
+  "2H_Attack",
+  "Overhead",
+  "Attack_Heavy",
+  "Attack01",
+  "Attack1",
+  "Attack2",
+  "Attack3",
+  "MeleeAttack",
+  "Slash",
+  "MagicArea",
+  "Dodge",
+  "Roll",
+  "Jump",
+] as const;
+
+export function isCombatOneShotNoClampEnd(clipName: string): boolean {
+  const n = clipName.toLowerCase().replace(/[\s_-]+/g, "");
+  return COMBAT_ONESHOT_NO_CLAMP_END.some(
+    (c) => n.includes(c.toLowerCase().replace(/[\s_-]+/g, "")),
+  );
 }
 
 /** Skinned body AABB (ignores weapons/props parented later). */
@@ -261,13 +311,24 @@ export function diagnoseCharacterLook(holder: THREE.Object3D): CharacterLookRepo
 
 /**
  * Weapon skill / combat one-shot names that often ship with root translation.
- * Always strip when binding.
+ * Always strip when binding. Keep in sync with COMBAT_ONESHOT_NO_CLAMP_END.
  */
 export const HIGH_RISK_ROOT_MOTION_CLIPS = [
   "SwordAttack",
   "GreatSword",
   "Punch",
   "Kick",
+  "Headbutt",
+  "HeadButt",
+  "HeavyAttack",
+  "2H_Attack",
+  "Overhead",
+  "Attack01",
+  "Attack1",
+  "Attack2",
+  "Attack3",
+  "MeleeAttack",
+  "Slash",
   "Dodge",
   "Roll",
   "MagicCast",

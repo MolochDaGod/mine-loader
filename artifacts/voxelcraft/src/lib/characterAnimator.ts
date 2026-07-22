@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { resolveClipName, clipCandidates } from "./animRetarget";
-import { reGroundAfterAnimSample } from "./animGrounding";
+import {
+  isCombatOneShotNoClampEnd,
+  reGroundAfterAnimSample,
+} from "./animGrounding";
 
 /* =====================================================
    CHARACTER ANIMATOR
@@ -128,7 +131,11 @@ export class CharacterAnimator {
     const ts = fit && fit > 0 ? a.getClip().duration / fit : timeScale;
     a.reset();
     a.setLoop(THREE.LoopOnce, 1);
-    a.clampWhenFinished = true;
+    // GreatSword / 2H / Headbutt end in deep poses — do NOT clamp last frame
+    // or we freeze "looking at ground / sword through terrain" until idle wins.
+    a.clampWhenFinished = hold
+      ? true
+      : !isCombatOneShotNoClampEnd(resolved);
     a.setEffectiveTimeScale(ts);
     a.setEffectiveWeight(1);
     a.enabled = true;
@@ -138,11 +145,41 @@ export class CharacterAnimator {
     this.oneShot = a;
     this.oneShotHold = hold;
     this.onOneShotEnd = () => {
-      if (!skipReground) this.reGround();
       onEnd?.();
     };
-    // Immediate sample so first attack frame doesn't float
+    // Immediate sample + feet fix (start of swing, not end pose)
     this.mixer.update(1 / 60);
+    if (!skipReground) this.reGround();
+  }
+
+  /**
+   * Recover upright idle after a combat one-shot.
+   * Order matters: kill end pose → sample Idle → THEN re-ground feet.
+   * (Re-grounding while still in GreatSword end frame uses a bent AABB and
+   * shoves the body through / above terrain.)
+   */
+  private recoverFromOneShot(
+    finished: THREE.AnimationAction | null,
+    hold: boolean,
+    skipReground: boolean,
+  ): void {
+    if (hold) return;
+    // Fully stop attack so last keyframe (look-down) has zero weight
+    if (finished) {
+      finished.fadeOut(0.08);
+      finished.setEffectiveWeight(0);
+      finished.stop();
+      finished.enabled = false;
+    }
+    if (this.base) {
+      this.base.enabled = true;
+      this.base.setEffectiveWeight(1);
+      this.base.setEffectiveTimeScale(1);
+      this.base.fadeIn(0.12);
+      this.base.play();
+    }
+    // Sample idle standing pose, then feet on local ground
+    this.mixer.update(0);
     if (!skipReground) this.reGround();
   }
 
@@ -154,18 +191,9 @@ export class CharacterAnimator {
     this.oneShot = null;
     this.onOneShotEnd = null;
     this.oneShotHold = false;
-    // hold (Death): leave the clamped final pose in place (one-shot keeps weight
-    // 1, base stays faded out) until forceBase() resets it. Otherwise fade the
-    // base back in under the finished clip.
+    // hold (Death): leave the clamped final pose until forceBase()
     if (!hold) {
-      if (this.base) {
-        this.base.enabled = true;
-        this.base.setEffectiveWeight(1);
-        this.base.fadeIn(0.18);
-        this.base.play();
-      }
-      if (finished) finished.fadeOut(0.18);
-      this.reGround();
+      this.recoverFromOneShot(finished, false, false);
     }
     cb?.();
   };

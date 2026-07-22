@@ -7,6 +7,7 @@ import {
   diagnoseCharacterLook,
   placeFeetOnTerrain,
   feetMatchTerrain,
+  isCombatOneShotNoClampEnd,
 } from "./animGrounding";
 
 describe("animGrounding", () => {
@@ -72,5 +73,26 @@ describe("animGrounding", () => {
     const box = new THREE.Box3().setFromObject(mesh);
     // world feet ≈ terrain
     expect(Math.abs(box.min.y - 48)).toBeLessThan(0.1);
+  });
+
+  it("flags GreatSword / Headbutt / Attack chain as no-clamp combat ends", () => {
+    expect(isCombatOneShotNoClampEnd("GreatSword")).toBe(true);
+    expect(isCombatOneShotNoClampEnd("Headbutt")).toBe(true);
+    expect(isCombatOneShotNoClampEnd("Attack2")).toBe(true);
+    expect(isCombatOneShotNoClampEnd("SwordAttack")).toBe(true);
+    expect(isCombatOneShotNoClampEnd("Idle")).toBe(false);
+  });
+
+  it("strips root scale tracks that inflate 2H poses", () => {
+    const times = new Float32Array([0, 1]);
+    const scale = new Float32Array([1, 1, 1, 2, 2, 2]);
+    const rot = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1]);
+    const clip = new THREE.AnimationClip("GreatSword", 1, [
+      new THREE.VectorKeyframeTrack("mixamorigHips.scale", times, scale),
+      new THREE.QuaternionKeyframeTrack("mixamorigHips.quaternion", times, rot),
+    ]);
+    const clean = stripPositionTracks(clip);
+    expect(clean.tracks.some((t) => t.name.includes("scale"))).toBe(false);
+    expect(clean.tracks.some((t) => t.name.includes("quaternion"))).toBe(true);
   });
 });
