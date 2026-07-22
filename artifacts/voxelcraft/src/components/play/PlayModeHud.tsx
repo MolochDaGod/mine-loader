@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useGame } from "@/hooks/useGame";
 import { useModelIcon } from "@/lib/modelIcon";
 import type { InventoryItem } from "@/lib/gameTypes";
@@ -83,6 +83,15 @@ export function PlayModeHud({
   } = useGame();
   const [hudMode, setHudMode] = useState<PlayHudMode>("harvest");
   const [autoHarvest, setAutoHarvest] = useState(false);
+
+  // Sync from engine Hold-Q (combat.hudMode) so HUD matches engine routing
+  useEffect(() => {
+    if (combat?.hudMode && combat.hudMode !== hudMode) {
+      setHudMode(combat.hudMode);
+    }
+    // Only react to engine snapshot; local toggle still drives setMode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [combat?.hudMode]);
 
   const setMode = (m: PlayHudMode) => {
     setHudMode(m);

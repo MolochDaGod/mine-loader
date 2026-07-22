@@ -394,6 +394,14 @@ export interface CombatState {
   gunCharge: number;
   /** Held weapon is the seeker bomb gun. */
   gun: boolean;
+  /** Hold-E block active */
+  blocking: boolean;
+  /** Z sheath — weapons hidden */
+  sheathed: boolean;
+  /** harvest | combat HUD mode (Hold Q) */
+  hudMode: "harvest" | "combat";
+  /** Ally focus index for heals (0 = self) */
+  allyFocus: number;
 }
 
 type FoeState =
@@ -1697,6 +1705,8 @@ export class VoxelEngine {
   // first-person held item (tool/weapon view-model), parented to the camera
   private heldHolder: THREE.Group | null = null;
   private heldKey: string | null = null;
+  /** Active hotbar index (0–8) mirrored from React for Tap-Q swap. */
+  private heldSlot = 0;
   private heldToken = 0;
   private heldBob = 0;
   // optional weapon damage for the held item (set from the React inventory via
@@ -1959,6 +1969,15 @@ export class VoxelEngine {
   private focusStrafe = false;
   private rmbDownAt = 0;
   private rmbMoved = false;
+  /** Canonical combat: hold-E block, Z sheath, Q hold/tap mode */
+  private playBlocking = false;
+  private weaponsSheathed = false;
+  private qDownAt = 0;
+  private qHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  private static readonly Q_HOLD_MS = 220;
+  private static readonly DOUBLE_TAP_MS = 260;
+  private lastMoveTap = new Map<string, number>();
+  private allyFocusIdx = 0;
   // equipped armor defense points; mitigates incoming damage in damagePlayer.
   // Mirrored from the React equipment loadout via setArmorDefense.
   private playArmorDef = 0;
@@ -2052,6 +2071,10 @@ export class VoxelEngine {
    * React renders InteractContextMenu; null = closed.
    */
   onInteractMenu?: (menu: InteractMenuPayload | null) => void;
+  /** Hold-Q mode switch (combat ↔ harvest) — sync React PlayModeHud */
+  onPlayHudModeChange?: (mode: "harvest" | "combat") => void;
+  /** Tap-Q weapon/tool swap — React sets held inventory slot */
+  onHotbarSwap?: (slotIndex: number) => void;
   /** Timed workbench / refinery job completed — React grants loot + profession XP. */
   onWorkbenchJobDone?: (job: WorkbenchJobInstance, output: {
     itemId: string;
@@ -8242,29 +8265,94 @@ export class VoxelEngine {
 
   /* ---------- lock-on targeting (Play mode) ---------- */
 
-  /** R: toggle lock-on. If already locked (to a still-valid foe) it releases;
-   *  otherwise it locks the nearest living foe in range with line of sight. */
-  private toggleLockOn() {
+  /**
+   * Soft-lock cycle (Tab / Ctrl+Tab). dir +1 next, -1 previous.
+   * God-dragon arenas cycle weak points first.
+   */
+  private cycleLockOn(dir: 1 | -1 = 1) {
     if (this.mode !== "play" || this.playDead) return;
-    // God-dragon hot zones: R cycles soft focus (danger-room weak points)
     if (this.godDragonArena && this.godDragonArena.living.length > 0) {
       const id = this.godDragonArena.cycleFocus(this.playPos);
-      // Clear classic foe lock when focusing dragons
       this.lockTarget = null;
       if (id) {
         this.emitCombat(true);
         return;
       }
     }
-    if (
-      this.lockTarget &&
-      this.foes.includes(this.lockTarget) &&
-      this.lockTarget.state !== "dead"
-    ) {
+    const living = this.foes.filter((f) => f.state !== "dead");
+    if (living.length === 0) {
       this.lockTarget = null;
       this.emitCombat(true);
       return;
     }
+    living.sort((a, b) => {
+      const da = Math.hypot(
+        a.holder.position.x - this.playPos.x,
+        a.holder.position.z - this.playPos.z,
+      );
+      const db = Math.hypot(
+        b.holder.position.x - this.playPos.x,
+        b.holder.position.z - this.playPos.z,
+      );
+      return da - db;
+    });
+    let idx = this.lockTarget ? living.indexOf(this.lockTarget) : -1;
+    if (idx < 0) idx = dir > 0 ? -1 : 0;
+    idx = (idx + dir + living.length) % living.length;
+    this.lockTarget = living[idx];
+    this.emitCombat(true);
+  }
+
+  /** Shift+Tab — cycle ally focus (self included as index 0) for heals. */
+  private cycleAllyFocus() {
+    const n = Math.max(1, this.allies.length + 1); // +1 self
+    this.allyFocusIdx = (this.allyFocusIdx + 1) % n;
+    this.emitCombat(true);
+  }
+
+  /** Legacy toggle name kept for any remaining callers. */
+  private toggleLockOn() {
+    this.cycleLockOn(1);
+  }
+
+  private tryRoll() {
+    // X / XA / XD — roll back or side using move keys held with roll
+    if (this.mode !== "play" || this.playDead || this.playDodgeCd > 0) return;
+    if (this.playStamina < DODGE_COST) return;
+    this.playStamina -= DODGE_COST;
+    this.playDodgeT = DODGE_DUR;
+    this.playDodgeCd = DODGE_CD;
+    const fwd = new THREE.Vector3(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
+    const right = new THREE.Vector3(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
+    const dir = new THREE.Vector3();
+    if (this.held("moveLeft")) dir.sub(right);
+    else if (this.held("moveRight")) dir.add(right);
+    else dir.copy(fwd).multiplyScalar(-1); // back
+    if (dir.lengthSq() < 0.001) dir.copy(fwd).multiplyScalar(-1);
+    dir.normalize();
+    this.playDodgeDir.copy(dir);
+    this.emitCombat(true);
+  }
+
+  private tryClassAbility() {
+    // Class ability 0 — prefer magic push / combat skill; extend via loadout later
+    if (this.heldMagic) this.castSpell("push");
+    else this.performAttack();
+    this.emitCombat(true);
+  }
+
+  private tryUltimate() {
+    // Ultimate / relic — strong magic or heavy attack
+    if (this.heldMagic) this.castSpell("fireball");
+    else {
+      this.comboStage = 2;
+      this.performAttack();
+    }
+    this.emitCombat(true);
+  }
+
+  /** @deprecated path for old nearest-only lock; use cycleLockOn */
+  private _legacyPickNearestLock() {
     let best: Foe | null = null;
     let bestDist = Infinity;
     for (const f of this.foes) {
@@ -8517,6 +8605,8 @@ export class VoxelEngine {
     this.playParryCd = 0;
     this.playDodgeT = 0;
     this.playDodgeCd = 0;
+    this.playBlocking = false;
+    this.weaponsSheathed = false;
     this.playHurtT = 0;
     this.playDead = false;
     this.playRespawnT = 0;
@@ -8734,30 +8824,57 @@ export class VoxelEngine {
       case "parachute":
         this.toggleParachute();
         break;
+      case "block":
+        // Hold starts guard (polled via held("block") in damage path)
+        this.playBlocking = true;
+        break;
       case "parry":
         if (!this.playDead && !this.mountedBoat) this.tryParry();
         break;
       case "dodge":
         if (!this.playDead && !this.mountedBoat) this.tryDodge();
         break;
+      case "roll":
+        if (!this.playDead && !this.mountedBoat) this.tryRoll();
+        break;
+      case "classAbility":
+        if (!this.playDead) this.tryClassAbility();
+        break;
+      case "ultimate":
+        if (!this.playDead) this.tryUltimate();
+        break;
+      case "sheath":
+        this.weaponsSheathed = !this.weaponsSheathed;
+        if (this.heldHolder) this.heldHolder.visible = !this.weaponsSheathed && this.camView === "first";
+        this.emitCombat(true);
+        break;
       case "lockon":
-        if (!this.playDead && !this.mountedBoat) this.toggleLockOn();
+        if (!this.playDead && !this.mountedBoat) this.cycleLockOn(1);
+        break;
+      case "lockonPrev":
+        if (!this.playDead && !this.mountedBoat) this.cycleLockOn(-1);
+        break;
+      case "allyTarget":
+        this.cycleAllyFocus();
+        break;
+      case "weaponSwap":
+        // Tap Q handled specially; edge fire only if not modeHold
+        break;
+      case "modeHold":
+        // Hold Q handled specially
         break;
       case "aim":
         if (this.pointerLocked && !this.playDead) {
-          // Harvest mode: RMB opens asset context menu (uMMORPG interactable).
-          // If a target is under the reticle, skip ADS; otherwise aim as usual.
           if (this.playHudMode === "harvest" && this.tryHarvestContextMenu()) {
             break;
           }
           this.rmbDownAt = performance.now();
           this.rmbMoved = false;
-          // Danger-room / fleet combat: RMB begins focus-or-ADS (see release)
           this.adsActive = true;
         }
         break;
       case "attack":
-        if (this.pointerLocked && !this.playDead) this.doAttackInput();
+        if (this.pointerLocked && !this.playDead && !this.weaponsSheathed) this.doAttackInput();
         break;
       case "spellFireball":
         this.castSpell("fireball");
@@ -8787,12 +8904,14 @@ export class VoxelEngine {
         break;
     }
   }
-  // Release dispatch — press-and-hold actions (aim, gun charge).
+  // Release dispatch — press-and-hold actions (aim, gun charge, block).
   private fireRelease(action: GameAction) {
+    if (action === "block") {
+      this.playBlocking = false;
+    }
     if (action === "aim") {
       this.adsActive = false;
-      // Danger-room / fleet: short RMB click (no long hold) toggles hard focus
-      // strafe-lock on soft-lock target (parity with GrudgeBuilder focusEnabled).
+      // Short RMB click toggles hard focus / soft-lock aim (cast direction, ADS, melee steer)
       const heldMs = performance.now() - this.rmbDownAt;
       if (
         this.mode === "play" &&
@@ -8803,8 +8922,8 @@ export class VoxelEngine {
         !this.rmbMoved
       ) {
         this.focusStrafe = !this.focusStrafe;
-        if (this.focusStrafe && !this.lockTarget && this.godDragonArena) {
-          this.godDragonArena.cycleFocus(this.playPos);
+        if (this.focusStrafe && !this.lockTarget) {
+          this.cycleLockOn(1);
         }
         this.emitCombat(true);
       }
@@ -9090,21 +9209,91 @@ export class VoxelEngine {
   private onKeyDown = (e: KeyboardEvent) => {
     if (this.mode !== "play" || this.playPaused) return;
     const token = e.key.toLowerCase();
+    const now = performance.now();
+
+    // Tab family — always prevent default in play
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (e.shiftKey) this.cycleAllyFocus();
+      else if (e.ctrlKey || e.metaKey) this.cycleLockOn(-1);
+      else this.cycleLockOn(1);
+      return;
+    }
+
+    // Q hold = mode radial (combat/harvest), tap = weapon/hotbar tool swap
+    if (token === "q" && !e.repeat) {
+      e.preventDefault();
+      this.qDownAt = now;
+      this.playKeys[token] = true;
+      if (this.qHoldTimer) clearTimeout(this.qHoldTimer);
+      this.qHoldTimer = setTimeout(() => {
+        // Hold confirmed → toggle harvest/combat (radial simplified for voxel)
+        const next = this.playHudMode === "combat" ? "harvest" : "combat";
+        this.setPlayHudMode(next);
+        this.onPlayHudModeChange?.(next);
+        this.qHoldTimer = null;
+      }, 220);
+      return;
+    }
+
+    // Double-tap A/D → dodge left/right
+    if ((token === "a" || token === "d") && !e.repeat) {
+      const last = this.lastMoveTap.get(token) || 0;
+      if (now - last < 260 && !this.playDead) {
+        this.tryDodge();
+        // force dodge direction
+        const right = new THREE.Vector3(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
+        this.playDodgeDir.copy(token === "a" ? right.clone().multiplyScalar(-1) : right);
+      }
+      this.lastMoveTap.set(token, now);
+    }
+
     const actions = this.actionByToken.get(token);
-    // Own bound keys in play mode (stop space scrolling, arrow nav, etc.)
     if (actions && actions.length) e.preventDefault();
-    // Mark held for the polled movement model (whatever key is bound).
     this.playKeys[token] = true;
-    // Auto-repeat must not refire edge-triggered actions (held movement is fine).
     if (e.repeat) return;
-    if (actions) for (const a of actions) this.firePress(a);
+    // Skip modeHold/weaponSwap generic fire — handled by Q path
+    if (actions) {
+      for (const a of actions) {
+        if (a === "modeHold" || a === "weaponSwap") continue;
+        this.firePress(a);
+      }
+    }
   };
   private onKeyUp = (e: KeyboardEvent) => {
     const token = e.key.toLowerCase();
     this.playKeys[token] = false;
+
+    if (token === "q") {
+      if (this.qHoldTimer) {
+        clearTimeout(this.qHoldTimer);
+        this.qHoldTimer = null;
+        // Tap Q → swap held hotbar tool / weapon (next non-empty slot)
+        this.quickSwapHotbarWeapon();
+      }
+      this.qDownAt = 0;
+    }
+
     const actions = this.actionByToken.get(token);
     if (actions) for (const a of actions) this.fireRelease(a);
   };
+
+  /** React mirrors the selected hotbar index so Tap-Q can cycle from it. */
+  setHeldSlot(slot: number) {
+    this.heldSlot = Math.max(0, Math.min(8, Math.floor(slot)));
+  }
+
+  /** Tap Q — cycle combat-relevant hotbar (weapon/tool swap among slots 0–4). */
+  private quickSwapHotbarWeapon() {
+    if (this.mode !== "play" || this.playDead) return;
+    const start = this.heldSlot;
+    // Cycle within first 5 combat/tool slots, wrapping
+    const next = (start + 1) % 5;
+    this.heldSlot = next;
+    this.onHotbarSwap?.(next);
+    this.emitCombat(true);
+  }
   private onPointerLockChange = () => {
     this.pointerLocked = document.pointerLockElement === this.canvas;
   };
@@ -14322,6 +14511,10 @@ export class VoxelEngine {
         return;
       }
     }
+    // Hold-E block: heavy mitigation (canonical guard)
+    if (this.playBlocking && this.held("block")) {
+      amount *= 0.35;
+    }
     // equipped armor mitigates the blow (shared pure curve with the React HUD)
     const dealt = reduceDamageByDefense(amount, this.playArmorDef);
     this.playHealth = Math.max(0, this.playHealth - dealt);
@@ -14498,6 +14691,10 @@ export class VoxelEngine {
       parryReady: this.playParryCd <= 0,
       parryActive: this.playParryT > 0,
       dodgeReady: this.playDodgeCd <= 0 && this.playStamina >= DODGE_COST,
+      blocking: this.playBlocking && this.held("block"),
+      sheathed: this.weaponsSheathed,
+      hudMode: this.playHudMode,
+      allyFocus: this.allyFocusIdx,
       attacking: this.playAttackT > 0,
       hurt: this.playHurtT > 0,
       dead: this.playDead,

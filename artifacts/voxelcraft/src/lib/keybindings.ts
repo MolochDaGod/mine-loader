@@ -1,10 +1,11 @@
 /* =====================================================
-   PLAY-MODE KEYBINDINGS
-   Maps abstract game actions (move/jump/attack/hotbar slots…) to input tokens
-   so every Play-mode control is remappable. An input token is either a
-   lowercased keyboard key (`e.key.toLowerCase()`, e.g. "w", " ", "shift") or a
-   mouse button token ("mouse0".."mouse4"). The engine routes its hardcoded input
-   checks through this map; the Controls panel edits it; the save persists it.
+   PLAY-MODE KEYBINDINGS — canonical Grudge combat map
+   SSOT intent matches shared/definitions/canonicalCombatControls
+   (GrudgeBuilder) + Voxel Realms play mode.
+
+   Hold Q = harvest/combat radial · Tap Q = weapon/tool swap
+   E block · C parry · F class · R ultimate · 1–5 skills
+   AA/DD dodge · X roll · RMB focus · Tab soft-lock
 ===================================================== */
 
 import { HOTBAR_SIZE } from "./items";
@@ -20,9 +21,18 @@ export const GAME_ACTIONS = [
   "sprint",
   "interact",
   "leaveDungeon",
-  "dodge",
+  "block",
   "parry",
+  "dodge",
+  "roll",
+  "classAbility",
+  "ultimate",
+  "sheath",
   "lockon",
+  "lockonPrev",
+  "allyTarget",
+  "modeHold",
+  "weaponSwap",
   "camera",
   "parachute",
   "attack",
@@ -54,7 +64,6 @@ export interface ActionDef {
   id: GameAction;
   label: string;
   group: string;
-  /** short description of what the action does */
   hint?: string;
 }
 
@@ -62,61 +71,87 @@ export interface ActionDef {
 export const ACTION_DEFS: ActionDef[] = [
   { id: "moveForward", label: "Move Forward", group: "Movement", hint: "Walk forward" },
   { id: "moveBack", label: "Move Back", group: "Movement", hint: "Walk backward" },
-  { id: "moveLeft", label: "Strafe Left", group: "Movement" },
-  { id: "moveRight", label: "Strafe Right", group: "Movement" },
-  { id: "jump", label: "Jump / Swim Up", group: "Movement", hint: "Jump, or rise in water/lava" },
+  { id: "moveLeft", label: "Strafe / Turn Left", group: "Movement", hint: "Double-tap = dodge left" },
+  { id: "moveRight", label: "Strafe / Turn Right", group: "Movement", hint: "Double-tap = dodge right" },
+  { id: "jump", label: "Jump / Swim Up / Wall Grab", group: "Movement", hint: "Jump; air + near wall = climb" },
   { id: "sink", label: "Dive / Swim Down", group: "Movement", hint: "Sink in water/lava" },
   { id: "sprint", label: "Sprint", group: "Movement", hint: "Hold to run faster" },
-  { id: "attack", label: "Attack / Fire", group: "Combat", hint: "Melee swing, fire ranged, or place a trap" },
-  { id: "aim", label: "Aim (ADS)", group: "Combat", hint: "Hold to zoom and aim ranged weapons" },
-  { id: "parry", label: "Parry", group: "Combat", hint: "Time a block to negate damage" },
-  { id: "dodge", label: "Dodge Roll", group: "Combat", hint: "Roll with brief invulnerability" },
-  { id: "lockon", label: "Lock On", group: "Combat", hint: "Target the nearest foe" },
-  { id: "spellFireball", label: "Cast Fireball", group: "Magic", hint: "Hurl an exploding fireball (needs a magic weapon + mana)" },
-  { id: "spellBlizzard", label: "Cast Blizzard", group: "Magic", hint: "Freeze an area — chills and damages foes inside" },
-  { id: "spellHeal", label: "Cast Heal", group: "Magic", hint: "Restore your own health" },
-  { id: "spellBarrier", label: "Cast Barrier", group: "Magic", hint: "Raise a shield that absorbs incoming damage" },
-  { id: "spellPush", label: "Force Push", group: "Magic", hint: "Blast foes in front of you away" },
-  { id: "ally1", label: "Ally Command 1", group: "Party", hint: "Focus / command first ally (F1)" },
-  { id: "ally2", label: "Ally Command 2", group: "Party", hint: "Focus / command second ally (F2)" },
-  { id: "ally3", label: "Ally Command 3", group: "Party", hint: "Focus / command third ally (F3)" },
-  { id: "interact", label: "Interact", group: "Interaction", hint: "Open doors/chests, use forges, fire cannons, board boats" },
-  { id: "leaveDungeon", label: "Leave Dungeon", group: "Interaction", hint: "Exit the dungeon near the entrance (L — not E)" },
-  { id: "camera", label: "Toggle Camera", group: "Interaction", hint: "First / third-person view" },
-  { id: "parachute", label: "Parachute", group: "Interaction", hint: "Deploy / cut away while falling" },
-  { id: "hotbar1", label: "Hotbar Slot 1", group: "Hotbar" },
-  { id: "hotbar2", label: "Hotbar Slot 2", group: "Hotbar" },
-  { id: "hotbar3", label: "Hotbar Slot 3", group: "Hotbar" },
-  { id: "hotbar4", label: "Hotbar Slot 4", group: "Hotbar" },
-  { id: "hotbar5", label: "Hotbar Slot 5", group: "Hotbar" },
+
+  { id: "modeHold", label: "Mode Radial (Hold)", group: "Mode", hint: "Hold Q: Combat / Harvest radial" },
+  { id: "weaponSwap", label: "Weapon / Tool Swap (Tap)", group: "Mode", hint: "Tap Q: swap primary ↔ secondary" },
+
+  { id: "attack", label: "Standard Attack", group: "Combat", hint: "Slot 1 / LMB — basic attack" },
+  { id: "aim", label: "Focus / Aim (RMB)", group: "Combat", hint: "Focus lock + ADS; steer melee & cast direction" },
+  { id: "block", label: "Block", group: "Combat", hint: "Hold E to guard" },
+  { id: "parry", label: "Parry", group: "Combat", hint: "Tap C for parry window" },
+  { id: "dodge", label: "Dodge (fallback)", group: "Combat", hint: "Optional single-key dodge; prefer AA/DD" },
+  { id: "roll", label: "Roll Back", group: "Combat", hint: "X = roll back; +A/D for side rolls" },
+  { id: "classAbility", label: "Class Ability 0", group: "Combat", hint: "F — class skill" },
+  { id: "ultimate", label: "Ultimate / Relic", group: "Combat", hint: "R — ultimate / special" },
+  { id: "sheath", label: "Sheath Weapons", group: "Combat", hint: "Z — hide / draw weapons" },
+  { id: "lockon", label: "Soft-Lock Next", group: "Combat", hint: "Tab — cycle soft-lock targets" },
+  { id: "lockonPrev", label: "Soft-Lock Previous", group: "Combat", hint: "Ctrl+Tab — previous soft-lock" },
+  { id: "allyTarget", label: "Ally Target Cycle", group: "Combat", hint: "Shift+Tab — allies + self for heals" },
+
+  { id: "hotbar1", label: "Skill / Hotbar 1 (Standard)", group: "Skills", hint: "Standard attack" },
+  { id: "hotbar2", label: "Skill / Hotbar 2 (Combo/CC)", group: "Skills", hint: "Combo / control" },
+  { id: "hotbar3", label: "Skill / Hotbar 3 (Move)", group: "Skills", hint: "Movement / strategic" },
+  { id: "hotbar4", label: "Skill / Hotbar 4 (Unique A)", group: "Skills", hint: "Weapon unique" },
+  { id: "hotbar5", label: "Skill / Hotbar 5 (Unique B)", group: "Skills", hint: "Weapon unique" },
   { id: "hotbar6", label: "Hotbar Slot 6", group: "Hotbar" },
   { id: "hotbar7", label: "Hotbar Slot 7", group: "Hotbar" },
   { id: "hotbar8", label: "Hotbar Slot 8", group: "Hotbar" },
   { id: "hotbar9", label: "Hotbar Slot 9", group: "Hotbar" },
+
+  { id: "spellFireball", label: "Cast Fireball", group: "Magic", hint: "Legacy magic bind" },
+  { id: "spellBlizzard", label: "Cast Blizzard", group: "Magic" },
+  { id: "spellHeal", label: "Cast Heal", group: "Magic" },
+  { id: "spellBarrier", label: "Cast Barrier", group: "Magic" },
+  { id: "spellPush", label: "Force Push", group: "Magic" },
+  { id: "ally1", label: "Ally Command 1", group: "Party", hint: "F1" },
+  { id: "ally2", label: "Ally Command 2", group: "Party", hint: "F2" },
+  { id: "ally3", label: "Ally Command 3", group: "Party", hint: "F3" },
+
+  { id: "interact", label: "Interact", group: "Interaction", hint: "Doors, chests, forges, boats (T)" },
+  { id: "leaveDungeon", label: "Leave Dungeon", group: "Interaction", hint: "L near entrance" },
+  { id: "camera", label: "Toggle Camera", group: "Interaction", hint: "First / third-person" },
+  { id: "parachute", label: "Parachute", group: "Interaction" },
 ];
 
-/** The original hardcoded control scheme. */
+/**
+ * Canonical default scheme (fleet-wide).
+ * Conflicts intentionally avoided: E block, C parry, F class, R ult, T interact.
+ */
 export const DEFAULT_BINDINGS: Bindings = {
   moveForward: "w",
   moveBack: "s",
   moveLeft: "a",
   moveRight: "d",
   jump: " ",
-  sink: "c",
+  sink: "control",
   sprint: "shift",
-  interact: "e",
+  interact: "t",
   leaveDungeon: "l",
-  dodge: "q",
-  parry: "f",
-  lockon: "r",
+  block: "e",
+  parry: "c",
+  dodge: "capslock", // prefer AA/DD; keep a rare single-key fallback
+  roll: "x",
+  classAbility: "f",
+  ultimate: "r",
+  sheath: "z",
+  lockon: "tab",
+  lockonPrev: "tab", // engine uses Ctrl+Tab specially
+  allyTarget: "tab", // engine uses Shift+Tab specially
+  modeHold: "q",
+  weaponSwap: "q", // engine uses hold vs tap
   camera: "v",
   parachute: "p",
   attack: "mouse0",
   aim: "mouse2",
-  spellFireball: "z",
-  spellBlizzard: "x",
+  spellFireball: "b",
+  spellBlizzard: "n",
   spellHeal: "h",
-  spellBarrier: "b",
+  spellBarrier: "j",
   spellPush: "g",
   ally1: "f1",
   ally2: "f2",
@@ -142,8 +177,7 @@ export function mouseToken(button: number): string {
   return `mouse${button}`;
 }
 
-/** Coerce an untrusted/legacy value into a valid binding map (back-compat: any
- *  missing or non-string action falls back to its default). */
+/** Coerce an untrusted/legacy value into a valid binding map. */
 export function normalizeBindings(raw: unknown): Bindings {
   const r = (raw ?? {}) as Partial<Record<GameAction, unknown>>;
   const out = {} as Bindings;
@@ -170,7 +204,10 @@ export function findConflicts(bindings: Bindings): Map<string, GameAction[]> {
     else byToken.set(t, [a]);
   }
   const conflicts = new Map<string, GameAction[]>();
-  for (const [t, list] of byToken) if (list.length > 1) conflicts.set(t, list);
+  // Q is intentionally shared (hold mode / tap swap) — not a conflict
+  for (const [t, list] of byToken) {
+    if (list.length > 1 && t !== "q" && t !== "tab") conflicts.set(t, list);
+  }
   return conflicts;
 }
 
@@ -217,4 +254,16 @@ export function inputLabel(token: string): string {
   if (NAMED_KEY_LABELS[t]) return NAMED_KEY_LABELS[t];
   if (t.length === 1) return t.toUpperCase();
   return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Short help lines for Play HUD / Help overlay */
+export function canonicalPlayHelpLines(): string[] {
+  return [
+    "Hold Q = Combat/Harvest · Tap Q = weapon/tool swap",
+    "1 standard · 2 combo/CC · 3 move · 4–5 weapon unique",
+    "F class · R ultimate · E block · C parry · Z sheath",
+    "AA/DD dodge · X roll (XA/XD side) · RMB focus aim",
+    "Tab soft-lock · Ctrl+Tab prev · Shift+Tab allies",
+    "T interact · Air+Space wall grab · X release climb",
+  ];
 }

@@ -44,6 +44,10 @@ interface Props {
   onInteractMenu?: (
     menu: import("@/lib/interact").InteractMenuPayload | null,
   ) => void;
+  /** Hold-Q harvest ↔ combat mode change from engine */
+  onPlayHudModeChange?: (mode: "harvest" | "combat") => void;
+  /** Tap-Q weapon/tool hotbar cycle from engine */
+  onHotbarSwap?: (slotIndex: number) => void;
   onWorkbenchJobDone?: (
     job: import("@/lib/interact").WorkbenchJobInstance,
     output: { itemId: string; name: string; emoji: string; count: number },
@@ -93,6 +97,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onItemUsed,
     onOpenForge,
     onInteractMenu,
+    onPlayHudModeChange,
+    onHotbarSwap,
     onWorkbenchJobDone,
     onFoeKilled,
     onReachTarget,
@@ -142,6 +148,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onItemUsed = onItemUsed;
     engine.onOpenForge = onOpenForge;
     engine.onInteractMenu = onInteractMenu;
+    engine.onPlayHudModeChange = onPlayHudModeChange;
+    engine.onHotbarSwap = onHotbarSwap;
     engine.onWorkbenchJobDone = onWorkbenchJobDone;
     engine.onFoeKilled = onFoeKilled;
     engine.onReachTarget = onReachTarget;
@@ -175,6 +183,37 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep engine callbacks current (parent re-creates closures each render).
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.onCombat = onCombat;
+    engine.onPrompt = onPrompt;
+    engine.onLoot = onLoot;
+    engine.onHarvest = onHarvest;
+    engine.onOpenContainer = onOpenContainer;
+    engine.onTrapPlaced = onTrapPlaced;
+    engine.onItemUsed = onItemUsed;
+    engine.onOpenForge = onOpenForge;
+    engine.onInteractMenu = onInteractMenu;
+    engine.onPlayHudModeChange = onPlayHudModeChange;
+    engine.onHotbarSwap = onHotbarSwap;
+    engine.onWorkbenchJobDone = onWorkbenchJobDone;
+    engine.onFoeKilled = onFoeKilled;
+    engine.onReachTarget = onReachTarget;
+    engine.onBlockEdit = onBlockEdit;
+    engine.onCoopTransient = onCoopTransient;
+    engine.onCoopAction = onCoopAction;
+    engine.onCoopHit = onCoopHit;
+    engine.onCoopPlayerHit = onCoopPlayerHit;
+    engine.onCoopPlayerParry = onCoopPlayerParry;
+    engine.onCoopPvpHit = onCoopPvpHit;
+    engine.onModeChange = onModeChange;
+    engine.onSceneChange = onSceneChange;
+    engine.onSelect = onSelect;
+    engine.onTrigger = onTrigger;
+  });
 
   if (failed) {
     return (

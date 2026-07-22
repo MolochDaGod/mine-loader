@@ -34,8 +34,21 @@ describe("actionsForToken", () => {
 });
 
 describe("findConflicts", () => {
-  it("reports no conflicts for the default scheme", () => {
+  it("reports no conflicts for the default scheme (Q/Tab multi-bind intentional)", () => {
     expect(findConflicts(DEFAULT_BINDINGS).size).toBe(0);
+  });
+
+  it("canonical defaults: E block, C parry, F class, R ult, Q mode/swap", () => {
+    expect(DEFAULT_BINDINGS.block).toBe("e");
+    expect(DEFAULT_BINDINGS.parry).toBe("c");
+    expect(DEFAULT_BINDINGS.classAbility).toBe("f");
+    expect(DEFAULT_BINDINGS.ultimate).toBe("r");
+    expect(DEFAULT_BINDINGS.modeHold).toBe("q");
+    expect(DEFAULT_BINDINGS.weaponSwap).toBe("q");
+    expect(DEFAULT_BINDINGS.roll).toBe("x");
+    expect(DEFAULT_BINDINGS.sheath).toBe("z");
+    expect(DEFAULT_BINDINGS.lockon).toBe("tab");
+    expect(DEFAULT_BINDINGS.interact).toBe("t");
   });
 
   it("reports a token bound to more than one action", () => {

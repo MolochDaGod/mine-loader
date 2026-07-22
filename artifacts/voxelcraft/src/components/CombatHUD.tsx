@@ -1,13 +1,12 @@
 import type { CombatState, SpellId } from "@/lib/voxelEngine";
 import { GameIcon } from "@/components/GameIcon";
 
-/** Spell-bar display order + presentation (keys shown are the defaults; the
- *  actions themselves are rebindable in Controls, like F Parry / Q Dodge). */
+/** Spell-bar display order + presentation (keys shown are defaults; rebindable). */
 const SPELL_META: { id: SpellId; icon: string; name: string; key: string }[] = [
-  { id: "fireball", icon: "🔥", name: "Fireball", key: "Z" },
-  { id: "blizzard", icon: "❄️", name: "Blizzard", key: "X" },
+  { id: "fireball", icon: "🔥", name: "Fireball", key: "B" },
+  { id: "blizzard", icon: "❄️", name: "Blizzard", key: "N" },
   { id: "heal", icon: "💚", name: "Heal", key: "H" },
-  { id: "barrier", icon: "🛡️", name: "Barrier", key: "B" },
+  { id: "barrier", icon: "🛡️", name: "Barrier", key: "J" },
   { id: "push", icon: "💨", name: "Push", key: "G" },
 ];
 
@@ -202,27 +201,49 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
         </div>
       )}
 
-      {/* readiness pips — stamina lives on PlayModeHud (part_3 harvest/combat) */}
+      {/* readiness pips — canonical: E block · C parry · AA/DD dodge · X roll */}
       <div className="pointer-events-none absolute bottom-[9.5rem] left-1/2 z-20 w-full max-w-xl -translate-x-1/2 px-4">
         <div className="mt-1 flex flex-wrap items-center justify-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+          <span
+            className={`rounded px-1.5 py-0.5 uppercase tracking-wide ${
+              combat.hudMode === "combat"
+                ? "bg-red-600/85 text-white"
+                : "bg-emerald-700/85 text-white"
+            }`}
+          >
+            {combat.hudMode === "combat" ? "Combat" : "Harvest"}
+          </span>
           <span>STAMINA</span>
           <span
             className={`rounded px-1.5 py-0.5 ${
-              combat.parryReady ? "bg-sky-500/80 text-white" : "bg-black/40 text-white/40"
+              combat.blocking
+                ? "bg-emerald-500/90 text-black"
+                : "bg-black/40 text-white/40"
             }`}
           >
-            F Parry
+            {combat.blocking ? "E BLOCKING" : "E Block"}
+          </span>
+          <span
+            className={`rounded px-1.5 py-0.5 ${
+              combat.parryActive
+                ? "bg-sky-300 text-black"
+                : combat.parryReady
+                  ? "bg-sky-500/80 text-white"
+                  : "bg-black/40 text-white/40"
+            }`}
+          >
+            {combat.parryActive ? "C PARRY!" : "C Parry"}
           </span>
           <span
             className={`rounded px-1.5 py-0.5 ${
               combat.dodgeReady ? "bg-amber-500/80 text-black" : "bg-black/40 text-white/40"
             }`}
           >
-            Q Dodge
+            AA·DD Dodge
           </span>
-          {combat.parryActive && (
-            <span className="rounded bg-sky-300 px-1.5 py-0.5 text-black">
-              PARRY!
+          {combat.sheathed && (
+            <span className="rounded bg-zinc-600/90 px-1.5 py-0.5 text-white">
+              Z Sheathed
             </span>
           )}
           {combat.defense > 0 && (

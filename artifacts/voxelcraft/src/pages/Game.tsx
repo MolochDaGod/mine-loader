@@ -657,6 +657,7 @@ export default function Game() {
   useEffect(() => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
+    eng.setHeldSlot?.(heldSlot);
     if (mode === "play") {
       const held = resolveHeldFromContent(inventory[heldSlot]);
       eng.setHeldItem(held.modelKey, {
@@ -1117,6 +1118,14 @@ export default function Game() {
           setBenchOpen(true);
         }}
         onInteractMenu={setInteractMenu}
+        onPlayHudModeChange={(m) => {
+          // Engine Hold-Q toggled mode — keep InteractContextMenu closed in combat
+          if (m === "combat") setInteractMenu(null);
+        }}
+        onHotbarSwap={(slotIndex) => {
+          // Tap-Q weapon/tool swap — cycle held hotbar slot
+          if (slotIndex >= 0 && slotIndex < HOTBAR_SIZE) setHeldSlot(slotIndex);
+        }}
         onWorkbenchJobDone={(
           job: WorkbenchJobInstance,
           output: { itemId: string; name: string; emoji: string; count: number },
@@ -1427,16 +1436,15 @@ export default function Game() {
             </div>
           )}
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            {inputLabel(keybindings.moveForward)}
-            {inputLabel(keybindings.moveLeft)}
-            {inputLabel(keybindings.moveBack)}
-            {inputLabel(keybindings.moveRight)} move · Mouse look ·{" "}
-            {inputLabel(keybindings.attack)} attack · {inputLabel(keybindings.aim)}{" "}
-            aim · {inputLabel(keybindings.parry)} parry ·{" "}
-            {inputLabel(keybindings.dodge)} dodge · {inputLabel(keybindings.lockon)}{" "}
-            lock-on · {inputLabel(keybindings.camera)} view ·{" "}
-            {inputLabel(keybindings.jump)} jump/swim ·{" "}
-            {inputLabel(keybindings.interact)} interact
+            Hold {inputLabel(keybindings.modeHold)} mode · Tap{" "}
+            {inputLabel(keybindings.weaponSwap)} swap ·{" "}
+            {inputLabel(keybindings.attack)} atk · {inputLabel(keybindings.aim)}{" "}
+            focus · {inputLabel(keybindings.block)} block ·{" "}
+            {inputLabel(keybindings.parry)} parry · AA/DD dodge ·{" "}
+            {inputLabel(keybindings.roll)} roll · {inputLabel(keybindings.classAbility)}{" "}
+            class · {inputLabel(keybindings.ultimate)} ult ·{" "}
+            {inputLabel(keybindings.lockon)} lock · {inputLabel(keybindings.interact)}{" "}
+            interact · {inputLabel(keybindings.camera)} view
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">
