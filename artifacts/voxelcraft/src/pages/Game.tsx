@@ -88,6 +88,12 @@ import type {
 import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 import { applyMissionEvent, type MissionEvent } from "@/lib/missions";
 import { summarizeEquipment } from "@/lib/characterEquipment";
+import { parseDangerRoomQuery } from "@/lib/dangerRoom";
+import {
+  buildDragonIslandWorldFile,
+  parseDragonIslandQuery,
+} from "@/lib/dragonIslands";
+import type { BossAspectId } from "@/lib/dangerRoom";
 
 type Tab = "world" | "chat" | "inventory" | "quests" | "character" | "skills";
 
@@ -185,6 +191,9 @@ export default function Game() {
     professions,
     setProfessions,
     setHarvestWorldSnapshot,
+    fleetCharacters,
+    selectFleetCharacter,
+    refreshFleetCharacters,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -714,18 +723,38 @@ export default function Game() {
     eng.setEquipment(summarizeEquipment(equipment, cosmetics));
   }, [mode, equipment, cosmetics]);
 
+  // Fleet 4-slot / grudge6 character → third-person avatar + beam palette
+  // (Builder Postgres roster; same SSOT as Open / Warlords Foundry).
+  useEffect(() => {
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    const roster = fleetCharacters ?? [];
+    const active =
+      roster.find((c) => c.id === account?.characterId) ??
+      roster[0] ??
+      null;
+    eng.setFleetPlayer?.(active);
+  }, [mode, fleetCharacters, account?.characterId]);
+
   // A crafted trap was placed in the world — consume one from the inventory.
   const onTrapPlaced = (itemId: string) => {
     setInventory((inv) => removeItem(inv, itemId, 1));
   };
 
-  /** Load a WorldFile mid-play (boss arena / new realm). */
-  const loadWorldFileLive = (file: {
-    world: { seed: number; chunkIdx: number; tod: number };
-    scene: import("@/lib/editorTypes").SceneDoc;
-    name?: string;
-  }) => {
+  /**
+   * Load a WorldFile mid-play (boss arena / dragon island / new realm).
+   * Must eng.setScene before generate so map + blockEdits (mountain bowl) mesh.
+   */
+  const loadWorldFileLive = (
+    file: {
+      world: { seed: number; chunkIdx: number; tod: number };
+      scene: import("@/lib/editorTypes").SceneDoc;
+      name?: string;
+    },
+    opts?: { enterPlay?: boolean },
+  ): Promise<void> => {
     const eng = canvasRef.current?.engine;
+    liveScene.current = file.scene;
     flushWorld(
       {
         seed: file.world.seed,
@@ -736,11 +765,13 @@ export default function Game() {
       },
       file.scene,
     );
-    if (!eng) return;
+    if (!eng) return Promise.resolve();
     setLoading(true);
     setProgress({ pct: 0, msg: "OPENING PORTAL..." });
     eng.cfg.chunkIdx = file.world.chunkIdx;
-    eng
+    eng.setScene(file.scene);
+    eng.setTimeOfDay(file.world.tod);
+    return eng
       .generate(file.world.seed)
       .then(() => {
         const sp = file.scene.spawn;
@@ -754,9 +785,31 @@ export default function Game() {
           });
         }
         eng.setTimeOfDay(file.world.tod);
+        if (opts?.enterPlay && eng.mode !== "play") {
+          eng.setMode("play");
+        }
       })
       .catch(() => setLoading(false));
   };
+
+  // Dragon mountain-bowl islands: #/play?boss=usurper | ?island=dragon-namma
+  // Terrain + harvest + roost; enterPlay spawns god-dragon at map.boss.
+  const dragonIslandLoaded = useRef(false);
+  useEffect(() => {
+    if (dragonIslandLoaded.current || loading) return;
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    const islandQ = parseDragonIslandQuery();
+    const { boss } = parseDangerRoomQuery();
+    let aspect: BossAspectId | null = islandQ;
+    if (!aspect && boss && boss !== "all") aspect = boss;
+    if (!aspect) return;
+    dragonIslandLoaded.current = true;
+    const file = buildDragonIslandWorldFile(aspect);
+    showToast(`⛰️ ${file.name} — mountain bowl roost`);
+    void loadWorldFileLive(file, { enterPlay: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   const returnFromBossRun = (won: boolean) => {
     const prog = loadProgress();

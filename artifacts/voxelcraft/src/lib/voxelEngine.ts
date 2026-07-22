@@ -6,6 +6,7 @@ import {
   type BossTelegraph,
 } from "./renderPipeline";
 import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate, type ModelDef } from "./modelLibrary";
+// findModelDef re-exported from modelLibrary / asset-catalog
 import { CharacterAnimator } from "./characterAnimator";
 import {
   loadoutToStats,
@@ -61,6 +62,19 @@ import {
   type Bindings,
   type GameAction,
 } from "./keybindings";
+import {
+  MotionDash,
+  comboMotionProfile,
+  parseDangerRoomQuery,
+  GodDragonArena,
+  type BossAspectId,
+} from "./dangerRoom";
+import type { FleetCharacter } from "./fleetCharacters";
+import {
+  resolvePlayerAvatar,
+  defaultHeldForStyle,
+  type PlayerAvatarPlan,
+} from "./playerAvatarResolve";
 import {
   cloneScene,
   newId,
@@ -1919,6 +1933,20 @@ export class VoxelEngine {
   private playDead = false;
   private playRespawnT = 0;
   private combatEmitAcc = 0;
+  /** Danger-room MM body lunge (peak → rebound settle) on melee swings */
+  private readonly motionDash = new MotionDash();
+  private comboStage = 0;
+  private lastComboAt = 0;
+  /** God-aspect / Namma arena (URL ?boss=) — danger-room test targets */
+  private godDragonArena: GodDragonArena | null = null;
+  private dangerRoomEnabled = false;
+  /** Active fleet hero (Builder 4-slot / grudge6) — drives avatar + VFX */
+  private fleetPlayer: FleetCharacter | null = null;
+  private avatarPlan: PlayerAvatarPlan | null = null;
+  /** RMB hard focus (strafe toward soft-lock) — danger-room parity */
+  private focusStrafe = false;
+  private rmbDownAt = 0;
+  private rmbMoved = false;
   // equipped armor defense points; mitigates incoming damage in damagePlayer.
   // Mirrored from the React equipment loadout via setArmorDefense.
   private playArmorDef = 0;
@@ -6402,8 +6430,17 @@ export class VoxelEngine {
   };
   private onPointerMove2 = (e: PointerEvent) => {
     if (this.mode === "play" && this.pointerLocked) {
+      // RMB focus vs ADS: any real look motion cancels "short click" focus toggle
+      if (
+        this.adsActive &&
+        (Math.abs(e.movementX) > 2 || Math.abs(e.movementY) > 2)
+      ) {
+        this.rmbMoved = true;
+      }
+      // Hard focus: damp look so soft-lock can steer (danger-room strafe-lock)
+      const focusDamp = this.focusStrafe ? 0.35 : 1;
       // halve look sensitivity while aiming (ADS) for precise shots
-      const sens = this.adsActive ? 0.00125 : 0.0025;
+      const sens = (this.adsActive ? 0.00125 : 0.0025) * focusDamp;
       this.playYaw -= e.movementX * sens;
       this.playPitch = Math.max(
         -1.4,
@@ -7258,32 +7295,117 @@ export class VoxelEngine {
 
   /* ---------- player avatar (visible animated body, Play mode) ---------- */
 
-  /** Build the explorer-tinted box_hero avatar (shared Mixamo skeleton +
-   *  animRetarget clip library — same path as Grudge / ally humanoids).
-   *  Async (template load is cached after generate); guarded by playerToken so a
-   *  build that resolves after we've left Play is discarded. */
+  /**
+   * Bind the active Builder / Foundry character (4-slot roster).
+   * Rebuilds third-person avatar from grudge6 CDN or voxel TVS catalog.
+   */
+  setFleetPlayer(ch: FleetCharacter | null | undefined) {
+    this.fleetPlayer = ch ?? null;
+    this.avatarPlan = resolvePlayerAvatar(ch ?? null);
+    this.beamColor = beamColorForCharacter({
+      classId: this.avatarPlan.classId,
+      raceId: this.avatarPlan.raceId,
+      role: this.avatarPlan.vfxRole,
+    });
+    if (this.mode === "play") {
+      this.clearPlayerAvatar();
+      void this.buildPlayerAvatar();
+    }
+  }
+
+  getFleetPlayer(): FleetCharacter | null {
+    return this.fleetPlayer;
+  }
+
+  getAvatarPlan(): PlayerAvatarPlan | null {
+    return this.avatarPlan;
+  }
+
+  /** Build player avatar from fleet identity (grudge6 / voxel / box_hero). */
   private async buildPlayerAvatar() {
     const token = ++this.playerToken;
-    // Prefer shared box_hero rig (retarget SSOT); explorer is a role tint + beam color.
-    const def = CHARACTERS.find((d) => d.key === "box_hero");
+    const plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
+    this.avatarPlan = plan;
+
+    // Resolve catalog def (grudge6 CDN keys registered in asset-catalog)
+    let def =
+      plan.modelDef ||
+      CHARACTERS.find((d) => d.key === plan.catalogKey) ||
+      findModelDef(plan.catalogKey) ||
+      CHARACTERS.find((d) => d.key === "box_hero");
     if (!def) return;
+
+    // If plan has a direct CDN URL not on def, synthesize def
+    if (plan.cdnUrl && !def.cdnKey) {
+      def = {
+        ...def,
+        cdnKey: plan.cdnUrl.replace(/^https?:\/\/[^/]+\//, ""),
+      };
+    }
+
     const t = await getTemplate(def);
     // bail if disposed, left play, or a newer build superseded this one
     if (!t || this.mode !== "play" || token !== this.playerToken) return;
-    if (this.playerAvatar) return;
+    if (this.playerAvatar) {
+      this.entityGroup?.remove(this.playerAvatar);
+      this.playerAvatar = null;
+    }
+    if (this.playerAnimator) {
+      this.playerAnimator.dispose();
+      this.playerAnimator = null;
+    }
+
     const inst = instantiate(def, t);
-    if (!inst.mixer || !inst.actions) return;
     const model = inst.holder.children[0];
-    if (model) model.rotation.y += HUMANOID_FACE_YAW;
-    this.tintHumanoid(inst.holder, "explorer", ROLE_TINT.explorer);
-    this.beamColor = beamColorForCharacter({ role: "explorer" });
+    // box_hero faces -Z; grudge6/TVS often already face +Z — only fix box_hero
+    if (model && plan.pipeline === "box_hero") {
+      model.rotation.y += HUMANOID_FACE_YAW;
+    }
+
+    // Race tint only for box_hero; textured grudge6/TVS keep materials
+    if (plan.pipeline === "box_hero") {
+      this.tintHumanoid(inst.holder, plan.raceId || "explorer", plan.tintHex);
+    }
+
+    this.beamColor = beamColorForCharacter({
+      classId: plan.classId,
+      raceId: plan.raceId,
+      role: plan.vfxRole,
+    });
+
     this.entityGroup!.add(inst.holder);
     this.playerAvatar = inst.holder;
-    this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
-    this.playerAnimator.forceBase("Idle");
+
+    if (inst.mixer && inst.actions) {
+      this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
+      this.playerAnimator.forceBase("Idle");
+    } else {
+      // Static mesh — still show; locomotion won't animate
+      console.warn(
+        `[PlayerAvatar] ${plan.catalogKey} has no clips — static pose (pipeline=${plan.pipeline})`,
+      );
+    }
+
     this.playerAvatar.visible = this.camView === "third";
-    // dress the avatar (after tint — tint replaces all mesh materials)
+    this.playerAvatar.name = `player_${plan.characterId || "guest"}`;
+    this.playerAvatar.userData.fleetCharacterId = plan.characterId;
+    this.playerAvatar.userData.raceId = plan.raceId;
+    this.playerAvatar.userData.classId = plan.classId;
+    this.playerAvatar.userData.pipeline = plan.pipeline;
+
+    // dress the avatar (after optional tint)
     this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
+
+    // Prefer third for fleet / grudge6 readability
+    if (plan.preferThirdPerson && this.camView !== "third") {
+      this.camView = "third";
+      if (this.heldHolder) this.heldHolder.visible = false;
+      this.playerAvatar.visible = true;
+    }
+
+    console.info(
+      `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId}`,
+    );
   }
 
   private clearPlayerAvatar() {
@@ -8112,6 +8234,16 @@ export class VoxelEngine {
    *  otherwise it locks the nearest living foe in range with line of sight. */
   private toggleLockOn() {
     if (this.mode !== "play" || this.playDead) return;
+    // God-dragon hot zones: R cycles soft focus (danger-room weak points)
+    if (this.godDragonArena && this.godDragonArena.living.length > 0) {
+      const id = this.godDragonArena.cycleFocus(this.playPos);
+      // Clear classic foe lock when focusing dragons
+      this.lockTarget = null;
+      if (id) {
+        this.emitCombat(true);
+        return;
+      }
+    }
     if (
       this.lockTarget &&
       this.foes.includes(this.lockTarget) &&
@@ -8156,8 +8288,52 @@ export class VoxelEngine {
 
   /** Keep the locked target valid and steer the player's yaw/pitch toward it so
    *  the camera frames it and melee aim tracks it. Cleared when the foe dies or
-   *  leaves range. */
+   *  leaves range. Also steers toward god-dragon hot-zone soft focus when set. */
   private updateLockOn(dt: number) {
+    // Soft-lock / RMB hard focus → god-dragon hot zone
+    if (this.godDragonArena?.focusId && (this.focusStrafe || !this.lockTarget)) {
+      const pts = this.godDragonArena.list.flatMap((b) => b.listFocusPoints());
+      const pt = pts.find((p) => p.id === this.godDragonArena!.focusId);
+      if (pt && !this.godDragonArena.list.every((b) => b.dead)) {
+        const dx = pt.position.x - this.playPos.x;
+        const dz = pt.position.z - this.playPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 55 && this.focusStrafe) {
+          const desiredYaw = Math.atan2(-dx, -dz);
+          this.playYaw = this.lerpAngle(
+            this.playYaw,
+            desiredYaw,
+            Math.min(1, dt * 8),
+          );
+          const dy = pt.position.y - (this.playPos.y + PLAYER_EYE);
+          const desiredPitch = Math.atan2(dy, Math.max(0.5, dist));
+          this.playPitch = THREE.MathUtils.clamp(
+            this.lerpAngle(this.playPitch, desiredPitch, Math.min(1, dt * 6)),
+            -1.2,
+            1.2,
+          );
+        }
+        // Keep lock marker on hot zone
+        if (!this.lockMarker) {
+          const geo = new THREE.RingGeometry(0.6, 0.78, 32);
+          const mat = new THREE.MeshBasicMaterial({
+            color: 0x22d3ee,
+            transparent: true,
+            opacity: 0.9,
+            depthTest: false,
+            side: THREE.DoubleSide,
+          });
+          this.lockMarker = new THREE.Mesh(geo, mat);
+          this.lockMarker.rotation.x = -Math.PI / 2;
+          this.lockMarker.renderOrder = 999;
+          this.scene.add(this.lockMarker);
+        }
+        this.lockMarker.visible = true;
+        this.lockMarker.position.set(pt.position.x, pt.position.y + 0.05, pt.position.z);
+        if (!this.lockTarget) return;
+      }
+    }
+
     const f = this.lockTarget;
     if (!f) return;
     if (f.state === "dead" || !this.foes.includes(f)) {
@@ -8171,10 +8347,10 @@ export class VoxelEngine {
       this.lockTarget = null;
       return;
     }
-    // yaw so the player's forward (-sin yaw, -cos yaw) points at the target
+    // Always soft-aim gently; hard focus (RMB) pulls faster
+    const turn = this.focusStrafe ? 10 : 8;
     const desiredYaw = Math.atan2(-dx, -dz);
-    this.playYaw = this.lerpAngle(this.playYaw, desiredYaw, Math.min(1, dt * 8));
-    // gently pitch toward the target's torso
+    this.playYaw = this.lerpAngle(this.playYaw, desiredYaw, Math.min(1, dt * turn));
     const dy = f.holder.position.y + 1.2 - (this.playPos.y + PLAYER_EYE);
     const desiredPitch = Math.atan2(dy, Math.max(0.5, dist));
     this.playPitch = THREE.MathUtils.clamp(
@@ -8362,12 +8538,71 @@ export class VoxelEngine {
     void this.buildPlayerAvatar();
     this.buildFoes();
     this.buildAllies();
+    // Danger Room: MM combat + optional god-aspect / Namma bosses from URL
+    this.setupDangerRoomPlay();
+    // Prefer third-person for danger-room / boss tests (readable telegraphs)
+    if (this.dangerRoomEnabled && this.camView !== "third") {
+      this.camView = "third";
+      if (this.heldHolder) this.heldHolder.visible = false;
+      if (this.playerAvatar) this.playerAvatar.visible = true;
+    }
     // entering Play is a user gesture — create/resume the audio context now so
     // the first trap/hit SFX can actually sound (autoplay policy).
     this.ensureAudio();
     this.canvas.requestPointerLock?.();
     if (this.onModeChange) this.onModeChange("play");
     this.emitCombat(true);
+  }
+
+  /**
+   * Danger Room / god-dragon arena from URL:
+   *   #/play?boss=usurper|nightmare|soul_eater|boar|terror_bringer|namma|all
+   *   #/play?danger=1  (MM combat without forced boss spawn)
+   */
+  private setupDangerRoomPlay(): void {
+    this.teardownDangerRoomPlay();
+    const { boss, danger } = parseDangerRoomQuery();
+    this.dangerRoomEnabled = danger;
+    this.comboStage = 0;
+    this.motionDash.cancel();
+    if (!boss) return;
+    const aspects: BossAspectId[] =
+      boss === "all"
+        ? [
+            "usurper",
+            "nightmare",
+            "soul_eater",
+            "boar",
+            "terror_bringer",
+            "namma",
+          ]
+        : [boss];
+    // Prefer authored map.boss / roost center (dragon islands) over player feet
+    let roost = this.playPos.clone();
+    const mapBoss =
+      this.scene_?.map?.kind === "arena" ? this.scene_.map.boss : null;
+    if (mapBoss) {
+      const gy =
+        this.scene_.map?.kind === "arena"
+          ? this.scene_.map.ground + 1
+          : this.playPos.y;
+      roost.set(mapBoss.x, gy + 2, mapBoss.z);
+    }
+    this.godDragonArena = new GodDragonArena(this.scene);
+    this.godDragonArena.spawn(aspects, roost);
+    this.bossFightActive = true;
+    this.dangerRoomEnabled = true;
+    console.info(
+      `[DangerRoom] Roost fight: ${aspects.join(", ")} @ (${roost.x.toFixed(0)},${roost.z.toFixed(0)}) — LMB MM · R hot zones`,
+    );
+  }
+
+  private teardownDangerRoomPlay(): void {
+    this.godDragonArena?.clear();
+    this.godDragonArena = null;
+    this.dangerRoomEnabled = false;
+    this.motionDash.cancel();
+    this.comboStage = 0;
   }
 
   private exitPlay(to: "editor" | "view") {
@@ -8406,6 +8641,7 @@ export class VoxelEngine {
     this.clearPlayerAvatar();
     this.clearFoes();
     this.clearAllies();
+    this.teardownDangerRoomPlay();
     // Only rebuild authored objects if Play actually moved or spawned them.
     // When nothing changed this skip keeps the editor/play loop instant.
     if (this.playDirty) void this.respawnAuthored();
@@ -8502,6 +8738,9 @@ export class VoxelEngine {
           if (this.playHudMode === "harvest" && this.tryHarvestContextMenu()) {
             break;
           }
+          this.rmbDownAt = performance.now();
+          this.rmbMoved = false;
+          // Danger-room / fleet combat: RMB begins focus-or-ADS (see release)
           this.adsActive = true;
         }
         break;
@@ -8538,7 +8777,26 @@ export class VoxelEngine {
   }
   // Release dispatch — press-and-hold actions (aim, gun charge).
   private fireRelease(action: GameAction) {
-    if (action === "aim") this.adsActive = false;
+    if (action === "aim") {
+      this.adsActive = false;
+      // Danger-room / fleet: short RMB click (no long hold) toggles hard focus
+      // strafe-lock on soft-lock target (parity with GrudgeBuilder focusEnabled).
+      const heldMs = performance.now() - this.rmbDownAt;
+      if (
+        this.mode === "play" &&
+        !this.playDead &&
+        this.playHudMode === "combat" &&
+        heldMs > 0 &&
+        heldMs < 220 &&
+        !this.rmbMoved
+      ) {
+        this.focusStrafe = !this.focusStrafe;
+        if (this.focusStrafe && !this.lockTarget && this.godDragonArena) {
+          this.godDragonArena.cycleFocus(this.playPos);
+        }
+        this.emitCombat(true);
+      }
+    }
     if (action === "attack" && this.heldGun) this.releaseGunCharge();
   }
 
@@ -8845,17 +9103,33 @@ export class VoxelEngine {
     // a blocking UI (forge bench) is open — freeze the sim/input but keep
     // rendering the frozen frame behind the modal.
     if (this.playPaused) return;
+    // Danger-room MM owns XZ during lunge (peak → rebound settle)
+    const dashing = this.motionDash.apply(this.playPos, dt);
+    if (this.motionDash.consumeImpact()) {
+      // Impact frame: re-check melee (hot-zone mult) if swing already open
+      if (this.playAttackT > 0 && !this.playAttackHit) {
+        this.playAttackHit = true;
+        this.applyMeleeHit();
+      }
+    }
     const speed = this.held("sprint")
       ? this.movement.sprintSpeed
       : this.movement.walkSpeed;
     const fwd = this._sFwd.set(-Math.sin(this.playYaw), 0, -Math.cos(this.playYaw));
     const right = this._sRight.set(Math.cos(this.playYaw), 0, -Math.sin(this.playYaw));
     const move = this._sMove.set(0, 0, 0);
-    if (this.held("moveForward")) move.add(fwd);
-    if (this.held("moveBack")) move.sub(fwd);
-    if (this.held("moveRight")) move.add(right);
-    if (this.held("moveLeft")) move.sub(right);
-    if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    if (!dashing) {
+      if (this.held("moveForward")) move.add(fwd);
+      if (this.held("moveBack")) move.sub(fwd);
+      if (this.held("moveRight")) move.add(right);
+      if (this.held("moveLeft")) move.sub(right);
+      if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    }
+    // God-aspect arena AI
+    if (this.godDragonArena && !this.playDead) {
+      const dmg = this.godDragonArena.update(dt, this.playPos);
+      if (dmg > 0) this.damagePlayer(dmg);
+    }
     // tick combat timers / stamina / death-respawn first so the rest of the
     // frame (movement override, foe AI) sees fresh state
     this.tickCombat(dt);
@@ -11324,6 +11598,19 @@ export class VoxelEngine {
     this.playStamina -= ATTACK_COST;
     this.playAttackT = ATTACK_DUR;
     this.playAttackHit = false;
+    // Danger-room combo stage + Motion-Math lunge/rebound (Z/X profiles)
+    const now = performance.now();
+    if (now - this.lastComboAt > 900) this.comboStage = 0;
+    else this.comboStage = (this.comboStage + 1) % 3;
+    this.lastComboAt = now;
+    const profile = comboMotionProfile(this.comboStage);
+    const aim = this.aimForward();
+    this.motionDash.startFromProfile(
+      this.playPos,
+      new THREE.Vector3(aim.x, 0, aim.z),
+      profile,
+      ATTACK_DUR,
+    );
     // avatar swing (third-person body); fit the clip to the swing window
     this.playerAnimator?.playOnce(["SwordAttack", "GreatSword", "Punch"], {
       fit: ATTACK_DUR,
@@ -11975,6 +12262,27 @@ export class VoxelEngine {
     const dmg = this.weaponDamage();
     const peer = this.coopIsPeer;
     let landed = false;
+    // God-aspect / Namma hot-zone melee (danger-room MM impact)
+    if (this.godDragonArena) {
+      const gd = this.godDragonArena.applyPlayerMelee(
+        this.playPos,
+        fwd.x,
+        fwd.z,
+        ATTACK_REACH + 4.5,
+        ATTACK_ARC,
+        dmg * 3.5, // scale voxel weapon dmg up to boss HP band
+      );
+      if (gd) {
+        landed = true;
+        this.spawnHitFx(
+          this.playPos.x + fwd.x * 2,
+          this.playPos.y + 1.2,
+          this.playPos.z + fwd.z * 2,
+          0.45,
+        );
+        this.emitCombat(true);
+      }
+    }
     for (let i = 0; i < this.foes.length; i++) {
       const f = this.foes[i];
       if (f.state === "dead") continue;
@@ -13948,6 +14256,24 @@ export class VoxelEngine {
     }
     this.combatEmitAcc = 0;
     let boss: CombatBossInfo | null = null;
+    // Prefer god-aspect / Namma arena boss bar when danger-room test is live
+    const gdHud = this.godDragonArena?.primaryBossHud() ?? null;
+    if (gdHud) {
+      const focus = this.godDragonArena?.focusId;
+      boss = {
+        name: gdHud.name,
+        hp: gdHud.hp,
+        maxHp: gdHud.maxHp,
+        stage: gdHud.stage,
+        maxStage: gdHud.maxStage,
+        slamTelegraph: 0,
+        slamIncoming: false,
+        hint: focus
+          ? `Focus: ${focus.includes("__hz_") ? focus.split("__hz_")[1] : "body"} · LMB MM combo · R cycle hot zones`
+          : "R = focus hot zones · LMB = MM lunge/rebound · higher mult on weak points",
+      };
+    }
+    if (!boss)
     for (const f of this.foes) {
       if (!f.isBoss || f.state === "dead") continue;
       // show the boss bar once it's engaged (or the player is in range)
@@ -14000,8 +14326,19 @@ export class VoxelEngine {
       boss,
       thirdPerson: this.camView === "third",
       aiming: this.aimingFoe,
-      lockOn: this.lockTarget !== null,
-      lockName: this.lockTarget ? this.lockTarget.name : null,
+      lockOn:
+        this.lockTarget !== null ||
+        !!(this.godDragonArena?.focusId) ||
+        this.focusStrafe,
+      lockName: this.lockTarget
+        ? this.lockTarget.name + (this.focusStrafe ? " · FOCUS" : "")
+        : this.godDragonArena?.focusId
+          ? (this.godDragonArena.focusId.includes("__hz_")
+              ? `Hot zone: ${this.godDragonArena.focusId.split("__hz_")[1]}`
+              : "Dragon focus") + (this.focusStrafe ? " · FOCUS" : "")
+          : this.focusStrafe
+            ? "Focus (no target)"
+            : null,
       ads: this.adsActive,
       ranged: this.heldRanged,
       ammo: Math.floor(this.playAmmo),

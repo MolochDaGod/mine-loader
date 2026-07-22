@@ -76,6 +76,20 @@ export const CHARACTERS: ModelDef[] = [
   // carries clips, so its instances expose an AnimationMixer + named actions
   // (see .local/bake_character.mjs for the bake). Used for villagers + foes.
   { key: "box_hero", kind: "character", format: "glb", dir: "characters", file: "box_hero.glb", targetHeight: 2.4 },
+  // Grudge6 race bases (R2 CDN) — fleet Warlords / Foundry 4-slot heroes.
+  // Prefer models/grudge6/{race}.glb; races/ mirror also exists for several.
+  { key: "grudge6_human", kind: "character", format: "glb", dir: "models/grudge6", file: "human.glb", targetHeight: 1.85, cdnKey: "models/grudge6/human.glb" },
+  { key: "grudge6_orc", kind: "character", format: "glb", dir: "models/grudge6", file: "orc.glb", targetHeight: 1.95, cdnKey: "models/grudge6/orc.glb" },
+  { key: "grudge6_elf", kind: "character", format: "glb", dir: "models/grudge6", file: "elf.glb", targetHeight: 1.9, cdnKey: "models/grudge6/elf.glb" },
+  { key: "grudge6_dwarf", kind: "character", format: "glb", dir: "models/grudge6", file: "dwarf.glb", targetHeight: 1.55, cdnKey: "models/grudge6/dwarf.glb" },
+  { key: "grudge6_undead", kind: "character", format: "glb", dir: "models/grudge6", file: "undead.glb", targetHeight: 1.85, cdnKey: "models/grudge6/undead.glb" },
+  { key: "grudge6_barbarian", kind: "character", format: "glb", dir: "models/grudge6", file: "barbarian.glb", targetHeight: 2.0, cdnKey: "models/grudge6/barbarian.glb" },
+  // Race mirror pack (same meshes, alternate path)
+  { key: "race_human", kind: "character", format: "glb", dir: "models/races", file: "human.glb", targetHeight: 1.85, cdnKey: "models/races/human.glb" },
+  { key: "race_orc", kind: "character", format: "glb", dir: "models/races", file: "orc.glb", targetHeight: 1.95, cdnKey: "models/races/orc.glb" },
+  { key: "race_dwarf", kind: "character", format: "glb", dir: "models/races", file: "dwarf.glb", targetHeight: 1.55, cdnKey: "models/races/dwarf.glb" },
+  { key: "race_undead", kind: "character", format: "glb", dir: "models/races", file: "undead.glb", targetHeight: 1.85, cdnKey: "models/races/undead.glb" },
+  { key: "race_barbarian", kind: "character", format: "glb", dir: "models/races", file: "barbarian.glb", targetHeight: 2.0, cdnKey: "models/races/barbarian.glb" },
   // TVS voxel packs (Village/Knights/Farm/Palace/Cathedral/Wizards/Rangers),
   // baked offline by voxelcraft/scripts/bake_tvs_packs.mjs (FBX -> meshopt GLB,
   // per-model webp texture, rig-shared Human_* clips bound by name). Dims &

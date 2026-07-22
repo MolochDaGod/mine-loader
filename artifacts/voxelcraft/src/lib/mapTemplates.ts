@@ -28,6 +28,11 @@ import {
   buildPrefabIsland,
   type IslandPrefab,
 } from "./islandSeeds";
+import {
+  buildDragonIslandWorldFile,
+  listDragonIslandThemes,
+  dragonMapTemplateId,
+} from "./dragonIslands";
 
 /**
  * Pre-made maps + Minecraft-style survival seed worlds. Arena/dungeon templates
@@ -76,6 +81,7 @@ export function mapTemplateKit(tpl: MapTemplate): MapKit {
   if (
     tpl.group === "islands" ||
     tpl.id.startsWith("prefab-") ||
+    tpl.id.startsWith("dragon-") ||
     tpl.id === "pirate-test-island" ||
     tpl.id === "lobby-hub" ||
     tpl.id === "starter-village" ||
@@ -1136,7 +1142,24 @@ function prefabToMapTemplate(p: IslandPrefab): MapTemplate {
 export const ISLAND_SEED_TEMPLATES: MapTemplate[] =
   ISLAND_PREFABS.map(prefabToMapTemplate);
 
+/** God-aspect mountain-bowl islands (sector-ready; test in #/play?boss=). */
+export const DRAGON_ISLAND_TEMPLATES: MapTemplate[] =
+  listDragonIslandThemes().map((t) => ({
+    id: dragonMapTemplateId(t.aspectId),
+    name: t.name,
+    blurb: t.blurb,
+    size: t.chunkIdx >= 5 ? "Dragon · 256" : "Dragon · 128",
+    group: "boss" as MapGroup,
+    icon: t.icon,
+    kit: "island" as MapKit,
+    seedLabel: t.seed,
+    build: () => buildDragonIslandWorldFile(t.aspectId),
+  }));
+
 export const MAP_TEMPLATES: MapTemplate[] = [
+  // —— Dragon roost islands (mountain bowl + harvest + boss pad) ——
+  ...DRAGON_ISLAND_TEMPLATES,
+
   // —— Island seed prefabs (home / mountain / volcanic / tropical / plains / boss / event) ——
   ...ISLAND_SEED_TEMPLATES,
 

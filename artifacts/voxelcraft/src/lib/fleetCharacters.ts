@@ -23,13 +23,31 @@ export type FleetCharacter = {
   raceId?: string;
   classId?: string;
   level?: number;
+  /** Production mesh path (CDN-relative or absolute) — grudge6 / Foundry */
+  model3d?: string;
+  gameEra?: string;
+  factionId?: string;
   config?: Record<string, unknown>;
   saveData?: Record<string, unknown>;
+  /** Open danger-room loadout blob when present */
+  openLoadout?: Record<string, unknown>;
 };
 
 function mapCharacter(c: Record<string, unknown>): FleetCharacter | null {
   const id = String(c.id || c.uuid || c.characterId || "");
   if (!id) return null;
+  const config =
+    (c.config as Record<string, unknown>) ||
+    (c.characterConfig as Record<string, unknown>) ||
+    undefined;
+  const saveData =
+    (c.saveData as Record<string, unknown>) ||
+    (c.save_data as Record<string, unknown>) ||
+    undefined;
+  const openBag =
+    saveData && typeof saveData.open === "object"
+      ? (saveData.open as Record<string, unknown>)
+      : undefined;
   return {
     id,
     name: String(c.name || c.displayName || "Hero"),
@@ -39,20 +57,39 @@ function mapCharacter(c: Record<string, unknown>): FleetCharacter | null {
         ? String(c.race)
         : c.race_id
           ? String(c.race_id)
-          : undefined,
+          : config?.raceId
+            ? String(config.raceId)
+            : undefined,
     classId: c.classId
       ? String(c.classId)
       : c.class
         ? String(c.class)
         : c.class_id
           ? String(c.class_id)
-          : undefined,
+          : config?.classId
+            ? String(config.classId)
+            : undefined,
     level: typeof c.level === "number" ? c.level : undefined,
-    config: (c.config as Record<string, unknown>) || undefined,
-    saveData:
-      (c.saveData as Record<string, unknown>) ||
-      (c.save_data as Record<string, unknown>) ||
-      undefined,
+    model3d: c.model3d
+      ? String(c.model3d)
+      : c.model_3d
+        ? String(c.model_3d)
+        : config?.model3d
+          ? String(config.model3d)
+          : undefined,
+    gameEra: c.gameEra
+      ? String(c.gameEra)
+      : c.game_era
+        ? String(c.game_era)
+        : undefined,
+    factionId: c.factionId
+      ? String(c.factionId)
+      : c.faction_id
+        ? String(c.faction_id)
+        : undefined,
+    config,
+    saveData,
+    openLoadout: openBag,
   };
 }
 

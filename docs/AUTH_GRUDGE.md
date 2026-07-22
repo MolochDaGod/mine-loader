@@ -30,6 +30,17 @@ or character database. It integrates Realms with the same systems as Open / Warl
 
 These **never** replace Builder characters or Realms world rows.
 
+### Play avatar (grudge6 + 4-slot voxel)
+
+| Field | Source |
+|-------|--------|
+| Active hero UUID | `grudge.open.selectedCharacterId` / `voxelrealms.selectedCharacterId` |
+| Roster | `GET /api/characters?era=warlords` (max 4 Foundry slots) |
+| Mesh | `playerAvatarResolve` → `models/grudge6/{race}.glb` CDN, or TVS voxel key, or `box_hero` |
+| Engine | `VoxelEngine.setFleetPlayer(ch)` on Play / character change |
+
+See **DANGER_ROOM_PLAY.md** for combat (MM, soft-lock, RMB focus) and test URLs.
+
 ### Namespaced save blobs (no clobber)
 
 | Namespace | Owner app |
