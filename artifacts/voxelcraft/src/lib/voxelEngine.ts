@@ -83,6 +83,11 @@ import {
   type WeaponStyle as SkillWeaponStyle,
 } from "./weaponSkills";
 import {
+  preloadProductionAssets,
+  RACE_COMBAT_TINT,
+  productionEnvSummary,
+} from "./productionAssets";
+import {
   cloneScene,
   newId,
   type ArenaSpec,
@@ -5482,21 +5487,28 @@ export class VoxelEngine {
       this.tileMeshes.set(`${t0.tx},${t0.tz}`, m0);
 
       if (this.renderCancelToken.id !== myToken) return;
-      // Critical path before READY: explorer mesh + world entities (audit P0)
-      if (this.onProgress) this.onProgress(50, "PRELOADING EXPLORER...");
-      const heroDef =
-        CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
-      if (heroDef) await getTemplate(heroDef);
+      // Critical path before READY: production assets + entities (delivery P0)
+      if (this.onProgress) this.onProgress(48, "PRELOADING PRODUCTION ASSETS...");
+      const envSnap = productionEnvSummary();
+      console.info(
+        `[Production] cdn=${envSnap.cdnBase} spa=${envSnap.spaAssets} mode=${envSnap.nodeEnv}`,
+      );
+      await preloadProductionAssets((p) => {
+        if (this.onProgress && p.total > 0) {
+          const pct = 48 + Math.floor((p.done / p.total) * 12);
+          this.onProgress(pct, `ASSET ${p.key.toUpperCase()}…`);
+        }
+      });
       if (this.renderCancelToken.id !== myToken) return;
 
       this.buildClouds();
       this.applyTOD();
 
       this.lastPopulate = { result, seed };
-      if (this.onProgress) this.onProgress(65, "SPAWNING ENTITIES...");
+      if (this.onProgress) this.onProgress(65, "SPAWNING TERRAIN ENTITIES...");
       await this.populateModels(result, seed);
       if (this.renderCancelToken.id !== myToken) return;
-      if (this.onProgress) this.onProgress(85, "APPLYING SCENE...");
+      if (this.onProgress) this.onProgress(85, "APPLYING BUILDINGS & SCENE...");
       await this.applyScene();
       if (this.renderCancelToken.id !== myToken) return;
 
@@ -7451,17 +7463,36 @@ export class VoxelEngine {
       return { def, t, inst: instantiate(def, t), plan: p };
     };
 
+    // Keep fleet identity (name/race/class) even if combat body is Explorer
+    const identityPlan = plan;
+    let combatBorrowed = false;
+
     let loaded = await tryLoad(plan);
     // Prefer animated body — bare race meshes often have zero clips
     if (loaded && !(loaded.inst.mixer && loaded.inst.actions)) {
       console.warn(
-        `[PlayerAvatar] ${plan.catalogKey} has no clips — falling back to Explorer (box_hero)`,
+        `[PlayerAvatar] ${plan.catalogKey} has no clips — combat body = Explorer, keep identity ${identityPlan.displayName}/${identityPlan.raceId}`,
       );
       const explorerPlan = resolvePlayerAvatar(null);
       const fb = await tryLoad(explorerPlan);
       if (fb) {
         loaded = fb;
-        plan = explorerPlan;
+        combatBorrowed = true;
+        // Hybrid plan: Explorer clips + fleet identity for tint/HUD/VFX
+        plan = {
+          ...explorerPlan,
+          displayName: identityPlan.displayName,
+          raceId: identityPlan.raceId,
+          classId: identityPlan.classId,
+          characterId: identityPlan.characterId,
+          tintHex:
+            identityPlan.tintHex ||
+            RACE_COMBAT_TINT[identityPlan.raceId] ||
+            RACE_COMBAT_TINT.default,
+          vfxRole: identityPlan.vfxRole,
+          weaponStyle: identityPlan.weaponStyle,
+          preferThirdPerson: true,
+        };
         this.avatarPlan = plan;
       }
     }
@@ -7478,10 +7509,20 @@ export class VoxelEngine {
         def,
         t,
         inst: instantiate(def, t),
-        plan: resolvePlayerAvatar(null),
+        plan: {
+          ...resolvePlayerAvatar(null),
+          displayName: identityPlan.displayName,
+          raceId: identityPlan.raceId,
+          classId: identityPlan.classId,
+          characterId: identityPlan.characterId,
+          tintHex: identityPlan.tintHex,
+          weaponStyle: identityPlan.weaponStyle,
+          vfxRole: identityPlan.vfxRole,
+        },
       };
       plan = loaded.plan;
       this.avatarPlan = plan;
+      combatBorrowed = true;
     }
 
     const group = this.entityGroup;
@@ -7498,11 +7539,17 @@ export class VoxelEngine {
 
     const { inst } = loaded;
     const model = inst.holder.children[0];
-    if (model && plan.pipeline === "box_hero") {
+    // Explorer / Mixamo body faces -Z; always correct when combat body is box_hero
+    if (model && (plan.pipeline === "box_hero" || combatBorrowed)) {
       model.rotation.y += HUMANOID_FACE_YAW;
     }
-    if (plan.pipeline === "box_hero") {
-      this.tintHumanoid(inst.holder, plan.raceId || "explorer", plan.tintHex);
+    // Race tint preserves fleet hero identity on Explorer combat body
+    if (plan.pipeline === "box_hero" || combatBorrowed) {
+      const tint =
+        plan.tintHex ||
+        RACE_COMBAT_TINT[plan.raceId] ||
+        RACE_COMBAT_TINT.default;
+      this.tintHumanoid(inst.holder, plan.raceId || "explorer", tint);
     }
 
     this.beamColor = beamColorForCharacter({
@@ -8833,9 +8880,7 @@ export class VoxelEngine {
     this.camDistCur = this.camDist;
     if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
     void loadProjectileBombTemplate();
-    void this.buildPlayerAvatar();
-    this.buildFoes();
-    this.buildAllies();
+    void this.bootstrapPlayCombat();
     // Danger Room: MM combat + optional god-aspect / Namma bosses from URL
     this.setupDangerRoomPlay();
     // Prefer third-person for danger-room / boss tests (readable telegraphs)
@@ -10687,7 +10732,20 @@ export class VoxelEngine {
   /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
    *  and authored enemy/boss NPCs. References existing holders/nodes — never
    *  owns geometry. Re-run on every enterPlay so foes revive for a rematch. */
-  private buildFoes() {
+  /** Avatar + foes + allies after enterPlay (async authored combat bodies). */
+  private async bootstrapPlayCombat() {
+    await this.buildPlayerAvatar();
+    // Default held weapon from style when React hasn't equipped yet
+    if (!this.heldKey && this.avatarPlan) {
+      const key = defaultHeldForStyle(this.avatarPlan.weaponStyle);
+      if (key) this.setHeldItem(key, { damage: 14 });
+    }
+    await this.buildFoes();
+    this.buildAllies();
+    this.emitCombat(true);
+  }
+
+  private async buildFoes() {
     this.foes = [];
     for (const p of this.patrols) {
       if (p.ally) continue; // friendly patrols become allies, not foes
@@ -10709,54 +10767,88 @@ export class VoxelEngine {
         this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy", p.fixedY),
       );
     }
-    this.spawnAuthoredFoes();
+    await this.spawnAuthoredFoes();
   }
 
-  /** Append authored enemy / boss NPCs to the live foe list; a linked Creator
-   *  foe def (scene.custom.foes) overrides the hardcoded stats + adds loot.
-   *  Split out of buildFoes so a remote scene update can rebuild JUST the
-   *  authored tail mid-Play (procedural patrol foes keep their state, and the
-   *  foe-list index order — patrols first, authored after — stays identical to
-   *  a fresh buildFoes, which co-op foe snapshots rely on). */
-  private spawnAuthoredFoes() {
-    if (this.scene_) {
-      const defs = this.scene_.custom?.foes ?? [];
-      for (const n of this.scene_.npcs) {
-        if (n.behavior !== "enemy" && n.behavior !== "boss") continue;
-        const node = this.findNode(n.id);
-        if (!node) continue;
-        const boss = n.behavior === "boss";
-        const foe = this.makeFoe(node, true, boss, boss ? "Boss" : "Enemy");
-        const def = n.customFoeId
-          ? defs.find((d) => d.id === n.customFoeId)
-          : undefined;
-        let weaponModel: string | null = null;
-        if (def) {
-          const s = resolveFoeStats(def);
-          foe.customId = def.id;
-          foe.name = s.name;
-          foe.isBoss = s.isBoss;
-          foe.hp = s.hp;
-          foe.maxHp = s.hp;
-          foe.staggerMax = s.isBoss ? 120 : 45;
-          foe.aggro = s.aggro;
-          foe.reach = s.reach;
-          foe.speed = s.speed;
-          foe.dmg = s.dmg;
-          foe.windup = s.windup;
-          foe.maxStage = s.maxStage;
-          foe.aoeRadius = s.aoeRadius;
-          if (s.style !== "auto") foe.style = s.style;
-          if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
-          weaponModel = s.weaponModel;
+  /**
+   * Append authored enemy / boss NPCs. Static FBX/TVS nodes get a Mixamo
+   * combat body (box_hero) at the same pose so attack/death clips always work.
+   * Original mesh is hidden; exit rebuild restores via respawnAuthored.
+   */
+  private async spawnAuthoredFoes() {
+    if (!this.scene_) return;
+    const defs = this.scene_.custom?.foes ?? [];
+    const heroDef =
+      CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
+    const heroTmpl = heroDef ? await getTemplate(heroDef) : null;
+
+    for (const n of this.scene_.npcs) {
+      if (n.behavior !== "enemy" && n.behavior !== "boss") continue;
+      const node = this.findNode(n.id);
+      if (!node) continue;
+      const boss = n.behavior === "boss";
+      let holder: THREE.Object3D = node;
+      let style: AttackStyle = boss ? "magic" : "sword";
+
+      // Promote static authored mesh → animated combat humanoid
+      if (!this.foeAnim.has(node) && heroDef && heroTmpl && this.entityGroup) {
+        const inst = instantiate(heroDef, heroTmpl);
+        if (inst.mixer && inst.actions) {
+          node.visible = false;
+          const model = inst.holder.children[0];
+          if (model) model.rotation.y += HUMANOID_FACE_YAW;
+          const role: HumanoidRole = boss ? "boss" : "zombie";
+          this.tintHumanoid(inst.holder, role, ROLE_TINT[role] ?? 0x888888);
+          inst.holder.position.copy(node.position);
+          inst.holder.rotation.y = node.rotation.y;
+          if (boss) inst.holder.scale.multiplyScalar(1.6);
+          this.entityGroup.add(inst.holder);
+          const animator = new CharacterAnimator(inst.mixer, inst.actions);
+          animator.forceBase("Idle");
+          style = boss ? "magic" : "sword";
+          this.humanoids.push({
+            holder: inst.holder,
+            animator,
+            role,
+            style,
+          });
+          this.foeAnim.set(inst.holder, { animator, style });
+          holder = inst.holder;
         }
-        // Always put a style/authored weapon in the foe's hand — previously
-        // only custom-foe defs attached, so generic enemy NPCs stood empty-handed.
-        // Boneless rigs get a chest-level root fallback (see attachModelToBone).
-        this.attachStyleWeapon(node, foe.style, weaponModel);
-        this.foes.push(foe);
-        this.playDirty = true; // authored nodes get rebuilt on exit
       }
+
+      const foe = this.makeFoe(
+        holder,
+        true,
+        boss,
+        boss ? "Boss" : n.name || "Enemy",
+      );
+      const def = n.customFoeId
+        ? defs.find((d) => d.id === n.customFoeId)
+        : undefined;
+      let weaponModel: string | null = null;
+      if (def) {
+        const s = resolveFoeStats(def);
+        foe.customId = def.id;
+        foe.name = s.name;
+        foe.isBoss = s.isBoss;
+        foe.hp = s.hp;
+        foe.maxHp = s.hp;
+        foe.staggerMax = s.isBoss ? 120 : 45;
+        foe.aggro = s.aggro;
+        foe.reach = s.reach;
+        foe.speed = s.speed;
+        foe.dmg = s.dmg;
+        foe.windup = s.windup;
+        foe.maxStage = s.maxStage;
+        foe.aoeRadius = s.aoeRadius;
+        if (s.style !== "auto") foe.style = s.style;
+        if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
+        weaponModel = s.weaponModel;
+      }
+      this.attachStyleWeapon(holder, foe.style, weaponModel);
+      this.foes.push(foe);
+      this.playDirty = true;
     }
   }
 
@@ -14813,7 +14905,7 @@ export class VoxelEngine {
     this.camDistCur = this.camDist;
     // recover the avatar from a clamped Death pose back to a standing Idle
     this.playerAnimator?.forceBase("Idle");
-    this.buildFoes(); // revive the arena for another attempt
+    void this.buildFoes(); // revive the arena for another attempt
     this.emitCombat(true);
   }
 

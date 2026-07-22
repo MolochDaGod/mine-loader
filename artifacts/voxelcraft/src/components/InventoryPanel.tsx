@@ -84,7 +84,17 @@ function Ingredient({
 }
 
 export function InventoryPanel() {
-  const { inventory, heldSlot, setHeldSlot, setInventory } = useGame();
+  const {
+    inventory,
+    heldSlot,
+    setHeldSlot,
+    setInventory,
+    equipment,
+    unequipArmor,
+    cosmetics,
+    unequipCosmetic,
+    totalDefense,
+  } = useGame();
   // Always render HOTBAR_SIZE cells so empty slots stay clickable/visible.
   const hotbar = Array.from(
     { length: HOTBAR_SIZE },
@@ -132,6 +142,63 @@ export function InventoryPanel() {
   return (
     <MmoTheme>
     <div className="mmo-panel flex flex-col gap-4 p-3">
+      {/* Paper-doll equipment — production equip UI */}
+      <section>
+        <h3 className="mb-2 flex items-center justify-between font-mono text-xs font-bold uppercase tracking-wider text-amber-200/80">
+          <span className="flex items-center gap-1.5">
+            <span>🛡️</span> Equipment
+          </span>
+          <span className="text-[10px] font-black text-amber-100/60">
+            DEF {totalDefense ?? 0}
+          </span>
+        </h3>
+        <div className="grid grid-cols-4 gap-1.5 rounded-md border border-amber-900/40 bg-black/35 p-2">
+          {(["helmet", "chest", "legs", "boots"] as const).map((slot) => {
+            const piece = equipment?.[slot];
+            return (
+              <button
+                key={slot}
+                type="button"
+                title={piece ? `${piece.name} · click to unequip` : `Empty ${slot}`}
+                onClick={() => {
+                  if (piece) unequipArmor?.(slot);
+                }}
+                className="flex aspect-square flex-col items-center justify-center rounded border border-amber-900/50 bg-black/40 p-1 transition hover:border-amber-500/50"
+              >
+                <span className="text-lg leading-none">
+                  {piece?.emoji ?? "·"}
+                </span>
+                <span className="mt-0.5 truncate text-[8px] uppercase text-amber-100/45">
+                  {slot.slice(0, 4)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-1.5 flex gap-1.5">
+          {(["hat", "back"] as const).map((slot) => {
+            const piece = cosmetics?.[slot];
+            return (
+              <button
+                key={slot}
+                type="button"
+                title={piece ? piece.name : `Cosmetic ${slot}`}
+                onClick={() => {
+                  if (piece) unequipCosmetic?.(slot);
+                }}
+                className="flex flex-1 items-center justify-center gap-1 rounded border border-amber-900/40 bg-black/30 px-2 py-1 font-mono text-[10px] text-amber-100/70"
+              >
+                <span>{piece?.emoji ?? "·"}</span>
+                <span className="uppercase">{slot}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1 font-mono text-[9px] text-muted-foreground">
+          Equip armor at the forge · unequip from these slots · third-person body shows gear
+        </p>
+      </section>
+
       {/* Crafting bench */}
       <section>
         <h3 className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-amber-200/80">
