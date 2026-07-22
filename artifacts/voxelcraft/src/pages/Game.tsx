@@ -94,6 +94,11 @@ import {
   parseDragonIslandQuery,
 } from "@/lib/dragonIslands";
 import type { BossAspectId } from "@/lib/dangerRoom";
+import {
+  guestExplorerCharacter,
+  pickActiveCharacter,
+} from "@/lib/fleetCharacters";
+import { ModeRadial } from "@/components/play/ModeRadial";
 
 type Tab = "world" | "chat" | "inventory" | "quests" | "character" | "skills";
 
@@ -252,6 +257,11 @@ export default function Game() {
   // Live combat snapshot from the engine (Play mode only). Health is mirrored
   // into the persistent player save so the hearts HUD reflects combat damage.
   const [combat, setCombat] = useState<CombatState | null>(null);
+  /** Hold-Q combat/harvest radial (top combat · bottom harvest). */
+  const [modeRadial, setModeRadial] = useState<{
+    open: boolean;
+    hover: "combat" | "harvest" | null;
+  }>({ open: false, hover: null });
   // Contextual play-mode hint pushed from the engine (e.g. "Press E to board").
   const [prompt, setPrompt] = useState<string | null>(null);
   const lastHealthRef = useRef<number>(player.health);
@@ -724,18 +734,18 @@ export default function Game() {
     eng.setEquipment(summarizeEquipment(equipment, cosmetics));
   }, [mode, equipment, cosmetics]);
 
-  // Fleet 4-slot / grudge6 character → third-person avatar + beam palette
-  // (Builder Postgres roster; same SSOT as Open / Warlords Foundry).
+  // Fleet 4-slot / guest Explorer → third-person avatar + beam palette.
+  // Always push a character (never null) so play/maps/boss/rooms spawn a body.
   useEffect(() => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
-    const roster = fleetCharacters ?? [];
-    const active =
-      roster.find((c) => c.id === account?.characterId) ??
-      roster[0] ??
-      null;
-    eng.setFleetPlayer?.(active);
-  }, [mode, fleetCharacters, account?.characterId]);
+    const active = pickActiveCharacter(
+      fleetCharacters ?? [],
+      account?.characterId,
+      account?.username || "Explorer",
+    );
+    eng.setFleetPlayer?.(active ?? guestExplorerCharacter(account?.username));
+  }, [mode, fleetCharacters, account?.characterId, account?.username]);
 
   // A crafted trap was placed in the world — consume one from the inventory.
   const onTrapPlaced = (itemId: string) => {
@@ -1119,8 +1129,11 @@ export default function Game() {
         }}
         onInteractMenu={setInteractMenu}
         onPlayHudModeChange={(m) => {
-          // Engine Hold-Q toggled mode — keep InteractContextMenu closed in combat
           if (m === "combat") setInteractMenu(null);
+        }}
+        onModeRadial={(s) => {
+          setModeRadial({ open: s.open, hover: s.hover });
+          if (s.confirmed === "combat") setInteractMenu(null);
         }}
         onHotbarSwap={(slotIndex) => {
           // Tap-Q weapon/tool swap — cycle held hotbar slot
@@ -1347,6 +1360,9 @@ export default function Game() {
             if (m === "combat") setInteractMenu(null);
           }}
         />
+      )}
+      {mode === "play" && (
+        <ModeRadial open={modeRadial.open} hover={modeRadial.hover} />
       )}
       {/* Harvest-mode RMB asset menu (open chest, jobs, deck, unit orders) */}
       {mode === "play" && (

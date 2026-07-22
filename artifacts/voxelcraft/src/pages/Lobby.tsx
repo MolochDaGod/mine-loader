@@ -262,51 +262,63 @@ export default function Lobby() {
         </button>
       </div>
 
-      {/* Fleet character (Builder Postgres) — signed-in only */}
-      {signedIn && (
-        <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
-          <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              Fleet character
-            </span>
+      {/* Active character — used for every map / boss / room / join */}
+      <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2.5">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-amber-200/80">
+            Active character
+          </span>
+          <div className="flex items-center gap-2">
+            {signedIn && (
+              <button
+                type="button"
+                onClick={() => void refreshFleetCharacters()}
+                className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
+              >
+                Refresh
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void refreshFleetCharacters()}
-              className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
+              onClick={() => navigate("/characters")}
+              className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300 hover:underline"
             >
-              Refresh
+              4-slot page →
             </button>
           </div>
-          {fleetCharacters.length === 0 ? (
-            <p className="font-mono text-[11px] text-muted-foreground">
-              No heroes yet — create one in{" "}
-              <a
-                href="https://character.grudge-studio.com?era=warlords"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent underline"
-              >
-                Character Studio
-              </a>{" "}
-              or Open Account. Realms still uses your Grudge ID for worlds.
-            </p>
-          ) : (
-            <select
-              className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
-              value={account?.characterId || fleetCharacters[0]?.id || ""}
-              onChange={(e) => selectFleetCharacter(e.target.value || null)}
-            >
-              {fleetCharacters.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.raceId ? ` · ${c.raceId}` : ""}
-                  {typeof c.level === "number" ? ` · L${c.level}` : ""}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
-      )}
+        <select
+          className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
+          value={
+            account?.characterId ||
+            fleetCharacters[0]?.id ||
+            "guest_explorer"
+          }
+          onChange={(e) => selectFleetCharacter(e.target.value || "guest_explorer")}
+        >
+          <option value="guest_explorer">
+            Explorer (guest default · full anims)
+          </option>
+          {fleetCharacters.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+              {c.raceId ? ` · ${c.raceId}` : ""}
+              {typeof c.level === "number" ? ` · L${c.level}` : ""}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
+          Last selection follows you into maps, boss tests, builds &amp; rooms.{" "}
+          <a
+            href="https://threejs-rapier-react-three-controll.vercel.app/avatar"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline"
+          >
+            Avatar editor
+          </a>
+        </p>
+      </div>
 
       {signedIn && worldsQuery.isLoading && (
         <p className="py-2 text-center font-mono text-xs text-muted-foreground">

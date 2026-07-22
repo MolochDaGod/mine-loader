@@ -1974,6 +1974,9 @@ export class VoxelEngine {
   private weaponsSheathed = false;
   private qDownAt = 0;
   private qHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Hold-Q radial is open (mode pick, not yet confirmed). */
+  private modeRadialOpen = false;
+  private modeRadialHover: "combat" | "harvest" | null = null;
   private static readonly Q_HOLD_MS = 220;
   private static readonly DOUBLE_TAP_MS = 260;
   private lastMoveTap = new Map<string, number>();
@@ -2073,6 +2076,15 @@ export class VoxelEngine {
   onInteractMenu?: (menu: InteractMenuPayload | null) => void;
   /** Hold-Q mode switch (combat ↔ harvest) — sync React PlayModeHud */
   onPlayHudModeChange?: (mode: "harvest" | "combat") => void;
+  /**
+   * Hold-Q radial: open while held, hover selection, confirm on release.
+   * open=true starts radial; open=false with mode confirms; open=false without cancels.
+   */
+  onModeRadial?: (state: {
+    open: boolean;
+    hover: "combat" | "harvest" | null;
+    confirmed?: "combat" | "harvest" | null;
+  }) => void;
   /** Tap-Q weapon/tool swap — React sets held inventory slot */
   onHotbarSwap?: (slotIndex: number) => void;
   /** Timed workbench / refinery job completed — React grants loot + profession XP. */
@@ -6465,6 +6477,33 @@ export class VoxelEngine {
   };
   private onPointerMove2 = (e: PointerEvent) => {
     if (this.mode === "play" && this.pointerLocked) {
+      // Hold-Q radial: look up = combat (top), look down = harvest (bottom)
+      if (this.modeRadialOpen) {
+        const next: "combat" | "harvest" =
+          e.movementY < -1
+            ? "combat"
+            : e.movementY > 1
+              ? "harvest"
+              : this.modeRadialHover ?? this.playHudMode;
+        // also use absolute pitch as bias (look toward sky = combat)
+        const byPitch: "combat" | "harvest" =
+          this.playPitch > 0.15
+            ? "combat"
+            : this.playPitch < -0.15
+              ? "harvest"
+              : next;
+        if (byPitch !== this.modeRadialHover) {
+          this.modeRadialHover = byPitch;
+          this.onModeRadial?.({ open: true, hover: byPitch });
+        }
+        // still allow light look while radial is open
+        this.playYaw -= e.movementX * 0.0015;
+        this.playPitch = Math.max(
+          -1.4,
+          Math.min(1.4, this.playPitch - e.movementY * 0.0015),
+        );
+        return;
+      }
       // RMB focus vs ADS: any real look motion cancels "short click" focus toggle
       if (
         this.adsActive &&
@@ -7335,6 +7374,7 @@ export class VoxelEngine {
    * Rebuilds third-person avatar from grudge6 CDN or voxel TVS catalog.
    */
   setFleetPlayer(ch: FleetCharacter | null | undefined) {
+    // null → guest Explorer (animated box_hero); never leave play body-less
     this.fleetPlayer = ch ?? null;
     this.avatarPlan = resolvePlayerAvatar(ch ?? null);
     this.beamColor = beamColorForCharacter({
@@ -7356,33 +7396,81 @@ export class VoxelEngine {
     return this.avatarPlan;
   }
 
-  /** Build player avatar from fleet identity (grudge6 / voxel / box_hero). */
+  /**
+   * Build player avatar from fleet identity (grudge6 / voxel / box_hero).
+   * Always ends with a visible third-person body. If the preferred mesh has no
+   * animation clips (common for bare grudge6 bases), fall back to box_hero
+   * Explorer so combat/locomotion stay fully wired for guests and signed-in play.
+   */
   private async buildPlayerAvatar() {
     const token = ++this.playerToken;
-    const plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
+    let plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
     this.avatarPlan = plan;
+    if (!this.entityGroup) return;
 
-    // Resolve catalog def (grudge6 CDN keys registered in asset-catalog)
-    let def =
-      plan.modelDef ||
-      CHARACTERS.find((d) => d.key === plan.catalogKey) ||
-      findModelDef(plan.catalogKey) ||
-      CHARACTERS.find((d) => d.key === "box_hero");
-    if (!def) return;
+    const tryLoad = async (
+      p: PlayerAvatarPlan,
+    ): Promise<{
+      def: ModelDef;
+      t: NonNullable<Awaited<ReturnType<typeof getTemplate>>>;
+      inst: ReturnType<typeof instantiate>;
+      plan: PlayerAvatarPlan;
+    } | null> => {
+      let def =
+        p.modelDef ||
+        CHARACTERS.find((d) => d.key === p.catalogKey) ||
+        findModelDef(p.catalogKey) ||
+        null;
+      if (!def) return null;
+      if (p.cdnUrl && !def.cdnKey) {
+        def = {
+          ...def,
+          cdnKey: p.cdnUrl.replace(/^https?:\/\/[^/]+\//, ""),
+        };
+      }
+      const t = await getTemplate(def);
+      if (!t || this.mode !== "play" || token !== this.playerToken) return null;
+      return { def, t, inst: instantiate(def, t), plan: p };
+    };
 
-    // If plan has a direct CDN URL not on def, synthesize def
-    if (plan.cdnUrl && !def.cdnKey) {
-      def = {
-        ...def,
-        cdnKey: plan.cdnUrl.replace(/^https?:\/\/[^/]+\//, ""),
+    let loaded = await tryLoad(plan);
+    // Prefer animated body — bare race meshes often have zero clips
+    if (loaded && !(loaded.inst.mixer && loaded.inst.actions)) {
+      console.warn(
+        `[PlayerAvatar] ${plan.catalogKey} has no clips — falling back to Explorer (box_hero)`,
+      );
+      const explorerPlan = resolvePlayerAvatar(null);
+      const fb = await tryLoad(explorerPlan);
+      if (fb) {
+        loaded = fb;
+        plan = explorerPlan;
+        this.avatarPlan = plan;
+      }
+    }
+    // Absolute last resort: force box_hero catalog key
+    if (!loaded) {
+      const def = CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
+      if (!def) {
+        console.error("[PlayerAvatar] box_hero missing from catalog — no player body");
+        return;
+      }
+      const t = await getTemplate(def);
+      if (!t || this.mode !== "play" || token !== this.playerToken) return;
+      loaded = {
+        def,
+        t,
+        inst: instantiate(def, t),
+        plan: resolvePlayerAvatar(null),
       };
+      plan = loaded.plan;
+      this.avatarPlan = plan;
     }
 
-    const t = await getTemplate(def);
-    // bail if disposed, left play, or a newer build superseded this one
-    if (!t || this.mode !== "play" || token !== this.playerToken) return;
+    const group = this.entityGroup;
+    if (!group || this.mode !== "play" || token !== this.playerToken) return;
+
     if (this.playerAvatar) {
-      this.entityGroup?.remove(this.playerAvatar);
+      group.remove(this.playerAvatar);
       this.playerAvatar = null;
     }
     if (this.playerAnimator) {
@@ -7390,14 +7478,11 @@ export class VoxelEngine {
       this.playerAnimator = null;
     }
 
-    const inst = instantiate(def, t);
+    const { inst } = loaded;
     const model = inst.holder.children[0];
-    // box_hero faces -Z; grudge6/TVS often already face +Z — only fix box_hero
     if (model && plan.pipeline === "box_hero") {
       model.rotation.y += HUMANOID_FACE_YAW;
     }
-
-    // Race tint only for box_hero; textured grudge6/TVS keep materials
     if (plan.pipeline === "box_hero") {
       this.tintHumanoid(inst.holder, plan.raceId || "explorer", plan.tintHex);
     }
@@ -7408,35 +7493,32 @@ export class VoxelEngine {
       role: plan.vfxRole,
     });
 
-    this.entityGroup!.add(inst.holder);
+    group.add(inst.holder);
     this.playerAvatar = inst.holder;
+    // Pin to player feet immediately (even before first updatePlay)
+    this.playerAvatar.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
+    this.playerAvatar.rotation.y = this.playYaw;
 
     if (inst.mixer && inst.actions) {
       this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
       this.playerAnimator.forceBase("Idle");
     } else {
-      // Static mesh — still show; locomotion won't animate
       console.warn(
-        `[PlayerAvatar] ${plan.catalogKey} has no clips — static pose (pipeline=${plan.pipeline})`,
+        `[PlayerAvatar] ${plan.catalogKey} static pose (pipeline=${plan.pipeline})`,
       );
     }
 
-    this.playerAvatar.visible = this.camView === "third";
+    // Always third-person on spawn so the body is visible (V still toggles)
+    this.camView = "third";
+    if (this.heldHolder) this.heldHolder.visible = false;
+    this.playerAvatar.visible = true;
     this.playerAvatar.name = `player_${plan.characterId || "guest"}`;
     this.playerAvatar.userData.fleetCharacterId = plan.characterId;
     this.playerAvatar.userData.raceId = plan.raceId;
     this.playerAvatar.userData.classId = plan.classId;
     this.playerAvatar.userData.pipeline = plan.pipeline;
 
-    // dress the avatar (after optional tint)
     this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
-
-    // Prefer third for fleet / grudge6 readability
-    if (plan.preferThirdPerson && this.camView !== "third") {
-      this.camView = "third";
-      if (this.heldHolder) this.heldHolder.visible = false;
-      this.playerAvatar.visible = true;
-    }
 
     console.info(
       `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId}`,
@@ -7698,11 +7780,12 @@ export class VoxelEngine {
 
   /** Drive the visible player avatar each play frame: follow the player position,
    *  face the look direction, and pick a locomotion base (Idle/Walk/Run/Swim).
-   *  Attack/Hit/Death one-shots are fired from the combat methods. */
+   *  Attack/Hit/Death one-shots are fired from the combat methods.
+   *  Position/facing always run — even when clips failed to load (static mesh). */
   private updatePlayerAvatar(dt: number) {
     const a = this.playerAvatar;
+    if (!a) return;
     const anim = this.playerAnimator;
-    if (!a || !anim) return;
     a.visible = this.camView === "third";
     a.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
     const sp2 =
@@ -7726,40 +7809,38 @@ export class VoxelEngine {
       -ang + Math.PI / 2,
       Math.min(1, dt * 12),
     );
-    if (!anim.busy && !this.playDead) {
-      let nominal = 5; // clip's nominal ground speed (units/sec)
-      if (this.playInWater) {
-        anim.setBase(["Swim", "Walk", "Idle"]);
-        nominal = 4;
-      } else if (this.heldRanged) {
-        // crossbow stance: overdraw aim pose while aiming/locked-on, a rifle run
-        // while moving, otherwise a relaxed weapon-ready idle. Falls back to the
-        // generic locomotion clips if the ranged clips aren't baked in.
-        if (this.adsActive || this.lockTarget) {
-          anim.setBase(["BowAim", "RifleIdle", "Idle"]);
-          nominal = 5;
+    if (anim) {
+      if (!anim.busy && !this.playDead) {
+        let nominal = 5; // clip's nominal ground speed (units/sec)
+        if (this.playInWater) {
+          anim.setBase(["Swim", "Walk", "Idle"]);
+          nominal = 4;
+        } else if (this.heldRanged) {
+          if (this.adsActive || this.lockTarget) {
+            anim.setBase(["BowAim", "RifleIdle", "Idle"]);
+            nominal = 5;
+          } else if (sp2 > 0.6) {
+            anim.setBase(["RifleRun", "Run", "Walk"]);
+            nominal = sp2 > 45 ? 9 : 5;
+          } else {
+            anim.setBase(["RifleIdle", "BowAim", "Idle"]);
+            nominal = 5;
+          }
+        } else if (sp2 > 45) {
+          anim.setBase(["Run", "SwordRun", "Walk"]);
+          nominal = 9;
         } else if (sp2 > 0.6) {
-          anim.setBase(["RifleRun", "Run", "Walk"]);
-          nominal = sp2 > 45 ? 9 : 5;
-        } else {
-          anim.setBase(["RifleIdle", "BowAim", "Idle"]);
+          anim.setBase(["Walk", "Run"]);
           nominal = 5;
+        } else {
+          anim.setBase("Idle");
         }
-      } else if (sp2 > 45) {
-        anim.setBase(["Run", "SwordRun", "Walk"]);
-        nominal = 9;
-      } else if (sp2 > 0.6) {
-        anim.setBase(["Walk", "Run"]);
-        nominal = 5;
-      } else {
-        anim.setBase("Idle");
+        anim.setBaseTimeScale(
+          speed > 0.5 ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.8) : 1,
+        );
       }
-      // foot-slide fix: match playback rate to real ground speed
-      anim.setBaseTimeScale(
-        speed > 0.5 ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.8) : 1,
-      );
+      anim.update(dt);
     }
-    anim.update(dt);
     // Harvest two-bone IK must win over the mixer pose this frame.
     this.updateHarvestIk(dt);
   }
@@ -9221,20 +9302,39 @@ export class VoxelEngine {
       return;
     }
 
-    // Q hold = mode radial (combat/harvest), tap = weapon/hotbar tool swap
+    // Q hold = mode radial (top combat / bottom harvest), tap = weapon swap
     if (token === "q" && !e.repeat) {
       e.preventDefault();
       this.qDownAt = now;
       this.playKeys[token] = true;
       if (this.qHoldTimer) clearTimeout(this.qHoldTimer);
       this.qHoldTimer = setTimeout(() => {
-        // Hold confirmed → toggle harvest/combat (radial simplified for voxel)
-        const next = this.playHudMode === "combat" ? "harvest" : "combat";
-        this.setPlayHudMode(next);
-        this.onPlayHudModeChange?.(next);
+        this.modeRadialOpen = true;
+        this.modeRadialHover =
+          this.playHudMode === "combat" ? "combat" : "harvest";
+        this.onModeRadial?.({
+          open: true,
+          hover: this.modeRadialHover,
+        });
         this.qHoldTimer = null;
-      }, 220);
+      }, VoxelEngine.Q_HOLD_MS);
       return;
+    }
+
+    // Radial open: W/↑ combat (top), S/↓ harvest (bottom)
+    if (this.modeRadialOpen && !e.repeat) {
+      if (token === "w" || token === "arrowup" || token === "1") {
+        this.modeRadialHover = "combat";
+        this.onModeRadial?.({ open: true, hover: "combat" });
+        e.preventDefault();
+        return;
+      }
+      if (token === "s" || token === "arrowdown" || token === "2") {
+        this.modeRadialHover = "harvest";
+        this.onModeRadial?.({ open: true, hover: "harvest" });
+        e.preventDefault();
+        return;
+      }
     }
 
     // Double-tap A/D → dodge left/right
@@ -9269,8 +9369,20 @@ export class VoxelEngine {
       if (this.qHoldTimer) {
         clearTimeout(this.qHoldTimer);
         this.qHoldTimer = null;
-        // Tap Q → swap held hotbar tool / weapon (next non-empty slot)
+        // Tap Q → swap held hotbar tool / weapon
         this.quickSwapHotbarWeapon();
+      } else if (this.modeRadialOpen) {
+        // Hold release → confirm hovered half of radial
+        const pick = this.modeRadialHover ?? this.playHudMode;
+        this.modeRadialOpen = false;
+        this.setPlayHudMode(pick);
+        this.onPlayHudModeChange?.(pick);
+        this.onModeRadial?.({
+          open: false,
+          hover: pick,
+          confirmed: pick,
+        });
+        this.modeRadialHover = null;
       }
       this.qDownAt = 0;
     }

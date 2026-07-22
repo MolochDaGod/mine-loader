@@ -46,6 +46,12 @@ interface Props {
   ) => void;
   /** Hold-Q harvest ↔ combat mode change from engine */
   onPlayHudModeChange?: (mode: "harvest" | "combat") => void;
+  /** Hold-Q radial open/hover/confirm */
+  onModeRadial?: (state: {
+    open: boolean;
+    hover: "combat" | "harvest" | null;
+    confirmed?: "combat" | "harvest" | null;
+  }) => void;
   /** Tap-Q weapon/tool hotbar cycle from engine */
   onHotbarSwap?: (slotIndex: number) => void;
   onWorkbenchJobDone?: (
@@ -98,6 +104,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onOpenForge,
     onInteractMenu,
     onPlayHudModeChange,
+    onModeRadial,
     onHotbarSwap,
     onWorkbenchJobDone,
     onFoeKilled,
@@ -149,6 +156,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onOpenForge = onOpenForge;
     engine.onInteractMenu = onInteractMenu;
     engine.onPlayHudModeChange = onPlayHudModeChange;
+    engine.onModeRadial = onModeRadial;
     engine.onHotbarSwap = onHotbarSwap;
     engine.onWorkbenchJobDone = onWorkbenchJobDone;
     engine.onFoeKilled = onFoeKilled;
@@ -198,6 +206,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onOpenForge = onOpenForge;
     engine.onInteractMenu = onInteractMenu;
     engine.onPlayHudModeChange = onPlayHudModeChange;
+    engine.onModeRadial = onModeRadial;
     engine.onHotbarSwap = onHotbarSwap;
     engine.onWorkbenchJobDone = onWorkbenchJobDone;
     engine.onFoeKilled = onFoeKilled;

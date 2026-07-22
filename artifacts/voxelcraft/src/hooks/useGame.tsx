@@ -599,7 +599,13 @@ export function GameProvider({ children }: { children: ReactNode }) {
         const nextAcct: AccountState = {
           ...prev,
           characterId: id,
-          username: ch?.name || prev.username,
+          // Keep guest display name when selecting Explorer; use hero name otherwise
+          username:
+            ch?.name && ch.name !== "Hero"
+              ? ch.name
+              : id === "guest_explorer"
+                ? prev.username || "Explorer"
+                : prev.username,
         };
         saveAccount(nextAcct);
         return nextAcct;

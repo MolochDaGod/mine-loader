@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { GameProvider } from "@/hooks/useGame";
 import Login from "@/pages/Login";
 import Lobby from "@/pages/Lobby";
+import Characters from "@/pages/Characters";
 import Join from "@/pages/Join";
 import Setup from "@/pages/Setup";
 import Game from "@/pages/Game";
@@ -20,6 +21,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Login} />
       <Route path="/lobby" component={Lobby} />
+      <Route path="/characters" component={Characters} />
       <Route path="/join/:code" component={Join} />
       <Route path="/setup" component={Setup} />
       <Route path="/play" component={Game} />

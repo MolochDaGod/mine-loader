@@ -4,7 +4,7 @@
  * Sources:
  *  - Grudge6 / Foundry 4-slot heroes: raceId + model3d → CDN models/grudge6/*.glb
  *  - Voxel / Realms skins: config.avatarKey or class → TVS catalog keys
- *  - Fallback: box_hero + race tint (always animates)
+ *  - Guest / fallback: box_hero "Explorer" (local SPA asset + full clip set)
  *
  * SSOT for roster: fleetCharacters.ts (Railway /api/characters).
  */
@@ -36,6 +36,30 @@ export interface PlayerAvatarPlan {
   preferThirdPerson: boolean;
 }
 
+/** Stable guest / offline id — never collides with Builder UUIDs. */
+export const GUEST_EXPLORER_ID = "guest_explorer";
+
+/**
+ * Default Explorer — guests, empty roster, and proven animated mesh fallback.
+ * box_hero ships with Idle/Walk/Run/Attack clips under /assets/characters/.
+ */
+export function guestExplorerCharacter(
+  displayName = "Explorer",
+): FleetCharacter {
+  return {
+    id: GUEST_EXPLORER_ID,
+    name: displayName || "Explorer",
+    raceId: "explorer",
+    classId: "explorer",
+    level: 1,
+    config: {
+      avatarKey: "box_hero",
+      pipeline: "box_hero",
+      guest: true,
+    },
+  };
+}
+
 const RACE_TINT: Record<string, number> = {
   human: 0xc4a574,
   orc: 0x4a7c3f,
@@ -44,6 +68,7 @@ const RACE_TINT: Record<string, number> = {
   undead: 0x8fbc8f,
   barbarian: 0xc45c26,
   darkelf: 0x6b5b95,
+  explorer: 0x44c9a8,
   default: 0x44c9a8,
 };
 
@@ -77,6 +102,7 @@ const CLASS_TO_VOXEL: Record<string, string> = {
   assassin: "ranger_hooded",
   barbarian: "farm_hand",
   farmer: "farm_farmer",
+  explorer: "box_hero",
 };
 
 const CLASS_WEAPON: Record<string, PlayerAvatarPlan["weaponStyle"]> = {
@@ -98,6 +124,7 @@ const CLASS_WEAPON: Record<string, PlayerAvatarPlan["weaponStyle"]> = {
   rifleman: "gun",
   rogue: "sword",
   barbarian: "sword",
+  explorer: "sword",
 };
 
 function norm(s: string | undefined | null): string {
@@ -105,7 +132,7 @@ function norm(s: string | undefined | null): string {
 }
 
 function raceFromCharacter(ch: FleetCharacter | null): string {
-  if (!ch) return "human";
+  if (!ch) return "explorer";
   const raw =
     ch.raceId ||
     (ch.config?.raceId as string) ||
@@ -120,16 +147,17 @@ function raceFromCharacter(ch: FleetCharacter | null): string {
   if (r.startsWith("dwf_") || r.startsWith("dwarf")) r = "dwarf";
   if (r.startsWith("ud_") || r.includes("undead")) r = "undead";
   if (r === "dark_elf" || r === "darkelf") r = "elf";
-  return r || "human";
+  if (r === "explorer" || r === "guest") r = "explorer";
+  return r || "explorer";
 }
 
 function classFromCharacter(ch: FleetCharacter | null): string {
-  if (!ch) return "warrior";
+  if (!ch) return "explorer";
   return (
     norm(ch.classId) ||
     norm(ch.config?.classId as string) ||
     norm(ch.config?.class as string) ||
-    "warrior"
+    "explorer"
   );
 }
 
@@ -153,17 +181,34 @@ function model3dPath(ch: FleetCharacter | null): string | null {
   return m.replace(/^\//, "");
 }
 
+function boxHeroPlan(
+  base: Omit<PlayerAvatarPlan, "pipeline" | "catalogKey" | "modelDef" | "cdnUrl">,
+): PlayerAvatarPlan {
+  const def = findModelDef("box_hero");
+  return {
+    ...base,
+    pipeline: "box_hero",
+    catalogKey: "box_hero",
+    modelDef: def ?? null,
+    cdnUrl: null,
+    preferThirdPerson: true,
+  };
+}
+
 /**
  * Build load plan for the active fleet character (or guest explorer).
+ * Guests and explorer class always resolve to animated box_hero.
  */
 export function resolvePlayerAvatar(
   ch: FleetCharacter | null | undefined,
 ): PlayerAvatarPlan {
-  const characterId = ch?.id ?? null;
-  const displayName = ch?.name || "Explorer";
-  const raceId = raceFromCharacter(ch ?? null);
-  const classId = classFromCharacter(ch ?? null);
-  const tintHex = RACE_TINT[raceId] ?? RACE_TINT.default;
+  const character = ch ?? guestExplorerCharacter();
+  const characterId =
+    character.id === GUEST_EXPLORER_ID ? null : character.id ?? null;
+  const displayName = character.name || "Explorer";
+  const raceId = raceFromCharacter(character);
+  const classId = classFromCharacter(character);
+  const tintHex = RACE_TINT[raceId] ?? RACE_TINT.explorer;
   const weaponStyle = CLASS_WEAPON[classId] ?? "sword";
   const vfxRole =
     weaponStyle === "magic"
@@ -176,14 +221,35 @@ export function resolvePlayerAvatar(
             ? "warrior"
             : "explorer";
 
-  // 1) Explicit model3d absolute/relative path from Builder
-  const m3d = model3dPath(ch ?? null);
+  const base = {
+    raceId,
+    classId,
+    displayName,
+    characterId,
+    tintHex,
+    vfxRole,
+    weaponStyle,
+    preferThirdPerson: true as const,
+  };
+
+  // Guest / explorer → always animated box_hero (production-proven)
+  if (
+    !ch ||
+    character.id === GUEST_EXPLORER_ID ||
+    raceId === "explorer" ||
+    classId === "explorer" ||
+    avatarKeyFromConfig(character) === "box_hero"
+  ) {
+    return boxHeroPlan(base);
+  }
+
+  // 1) Explicit model3d absolute/relative path from Builder / avatar editor
+  const m3d = model3dPath(character);
   if (m3d) {
     const isAbs = /^https?:\/\//i.test(m3d);
     const cdnUrl = isAbs
       ? m3d
       : `${CDN_ASSET_BASE.replace(/\/$/, "")}/${m3d.replace(/^\//, "")}`;
-    // Prefer matching catalog entry for scale
     const raceKey = `grudge6_${raceId}`;
     const def = findModelDef(raceKey) ?? findModelDef("box_hero");
     return {
@@ -197,14 +263,7 @@ export function resolvePlayerAvatar(
           }
         : null,
       cdnUrl,
-      raceId,
-      classId,
-      displayName,
-      characterId,
-      tintHex,
-      vfxRole,
-      weaponStyle,
-      preferThirdPerson: true,
+      ...base,
     };
   }
 
@@ -220,24 +279,15 @@ export function resolvePlayerAvatar(
         cdnUrl: def.cdnKey
           ? `${CDN_ASSET_BASE.replace(/\/$/, "")}/${def.cdnKey}`
           : null,
-        raceId,
-        classId,
-        displayName,
-        characterId,
-        tintHex,
-        vfxRole,
-        weaponStyle,
-        preferThirdPerson: true,
+        ...base,
       };
     }
   }
 
   // 3) Voxel / TVS 4-slot skins (config.avatarKey or class map)
   const voxelKey =
-    avatarKeyFromConfig(ch ?? null) ||
-    CLASS_TO_VOXEL[classId] ||
-    null;
-  if (voxelKey) {
+    avatarKeyFromConfig(character) || CLASS_TO_VOXEL[classId] || null;
+  if (voxelKey && voxelKey !== "box_hero") {
     const def = findModelDef(voxelKey);
     if (def) {
       return {
@@ -245,34 +295,13 @@ export function resolvePlayerAvatar(
         catalogKey: def.key,
         modelDef: def,
         cdnUrl: null,
-        raceId,
-        classId,
-        displayName,
-        characterId,
-        tintHex,
-        vfxRole,
-        weaponStyle,
-        preferThirdPerson: true,
+        ...base,
       };
     }
   }
 
-  // 4) box_hero fallback (always works offline)
-  const def = findModelDef("box_hero");
-  return {
-    pipeline: "box_hero",
-    catalogKey: "box_hero",
-    modelDef: def ?? null,
-    cdnUrl: null,
-    raceId,
-    classId,
-    displayName,
-    characterId,
-    tintHex,
-    vfxRole,
-    weaponStyle,
-    preferThirdPerson: true,
-  };
+  // 4) box_hero fallback (always works offline + has clips)
+  return boxHeroPlan(base);
 }
 
 /** Map weapon style → held catalog key for skills/VFX. */
@@ -292,3 +321,7 @@ export function defaultHeldForStyle(
       return null;
   }
 }
+
+/** External avatar editor (fleet shared assets). */
+export const AVATAR_EDITOR_URL =
+  "https://threejs-rapier-react-three-controll.vercel.app/avatar";

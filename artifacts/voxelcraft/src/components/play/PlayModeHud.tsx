@@ -360,17 +360,27 @@ export function PlayModeHud({
               />
               <div
                 className="ph-combat-bar__stat-label"
-                style={{ left: "34%", width: "14%", top: "12%", height: "36%" }}
+                style={{ left: "28.5%", width: "16.5%", top: "10%", height: "42%" }}
               >
                 <span>{Math.round(player.health)}</span>
-                <span style={{ fontSize: 8, opacity: 0.8 }}>HP</span>
+                <span style={{ fontSize: 8, opacity: 0.85 }}>
+                  /{player.maxHealth} HP
+                </span>
               </div>
               <div
                 className="ph-combat-bar__stat-label"
-                style={{ right: "34%", left: "auto", width: "14%", top: "12%", height: "36%" }}
+                style={{
+                  right: "28.5%",
+                  left: "auto",
+                  width: "16.5%",
+                  top: "10%",
+                  height: "42%",
+                }}
               >
                 <span>{Math.round(mana)}</span>
-                <span style={{ fontSize: 8, opacity: 0.8 }}>MP</span>
+                <span style={{ fontSize: 8, opacity: 0.85 }}>
+                  /{Math.round(maxMana)} MP
+                </span>
               </div>
 
               <div className="ph-combat-bar__slots">

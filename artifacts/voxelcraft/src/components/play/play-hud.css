@@ -18,20 +18,35 @@
   color: inherit;
 }
 
-/* Mode toggle (top center) */
+/* Mode toggle (top center) — also opened via Hold Q radial */
 .ph-mode-toggle {
   pointer-events: auto;
   position: absolute;
-  top: 0.65rem;
+  top: 0.5rem;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   gap: 0.25rem;
   z-index: 30;
-  padding: 0.2rem;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(180, 140, 70, 0.4);
-  border-radius: 4px;
+  padding: 0.25rem;
+  background: rgba(0, 0, 0, 0.62);
+  border: 1px solid rgba(180, 140, 70, 0.45);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.ph-mode-toggle::after {
+  content: "Hold Q · radial";
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(240, 230, 210, 0.45);
+  white-space: nowrap;
+  pointer-events: none;
 }
 .ph-mode-toggle button {
   padding: 0.3rem 0.75rem;
@@ -144,28 +159,30 @@
 }
 .ph-harvest-bar__meters {
   position: absolute;
-  left: 4%;
-  top: 58%;
-  width: 88%;
-  height: 28%;
+  left: 5%;
+  top: 56%;
+  width: 90%;
+  height: 32%;
   display: flex;
   flex-direction: column;
-  gap: 8%;
+  gap: 10%;
   justify-content: center;
 }
 .ph-meter {
   position: relative;
-  height: 40%;
-  min-height: 8px;
-  background: rgba(0, 0, 0, 0.45);
-  border-radius: 2px;
+  height: 42%;
+  min-height: 12px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 3px;
   overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 .ph-meter__fill {
   height: 100%;
+  min-width: 2px;
   background: center / 100% 100% no-repeat;
-  transition: width 0.2s ease;
+  transition: width 0.15s ease;
 }
 .ph-meter__label {
   position: absolute;
@@ -173,9 +190,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 900;
-  text-shadow: 0 1px 2px #000;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
 }
 .ph-harvest-bar__skills {
   position: absolute;
@@ -309,33 +327,37 @@
   font-weight: 900;
   text-shadow: 0 1px 2px #000;
 }
+/* HP / MP globe wings — sized to sit in craftpix AB3 wing recesses */
 .ph-combat-bar__hp {
   position: absolute;
-  left: 34%;
-  top: 8%;
-  width: 14%;
-  height: 42%;
-  background: bottom / 100% 100% no-repeat;
+  left: 28.5%;
+  top: 6%;
+  width: 16.5%;
+  height: 48%;
+  background: bottom center / 100% 100% no-repeat;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
 }
 .ph-combat-bar__mp {
   position: absolute;
-  right: 34%;
-  top: 8%;
-  width: 14%;
-  height: 42%;
-  background: bottom / 100% 100% no-repeat;
+  right: 28.5%;
+  top: 6%;
+  width: 16.5%;
+  height: 48%;
+  background: bottom center / 100% 100% no-repeat;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
 }
 .ph-combat-bar__stat-label {
   position: absolute;
-  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 900;
-  text-shadow: 0 1px 2px #000;
-  line-height: 1.15;
+  text-shadow: 0 1px 3px #000, 0 0 6px #000;
+  line-height: 1.1;
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* Top strips combat: class skills L, consumables R */

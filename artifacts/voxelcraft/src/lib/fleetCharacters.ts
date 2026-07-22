@@ -7,6 +7,8 @@
  *
  * Namespaced progress for this app: `saveData.realms` (parallel to Open's
  * `saveData.open`) so we never clobber Warlords/Open keys.
+ *
+ * Guests always get a local Explorer (box_hero) so play never lacks a body.
  */
 import {
   fleetApiFetch,
@@ -14,6 +16,10 @@ import {
   setSelectedCharacterId,
   loadGrudgeSession,
 } from "./grudgeAuth";
+import {
+  GUEST_EXPLORER_ID,
+  guestExplorerCharacter,
+} from "./playerAvatarResolve";
 
 const REALMS_NS = "realms";
 
@@ -32,6 +38,8 @@ export type FleetCharacter = {
   /** Open danger-room loadout blob when present */
   openLoadout?: Record<string, unknown>;
 };
+
+export { GUEST_EXPLORER_ID, guestExplorerCharacter };
 
 function mapCharacter(c: Record<string, unknown>): FleetCharacter | null {
   const id = String(c.id || c.uuid || c.characterId || "");
@@ -124,22 +132,39 @@ export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
   return [];
 }
 
-/** Resolve selection: URL/storage → first roster hero. */
+/**
+ * Resolve selection: URL/storage → roster hero → guest Explorer.
+ * Always returns a playable character so maps/boss/rooms never spawn empty.
+ */
 export function pickActiveCharacter(
   roster: FleetCharacter[],
   preferredId?: string | null,
-): FleetCharacter | null {
-  if (!roster.length) return null;
+  guestName = "Explorer",
+): FleetCharacter {
   const want = preferredId || getSelectedCharacterId();
-  if (want) {
+  if (want && want !== GUEST_EXPLORER_ID) {
     const hit = roster.find((c) => c.id === want);
     if (hit) {
       setSelectedCharacterId(hit.id);
       return hit;
     }
   }
-  setSelectedCharacterId(roster[0].id);
-  return roster[0];
+  if (roster.length) {
+    setSelectedCharacterId(roster[0].id);
+    return roster[0];
+  }
+  // Offline / empty roster — Explorer with full anim mesh
+  setSelectedCharacterId(GUEST_EXPLORER_ID);
+  return guestExplorerCharacter(guestName);
+}
+
+/** Pad roster to 4 visual slots for the character page (null = empty slot). */
+export function fourSlotRoster(
+  roster: FleetCharacter[],
+): (FleetCharacter | null)[] {
+  const slots: (FleetCharacter | null)[] = [null, null, null, null];
+  for (let i = 0; i < Math.min(4, roster.length); i++) slots[i] = roster[i];
+  return slots;
 }
 
 /** Read Realms bag from character.saveData without touching Open/Warlords keys. */
