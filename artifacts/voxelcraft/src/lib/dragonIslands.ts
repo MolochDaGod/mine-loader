@@ -29,6 +29,7 @@ import {
 } from "./worldShare";
 import type { BossAspectId } from "./dangerRoom/dragonBossKits";
 import { DRAGON_BOSS_KITS } from "./dangerRoom/dragonBossKits";
+import { placePartyCrew } from "./allyRoles";
 import { locationIdForCell } from "./harvest/uuid";
 
 /* -------------------------------------------------------------------------- */
@@ -540,22 +541,15 @@ export function buildDragonIslandWorldFile(
       { x: C - 12, z: C - 8, scale: 1.2 },
       { x: C + 12, z: C - 8, scale: 1.2 },
     ],
-    allies: [
-      {
-        x: C - 5,
-        z: Math.floor(C * 0.4),
-        name: "Ridge Guard",
-        weapon: "Greatsword",
-        skills: ["guard", "taunt"],
-      },
-      {
-        x: C + 5,
-        z: Math.floor(C * 0.4),
-        name: "Spire Archer",
-        weapon: "Crossbow",
-        skills: ["marksman", "snipe"],
-      },
-    ],
+    // 4-man party: player + tank (taunt/block) + ranged + healer (all dodge)
+    allies: placePartyCrew(C, Math.floor(C * 0.4), 5).map((a) => ({
+      x: a.x,
+      z: a.z,
+      name: a.name,
+      weapon: a.weapon,
+      skills: a.skills,
+      scale: a.scale,
+    })),
   };
 
   const blockEdits = buildMountainBlockEdits(theme, size);

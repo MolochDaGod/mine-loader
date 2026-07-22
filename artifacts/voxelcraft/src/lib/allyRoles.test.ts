@@ -4,6 +4,8 @@ import {
   roleStats,
   loadoutToStats,
   roleLabel,
+  DEFAULT_PARTY_CREW,
+  placePartyCrew,
   type AllyRole,
 } from "./allyRoles";
 
@@ -71,6 +73,24 @@ describe("roleStats / loadoutToStats", () => {
     expect(roleStats("melee").taunts).toBe(false);
     expect(roleStats("melee").ranged).toBe(false);
     expect(roleStats("melee").heals).toBe(false);
+    expect(roleStats("tank").blocks).toBe(true);
+    expect(roleStats("tank").blockMitigation).toBeGreaterThan(0.5);
+    expect(roleStats("ranged").dodges).toBe(true);
+    expect(roleStats("ranged").blocks).toBe(false);
+    expect(roleStats("support").dodges).toBe(true);
+  });
+
+  it("default 4-man crew is tank + ranged + healer", () => {
+    expect(DEFAULT_PARTY_CREW).toHaveLength(3);
+    const roles = DEFAULT_PARTY_CREW.map((c) =>
+      roleFromLoadout(c.weapon, c.skills),
+    );
+    expect(roles).toEqual(["tank", "ranged", "support"]);
+    const placed = placePartyCrew(64, 40);
+    expect(placed).toHaveLength(3);
+    expect(placed[0]!.name).toBe("Bulwark");
+    expect(placed[1]!.name).toBe("Marksman");
+    expect(placed[2]!.name).toBe("Mender");
   });
 
   it("tank is tankier than ranged/support; ranged outranges melee", () => {

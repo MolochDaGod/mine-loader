@@ -6,7 +6,10 @@
  *
  * The engine (`voxelEngine.ts`) reads `loadoutToStats()` when it builds an ally
  * combat agent, and uses the role/flags to pick behaviour (tank taunts + soaks,
- * melee chases, ranged kites + fires bolts, support heals the team).
+ * melee chases, ranged kites + fires bolts, support heals the team, all can
+ * block/dodge by role).
+ *
+ * Default 4-man party = player + {@link DEFAULT_PARTY_CREW} (tank, ranged, healer).
  */
 
 export type AllyRole = "tank" | "melee" | "ranged" | "support";
@@ -44,6 +47,12 @@ export interface AllyRoleStats {
   heals: boolean;
   /** Pulls foe aggro toward itself (front-line protector). */
   taunts: boolean;
+  /** Can raise guard to mitigate incoming damage. */
+  blocks: boolean;
+  /** Fraction of damage blocked while guard is up (0..1). */
+  blockMitigation: number;
+  /** Can roll/strafe to fully avoid a hit. */
+  dodges: boolean;
   /** Leash radius — how far from the player it will roam to fight. */
   followDist: number;
   /** Friendly body tint so the team reads as allied at a glance. */
@@ -51,7 +60,7 @@ export interface AllyRoleStats {
 }
 
 const STATS: Record<AllyRole, AllyRoleStats> = {
-  // Front-line protector: high HP, draws aggro, modest damage, stays close.
+  // Front-line protector: high HP, draws aggro, blocks hard, modest dodge.
   tank: {
     role: "tank",
     hp: 170,
@@ -63,10 +72,13 @@ const STATS: Record<AllyRole, AllyRoleStats> = {
     ranged: false,
     heals: false,
     taunts: true,
+    blocks: true,
+    blockMitigation: 0.65,
+    dodges: true,
     followDist: 9,
     tint: 0x3f6fb0,
   },
-  // Bruiser DPS: fast, hits hard, ranges out to chase foes.
+  // Bruiser DPS: fast, hits hard, dodge-first, light block.
   melee: {
     role: "melee",
     hp: 95,
@@ -78,10 +90,13 @@ const STATS: Record<AllyRole, AllyRoleStats> = {
     ranged: false,
     heals: false,
     taunts: false,
+    blocks: true,
+    blockMitigation: 0.35,
+    dodges: true,
     followDist: 13,
     tint: 0x6fa8dc,
   },
-  // Kiter: fragile, keeps distance, fires bolts.
+  // Kiter: fragile, keeps distance, fires bolts — dodge, no shield.
   ranged: {
     role: "ranged",
     hp: 70,
@@ -93,10 +108,13 @@ const STATS: Record<AllyRole, AllyRoleStats> = {
     ranged: true,
     heals: false,
     taunts: false,
+    blocks: false,
+    blockMitigation: 0,
+    dodges: true,
     followDist: 15,
     tint: 0x46b39d,
   },
-  // Healer: hangs near the team, mends the player + wounded allies, weak poke.
+  // Healer: hangs near the team, mends, weak poke — dodge out of AoE.
   support: {
     role: "support",
     hp: 78,
@@ -108,10 +126,53 @@ const STATS: Record<AllyRole, AllyRoleStats> = {
     ranged: false,
     heals: true,
     taunts: false,
+    blocks: false,
+    blockMitigation: 0,
+    dodges: true,
     followDist: 9,
     tint: 0xd9c25a,
   },
 };
+
+/**
+ * Canonical 3-crew for 4-man party (player + these).
+ * Order: F1 tank/taunt · F2 ranged · F3 healer.
+ */
+export const DEFAULT_PARTY_CREW: AllyLoadout[] = [
+  {
+    name: "Bulwark",
+    weapon: "War Hammer",
+    skills: ["guard", "taunt", "block"],
+  },
+  {
+    name: "Marksman",
+    weapon: "Crossbow",
+    skills: ["marksman", "snipe", "volley"],
+  },
+  {
+    name: "Mender",
+    weapon: "Oak Staff",
+    skills: ["heal", "bless", "mend"],
+  },
+];
+
+/** Place default crew relative to a camp/spawn (x,z) facing +Z toward roost. */
+export function placePartyCrew(
+  cx: number,
+  cz: number,
+  spacing = 4,
+): Array<AllyLoadout & { x: number; z: number }> {
+  // Left tank · right archer · mid-back healer
+  const offsets = [
+    { x: -spacing, z: 0 },
+    { x: spacing, z: 0 },
+    { x: 0, z: -spacing * 0.75 },
+  ];
+  return DEFAULT_PARTY_CREW.map((loadout, i) => {
+    const o = offsets[i] ?? { x: 0, z: 0 };
+    return { ...loadout, x: cx + o.x, z: cz + o.z };
+  });
+}
 
 const includesAny = (hay: string, needles: string[]) =>
   needles.some((k) => hay.includes(k));

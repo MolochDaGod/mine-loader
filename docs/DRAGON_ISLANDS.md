@@ -16,7 +16,8 @@ Each god-aspect dragon (and **Namma**) owns a **deployable island**:
 | **Terrain** | Finite arena + **blockEdits** carving a **mountain rim** with a **flat bowl roost** in the center |
 | **Assets** | Torches on the approach, campfire/chest/weapon rack at camp, rocks/trees on slopes |
 | **Harvestables** | Mid-slope ring (ore, crystal, rock, trees) with stable `hrvl_` location IDs |
-| **Boss** | `map.boss` + god-dragon danger-room spawn at roost; Hollow-style minions + 2 allies |
+| **Boss** | `map.boss` + god-dragon danger-room spawn at roost; Hollow-style minions |
+| **Party** | 4-man: **you** + **Bulwark** (tank taunt/block) + **Marksman** (ranged) + **Mender** (healer); all can **dodge** |
 
 This is the **same WorldFile** format used for lobby maps and sector shells — not a one-off sandbox mesh.
 
@@ -59,8 +60,9 @@ South **approach ramp** (`approachRampHeight`) carves a walkable corridor from c
 
 1. Loads mountain-bowl `WorldFile` (terrain + harvest + props).  
 2. Enters **Play** — fleet character avatar (grudge6 / voxel).  
-3. Spawns **god-dragon** at roost (`map.boss`).  
-4. **LMB** MM combo · **R** hot zones · **short RMB** focus.
+3. Spawns **god-dragon** at roost (`map.boss`) + **3 AI crew** (F1–F3).  
+4. **LMB** MM combo · **R** hot zones · **short RMB** focus.  
+5. Crew AI: tank **taunts/blocks**, archer **kites**, healer **mends**; all **dodge** telegraphs.
 
 Or lobby → **Boss** maps → pick Solar Spire / Winter Veil / …
 

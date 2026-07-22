@@ -178,7 +178,11 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
                       </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono text-white/55">
-                      <span>{meta.label}</span>
+                      <span>
+                        {meta.label}
+                        {!a.dead && a.guarding ? " · BLOCK" : ""}
+                        {!a.dead && a.dodging ? " · DODGE" : ""}
+                      </span>
                       <span>{a.dead ? "DOWN" : `${a.hp}/${a.maxHp}`}</span>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-sm border border-black/50 bg-black/60">

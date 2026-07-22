@@ -338,6 +338,9 @@ export interface CombatAllyInfo {
   slot: number;
   /** Bound quick-key label (e.g. F1). */
   quickKey: string;
+  /** Active defensive state for HUD flash. */
+  guarding?: boolean;
+  dodging?: boolean;
 }
 export interface CombatState {
   active: boolean;
@@ -651,8 +654,17 @@ interface Ally {
   ranged: boolean;
   heals: boolean;
   taunts: boolean;
+  blocks: boolean;
+  blockMitigation: number;
+  dodges: boolean;
   followDist: number;
   healCd: number;
+  /** Seconds remaining of active guard (mitigates hits). */
+  blockT: number;
+  blockCd: number;
+  /** Full i-frames after a successful dodge roll. */
+  dodgeInvulnT: number;
+  dodgeCd: number;
   animator?: CharacterAnimator;
   style: AttackStyle;
   // dungeon grid path-follow state (lazily created; only used in dungeons).
@@ -9125,10 +9137,30 @@ export class VoxelEngine {
       if (this.held("moveLeft")) move.sub(right);
       if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
     }
-    // God-aspect arena AI
+    // God-aspect arena AI — player takes contact; allies soak splash by proximity
     if (this.godDragonArena && !this.playDead) {
       const dmg = this.godDragonArena.update(dt, this.playPos);
-      if (dmg > 0) this.damagePlayer(dmg);
+      if (dmg > 0) {
+        this.damagePlayer(dmg);
+        // Splash: crew near the player or under the dragon also get hit
+        // (tanks can block/taunt-soak; others dodge)
+        for (const a of this.allies) {
+          if (a.state === "dead") continue;
+          const dPlayer = Math.hypot(
+            a.holder.position.x - this.playPos.x,
+            a.holder.position.z - this.playPos.z,
+          );
+          const nearDragon = this.nearestGodDragonTo(
+            a.holder.position.x,
+            a.holder.position.z,
+          );
+          if (dPlayer < 10 || (nearDragon && nearDragon.dist < 14)) {
+            // Prefer damage on tank first — non-tanks take less splash
+            const share = a.taunts ? dmg * 0.85 : dmg * 0.45;
+            this.damageAlly(a, Math.max(1, Math.ceil(share)));
+          }
+        }
+      }
     }
     // tick combat timers / stamina / death-respawn first so the rest of the
     // frame (movement override, foe AI) sees fresh state
@@ -10423,8 +10455,15 @@ export class VoxelEngine {
         ranged: stats.ranged,
         heals: stats.heals,
         taunts: stats.taunts,
+        blocks: stats.blocks,
+        blockMitigation: stats.blockMitigation,
+        dodges: stats.dodges,
         followDist: stats.followDist,
         healCd: 0,
+        blockT: 0,
+        blockCd: 0,
+        dodgeInvulnT: 0,
+        dodgeCd: 0,
         animator: this.foeAnim.get(p.holder)?.animator,
         style: this.foeAnim.get(p.holder)?.style ?? "sword",
       });
@@ -10481,9 +10520,9 @@ export class VoxelEngine {
   }
 
   /** Per-frame team AI. Host/solo only — peers render allies idle (allies are
-   *  not yet networked). Each ally targets the nearest foe and engages by role:
-   *  melee/tank chase + strike, ranged kite + fire bolts, support heals the team
-   *  and pokes. All leash back to the player when no foe is in range.
+   *  not yet networked). Each ally targets the nearest foe / god-dragon and
+   *  engages by role: tank taunts+blocks, melee chases, ranged kites+bolts,
+   *  support heals. All can dodge. Leash to player when no target in range.
    *  Before the boss fight starts, allies only hold formation behind the player. */
   private updateAllies(dt: number) {
     if (this.allies.length === 0) return;
@@ -10493,6 +10532,10 @@ export class VoxelEngine {
       if (a.flashT > 0) a.flashT = Math.max(0, a.flashT - dt);
       if (a.healCd > 0) a.healCd -= dt;
       if (a.attackCd > 0) a.attackCd -= dt;
+      if (a.blockCd > 0) a.blockCd -= dt;
+      if (a.dodgeCd > 0) a.dodgeCd -= dt;
+      if (a.blockT > 0) a.blockT = Math.max(0, a.blockT - dt);
+      if (a.dodgeInvulnT > 0) a.dodgeInvulnT = Math.max(0, a.dodgeInvulnT - dt);
 
       if (a.state === "dead") {
         a.deadT -= dt;
@@ -10595,14 +10638,29 @@ export class VoxelEngine {
         continue;
       }
 
+      // Prefer living voxel foe; else god-dragon roost target
       const foe = this.nearestFoeTo(ax, az);
+      const dragonTgt = !foe ? this.nearestGodDragonTo(ax, az) : null;
+      const tx = foe
+        ? foe.holder.position.x
+        : dragonTgt
+          ? dragonTgt.x
+          : 0;
+      const tz = foe
+        ? foe.holder.position.z
+        : dragonTgt
+          ? dragonTgt.z
+          : 0;
       const foeDist = foe
         ? Math.hypot(foe.holder.position.x - ax, foe.holder.position.z - az)
-        : Infinity;
+        : dragonTgt
+          ? dragonTgt.dist
+          : Infinity;
       // only engage a foe within the ally's aggro AND not too far from the
       // player (the leash) — protectors don't wander off across the map
       const tooFarFromPlayer = distToPlayer > a.followDist + a.aggro;
-      const engage = !!foe && foeDist < a.aggro && !tooFarFromPlayer;
+      const engage =
+        (foe || dragonTgt) && foeDist < a.aggro + (dragonTgt ? 12 : 0) && !tooFarFromPlayer;
 
       // leash: no foe to fight (or out of leash) → regroup on the player
       if (!engage) {
@@ -10621,11 +10679,23 @@ export class VoxelEngine {
         continue;
       }
 
-      // a foe is engaged — face it
-      const tx = foe!.holder.position.x;
-      const tz = foe!.holder.position.z;
+      // face target
       a.holder.rotation.y =
         -Math.atan2(tz - az, tx - ax) + Math.PI / 2;
+
+      // Threat reaction: block / dodge when foe telegraphs or god-dragon is close
+      if (
+        a.state !== "windup" &&
+        a.state !== "strike" &&
+        foeDist < (a.ranged ? 8 : a.reach * 2.2)
+      ) {
+        const threatened =
+          (!!foe && (foe.state === "windup" || foe.state === "strike")) ||
+          (!!dragonTgt && foeDist < 10);
+        if (threatened) {
+          this.allyDefend(a, ax, az, tx, tz);
+        }
+      }
 
       if (a.state === "recover") {
         a.stateT -= dt;
@@ -10647,7 +10717,7 @@ export class VoxelEngine {
       if (a.state === "strike") {
         if (!a.hitDone) {
           a.hitDone = true;
-          this.allyStrike(a, foe!);
+          this.allyStrike(a, foe, dragonTgt);
         }
         a.stateT -= dt;
         if (a.stateT <= 0) {
@@ -10659,11 +10729,14 @@ export class VoxelEngine {
       }
 
       // idle/chase → close to engagement range, then attack
+      const meleeReach = a.ranged ? a.reach : a.reach + (dragonTgt ? 6 : 0);
       const inRange = a.ranged
         ? foeDist <= a.reach &&
-          this.hasLineOfSight(ax, az, tx, tz)
-        : foeDist <= a.reach;
-      if (inRange && a.attackCd <= 0) {
+          (foe
+            ? this.hasLineOfSight(ax, az, tx, tz)
+            : true)
+        : foeDist <= meleeReach;
+      if (inRange && a.attackCd <= 0 && a.blockT <= 0) {
         a.state = "windup";
         a.stateT = a.windup;
         a.hitDone = false;
@@ -10690,6 +10763,62 @@ export class VoxelEngine {
     }
   }
 
+  /** Tank/melee raise guard; everyone with dodges can roll sideways off threat. */
+  private allyDefend(
+    a: Ally,
+    ax: number,
+    az: number,
+    tx: number,
+    tz: number,
+  ): void {
+    // Prefer block for tanks; dodge for ranged/support; melee mixes both
+    const preferBlock =
+      a.blocks && a.blockCd <= 0 && (a.taunts || a.role === "melee");
+    if (preferBlock && a.blockCd <= 0) {
+      a.blockT = a.taunts ? 0.75 : 0.45;
+      a.blockCd = a.taunts ? 1.6 : 2.2;
+      a.animator?.playOnce(["Block", "Guard", "SwordAttack", "Punch"], {
+        fit: 0.55,
+        fade: 0.06,
+      });
+      return;
+    }
+    if (a.dodges && a.dodgeCd <= 0) {
+      a.dodgeCd = 2.0;
+      a.dodgeInvulnT = 0.38;
+      a.blockT = 0;
+      const ang = Math.atan2(tz - az, tx - ax) + (Math.random() > 0.5 ? 1 : -1) * (Math.PI / 2);
+      const step = 3.2;
+      const nx = ax + Math.cos(ang) * step;
+      const nz = az + Math.sin(ang) * step;
+      if (this.canWalkTo(ax, az, nx, nz)) {
+        a.holder.position.x = nx;
+        a.holder.position.z = nz;
+        a.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+      }
+      a.animator?.playOnce(["Dodge", "Roll", "Run", "SwordRun"], {
+        fit: 0.4,
+        fade: 0.05,
+      });
+    }
+  }
+
+  /** Closest living god-dragon body (danger-room roost fights). */
+  private nearestGodDragonTo(
+    x: number,
+    z: number,
+  ): { x: number; y: number; z: number; dist: number } | null {
+    if (!this.godDragonArena) return null;
+    let best: { x: number; y: number; z: number; dist: number } | null = null;
+    for (const b of this.godDragonArena.list) {
+      if (b.dead) continue;
+      const p = b.group.position;
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (!best || d < best.dist) best = { x: p.x, y: p.y, z: p.z, dist: d };
+    }
+    return best;
+  }
+
   /** Play an ally's attack clip (matches its style/role). */
   private playAllyAttack(a: Ally) {
     if (!a.animator) return;
@@ -10701,43 +10830,92 @@ export class VoxelEngine {
     a.animator.playOnce(names, { fit: a.windup + 0.6, fade: 0.08 });
   }
 
-  /** Resolve an ally's landed hit on a foe: ranged allies fire a visible bolt
-   *  (hitscan damage), melee allies strike in reach. Taunting tanks also yank
-   *  the foe's awareness onto themselves so it peels off the player. */
-  private allyStrike(a: Ally, foe: Foe) {
-    if (foe.state === "dead") return;
+  /** Resolve an ally's landed hit: voxel foe and/or god-dragon body.
+   *  Taunting tanks yank foe awareness onto themselves. */
+  private allyStrike(
+    a: Ally,
+    foe: Foe | null,
+    dragonTgt: { x: number; y: number; z: number; dist: number } | null,
+  ) {
     const ax = a.holder.position.x;
     const az = a.holder.position.z;
-    const tx = foe.holder.position.x;
-    const tz = foe.holder.position.z;
-    if (a.ranged) {
-      // visible tracer from the ally's chest toward the foe
-      const oy = a.holder.position.y + 1.2;
-      this.spawnVisualProjectile(
-        ax,
-        oy,
-        az,
-        tx - ax,
-        foe.holder.position.y + 1.0 - oy,
-        tz - az,
-      );
+    const ay = a.holder.position.y + 1.2;
+
+    if (foe && foe.state !== "dead") {
+      const tx = foe.holder.position.x;
+      const tz = foe.holder.position.z;
+      if (a.ranged) {
+        this.spawnVisualProjectile(
+          ax,
+          ay,
+          az,
+          tx - ax,
+          foe.holder.position.y + 1.0 - ay,
+          tz - az,
+        );
+      }
+      this.damageFoe(foe, a.dmg);
+      if (a.taunts) {
+        foe.lastSeenX = ax;
+        foe.lastSeenZ = az;
+        foe.alert = Math.max(foe.alert, 5);
+      }
     }
-    this.damageFoe(foe, a.dmg);
-    if (a.taunts) {
-      // pull the foe's attention to the protector
-      foe.lastSeenX = ax;
-      foe.lastSeenZ = az;
-      foe.alert = Math.max(foe.alert, 5);
+
+    // Danger-room god dragons: allies contribute real damage
+    if (this.godDragonArena && dragonTgt) {
+      const origin = new THREE.Vector3(ax, a.holder.position.y + 1, az);
+      const dx = dragonTgt.x - ax;
+      const dz = dragonTgt.z - az;
+      const len = Math.hypot(dx, dz) || 1;
+      const bossDmg = a.ranged ? a.dmg * 2.2 : a.dmg * 2.8;
+      const landed = this.godDragonArena.applyPlayerMelee(
+        origin,
+        dx / len,
+        dz / len,
+        (a.ranged ? a.reach : a.reach + 6) + 4,
+        a.ranged ? -1 : 0.15, // ranged: ignore facing cone
+        bossDmg,
+      );
+      if (landed && a.ranged) {
+        this.spawnVisualProjectile(
+          ax,
+          ay,
+          az,
+          dx,
+          dragonTgt.y - ay,
+          dz,
+        );
+      }
+      if (landed) {
+        this.spawnHitFx(dragonTgt.x, dragonTgt.y, dragonTgt.z, 0.35);
+        this.emitCombat(true);
+      }
     }
   }
 
-  /** Apply damage to an ally (foe strikes route here). Death plays the clip and
-   *  sinks the body; the ally revives on the next enterPlay. */
+  /** Apply damage to an ally (foe / god-dragon strikes). Dodge i-frames fully
+   *  avoid; active block mitigates. Death sinks the body until next enterPlay. */
   private damageAlly(a: Ally, dmg: number) {
     if (a.state === "dead") return;
-    a.hp -= dmg;
+    if (a.dodgeInvulnT > 0) {
+      // clean dodge — spark only
+      this.spawnHitFx(
+        a.holder.position.x,
+        a.holder.position.y + 1.2,
+        a.holder.position.z,
+        0.12,
+      );
+      return;
+    }
+    let applied = dmg;
+    if (a.blockT > 0 && a.blockMitigation > 0) {
+      applied = Math.max(1, Math.ceil(dmg * (1 - a.blockMitigation)));
+      a.animator?.playOnce(["Block", "Guard", "Hit"], { fit: 0.35, fade: 0.05 });
+    }
+    a.hp -= applied;
     a.flashT = 0.18;
-    const mag = Math.max(0.18, Math.min(1, dmg / 30));
+    const mag = Math.max(0.18, Math.min(1, applied / 30));
     a.hitT = 0.16 + mag * 0.14;
     a.hitMag = mag;
     this.spawnHitFx(
@@ -10754,7 +10932,7 @@ export class VoxelEngine {
       this.emitCombat(true);
       return;
     }
-    a.animator?.playOnce("Hit");
+    if (a.blockT <= 0) a.animator?.playOnce("Hit");
     this.emitCombat(true);
   }
 
@@ -14370,6 +14548,8 @@ export class VoxelEngine {
         dead: a.state === "dead",
         slot: i + 1,
         quickKey: `F${i + 1}`,
+        guarding: a.blockT > 0,
+        dodging: a.dodgeInvulnT > 0,
       })),
       bossFightActive: this.bossFightActive,
       gunCharge: chargeProgress(this.gunChargeT),

@@ -34,6 +34,11 @@ describe("dragonIslands mountain bowl", () => {
     expect(file.scene.props.length).toBeGreaterThan(5);
     expect(file.scene.map && file.scene.map.kind === "arena" && file.scene.map.boss).toBeTruthy();
     expect(file.scene.spawn).toBeTruthy();
+    // 4-man: player + tank + ranged + healer
+    const allies =
+      file.scene.map?.kind === "arena" ? file.scene.map.allies ?? [] : [];
+    expect(allies).toHaveLength(3);
+    expect(allies.map((a) => a.name)).toEqual(["Bulwark", "Marksman", "Mender"]);
     const roost = dragonRoostFromWorldFile(file);
     expect(roost.x).toBe(64);
     expect(roost.z).toBe(64);
