@@ -30,16 +30,19 @@ or character database. It integrates Realms with the same systems as Open / Warl
 
 These **never** replace Builder characters or Realms world rows.
 
-### Play avatar (grudge6 + 4-slot voxel)
+### Play avatar (grudge6 + multi-era 4-slot)
 
 | Field | Source |
 |-------|--------|
-| Active hero UUID | `grudge.open.selectedCharacterId` / `voxelrealms.selectedCharacterId` |
-| Roster | `GET /api/characters?era=warlords` (max 4 Foundry slots) |
+| Active hero UUID | `grudge.open.selectedCharacterId` + per-era `grudge.selectedCharacterByEra` |
+| Roster | Union of `era=warlords` + `voxel` + `nexus` (see **CHARACTER_ERAS.md**) |
 | Mesh | `playerAvatarResolve` → `models/grudge6/{race}.glb` CDN, or TVS voxel key, or `box_hero` |
 | Engine | `VoxelEngine.setFleetPlayer(ch)` on Play / character change |
+| 401 | Soft-fail → roster cache + guest Explorer; re-login for live Builder |
 
-See **DANGER_ROOM_PLAY.md** for combat (MM, soft-lock, RMB focus) and test URLs.
+Independent games (Flare, etc.) **do not** use this roster — own character API + optional SSO only.
+
+See **CHARACTER_ERAS.md** · **DANGER_ROOM_PLAY.md**.
 
 ### Namespaced save blobs (no clobber)
 

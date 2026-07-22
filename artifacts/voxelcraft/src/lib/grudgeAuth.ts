@@ -450,7 +450,13 @@ export async function fleetApiFetch(
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const p = path.startsWith("/") ? path : `/${path}`;
+  // Absolute Builder URL allowed as fallback when same-origin rewrite fails.
+  const p =
+    path.startsWith("http://") || path.startsWith("https://")
+      ? path
+      : path.startsWith("/")
+        ? path
+        : `/${path}`;
   return fetch(p, {
     ...init,
     headers,

@@ -1,6 +1,10 @@
 /**
- * 4-slot fleet character page — last selected drives every map/boss/room enter.
- * Links to the fleet avatar editor for voxel/shared account assets.
+ * Voxel / Realms **4-slot era scene** — last selected drives every map/boss/room.
+ *
+ * Shared fleet: warlords + voxel (+ nexus) via Builder Postgres.
+ * Independent games (Flare, etc.) do **not** appear here — own character API.
+ *
+ * @see docs/CHARACTER_ERAS.md
  */
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
@@ -8,8 +12,17 @@ import { useGame } from "@/hooks/useGame";
 import { Button } from "@/components/ui/button";
 import {
   fourSlotRoster,
+  fetchFleetCharactersDetailed,
+  rosterEmptyHint,
   type FleetCharacter,
+  type FleetRosterResult,
 } from "@/lib/fleetCharacters";
+import {
+  APP_CHARACTER_SYSTEM,
+  CHARACTER_ERA_POLICIES,
+  fourSlotSceneOutline,
+  getEraPolicy,
+} from "@/lib/characterEras";
 import {
   AVATAR_EDITOR_URL,
   GUEST_EXPLORER_ID,
@@ -72,6 +85,7 @@ function SlotCard({
         </div>
         <div className="mt-auto font-mono text-[9px] uppercase tracking-wider text-white/40">
           mesh {plan.catalogKey} · {plan.pipeline}
+          {ch?.gameEra ? ` · era ${ch.gameEra}` : ""}
         </div>
       </div>
     </button>
@@ -87,10 +101,20 @@ export default function Characters() {
     refreshFleetCharacters,
   } = useGame();
   const [busy, setBusy] = useState(false);
+  const [rosterMeta, setRosterMeta] = useState<FleetRosterResult | null>(null);
+
+  const eraPolicy = getEraPolicy(APP_CHARACTER_SYSTEM);
+  const scene = fourSlotSceneOutline(APP_CHARACTER_SYSTEM);
+  const signedIn = !!(account && !account.guest);
 
   useEffect(() => {
-    if (account && !account.guest) void refreshFleetCharacters();
-  }, [account, refreshFleetCharacters]);
+    if (!signedIn) return;
+    void (async () => {
+      const detailed = await fetchFleetCharactersDetailed();
+      setRosterMeta(detailed);
+      await refreshFleetCharacters();
+    })();
+  }, [signedIn, refreshFleetCharacters]);
 
   const slots = useMemo(
     () => fourSlotRoster(fleetCharacters),
@@ -109,11 +133,19 @@ export default function Characters() {
   const refresh = async () => {
     setBusy(true);
     try {
+      const detailed = await fetchFleetCharactersDetailed();
+      setRosterMeta(detailed);
       await refreshFleetCharacters();
     } finally {
       setBusy(false);
     }
   };
+
+  const emptyHint = rosterEmptyHint(rosterMeta, signedIn);
+  const createUrl =
+    eraPolicy.createUrl ||
+    CHARACTER_ERA_POLICIES.warlords.createUrl ||
+    "https://character.grudge-studio.com?era=warlords";
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#0c1018] via-[#121820] to-[#0a0c10] px-4 py-8 text-foreground">
@@ -121,13 +153,14 @@ export default function Characters() {
         <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="font-mono text-xl font-black uppercase tracking-widest text-amber-200">
-              Characters
+              Characters · {eraPolicy.label}
             </h1>
             <p className="mt-1 max-w-xl font-mono text-xs text-muted-foreground">
-              Last selected hero is used for every map, boss island, editor room,
-              and multiplayer join. Guests play as{" "}
-              <span className="text-foreground">Explorer</span> (full mesh +
-              combat animations).
+              <strong className="text-foreground/90">4-slot era scene</strong>{" "}
+              ({scene.sceneKey}). Shares Foundry{" "}
+              <span className="text-foreground">warlords</span> heroes with
+              optional voxel/nexus tags. Independent games (e.g. Flare) use their
+              own character systems — not this roster.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -138,18 +171,48 @@ export default function Characters() {
             >
               ← Lobby
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy || !account || account.guest}
-              onClick={() => void refresh()}
-            >
-              {busy ? "…" : "Refresh roster"}
-            </Button>
+            {!signedIn ? (
+              <Button
+                size="sm"
+                onClick={() => navigate("/")}
+                className="font-mono font-bold uppercase"
+              >
+                Sign in
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => void refresh()}
+              >
+                {busy ? "…" : "Refresh roster"}
+              </Button>
+            )}
           </div>
         </div>
 
+        {/* Status banner — explains 401 / empty without breaking play */}
+        <div
+          className={`mb-4 rounded-lg border px-3 py-2 font-mono text-[11px] leading-relaxed ${
+            rosterMeta?.status === "unauthorized"
+              ? "border-amber-500/40 bg-amber-950/40 text-amber-100"
+              : "border-card-border bg-card/40 text-muted-foreground"
+          }`}
+        >
+          {emptyHint}
+          {rosterMeta?.erasLoaded?.length ? (
+            <span className="mt-1 block text-white/50">
+              Loaded eras: {rosterMeta.erasLoaded.join(", ")}
+              {rosterMeta.fromCache ? " (cache)" : ""}
+            </span>
+          ) : null}
+        </div>
+
         {/* Guest explorer always available */}
+        <div className="mb-2 font-mono text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+          Always available
+        </div>
         <div className="mb-4">
           <SlotCard
             ch={guestExplorerCharacter(account?.username || "Explorer")}
@@ -159,8 +222,18 @@ export default function Characters() {
           />
         </div>
 
-        <div className="mb-2 font-mono text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-          Fleet 4-slot roster
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="font-mono text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+            Fleet 4-slot · {eraPolicy.label}
+          </div>
+          <a
+            href={createUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-[10px] font-bold uppercase tracking-wide text-amber-300/90 hover:text-amber-200"
+          >
+            Create hero ↗
+          </a>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {slots.map((ch, i) => (
@@ -169,7 +242,10 @@ export default function Characters() {
               ch={ch}
               active={!!ch && ch.id === activeId}
               index={i}
-              onSelect={() => select(ch)}
+              onSelect={() => {
+                if (ch) select(ch);
+                else window.open(createUrl, "_blank", "noopener,noreferrer");
+              }}
             />
           ))}
         </div>
@@ -180,8 +256,8 @@ export default function Characters() {
               Avatar editor
             </div>
             <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-              Build voxel / modular avatars on the shared account editor. Assets
-              sync via Grudge ID character config for Realms play.
+              Voxel / modular avatars on the shared account editor. Config rides
+              the fleet character for Realms play.
             </p>
             <a
               href={AVATAR_EDITOR_URL}
@@ -194,20 +270,31 @@ export default function Characters() {
           </div>
           <div>
             <div className="font-mono text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-              Character Studio
+              Character Studio (Foundry)
             </div>
             <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-              Foundry 4-slot Warlords heroes (race, class, loadout) live on
-              character.grudge-studio.com and feed this roster.
+              Create into <strong>warlords</strong> or <strong>voxel</strong> era
+              (4 slots each). Heroes sync via Builder Postgres — same JWT as this
+              app.
             </p>
-            <a
-              href="https://character.grudge-studio.com?era=warlords"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-2 inline-flex rounded-md border border-card-border px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition hover:text-accent"
-            >
-              Open Foundry ↗
-            </a>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <a
+                href="https://character.grudge-studio.com?era=warlords"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex rounded-md border border-card-border px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition hover:text-accent"
+              >
+                Warlords ↗
+              </a>
+              <a
+                href="https://character.grudge-studio.com?era=voxel"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex rounded-md border border-card-border px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wide text-muted-foreground transition hover:text-accent"
+              >
+                Voxel era ↗
+              </a>
+            </div>
           </div>
         </div>
 
