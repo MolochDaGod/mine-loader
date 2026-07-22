@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { resolveClipName, clipCandidates } from "./animRetarget";
+import { reGroundAfterAnimSample } from "./animGrounding";
 
 /* =====================================================
    CHARACTER ANIMATOR
@@ -11,6 +12,9 @@ import { resolveClipName, clipCandidates } from "./animRetarget";
 
    Clip lookup goes through animRetarget aliases so explorer, box_hero, and
    Grudge Bip001 packs share one animation library (retarget-friendly names).
+
+   Grounding: after base/one-shot, optional holder re-grounds feet so weapon
+   skill packs never leave the character floating (grudge-character-correctness).
 ===================================================== */
 export class CharacterAnimator {
   readonly mixer: THREE.AnimationMixer;
@@ -23,14 +27,31 @@ export class CharacterAnimator {
   // (Death) instead of fading the base back in — cleared by forceBase()
   private oneShotHold = false;
   private frozen = false;
+  /** Holder group for feet re-ground after combat one-shots */
+  private groundHolder: THREE.Object3D | null = null;
+  private groundY = 0;
 
   constructor(
     mixer: THREE.AnimationMixer,
     actions: Record<string, THREE.AnimationAction>,
+    opts?: { groundHolder?: THREE.Object3D | null; groundY?: number },
   ) {
     this.mixer = mixer;
     this.actions = actions;
+    this.groundHolder = opts?.groundHolder ?? null;
+    this.groundY = opts?.groundY ?? 0;
     this.mixer.addEventListener("finished", this.handleFinished);
+  }
+
+  /** Bind the scene holder so skill/attack clips re-ground feet when they end. */
+  setGroundHolder(holder: THREE.Object3D | null, groundY = 0): void {
+    this.groundHolder = holder;
+    this.groundY = groundY;
+  }
+
+  private reGround(): void {
+    if (!this.groundHolder) return;
+    reGroundAfterAnimSample(this.groundHolder, this.groundY);
   }
 
   has(name: string): boolean {
@@ -76,6 +97,7 @@ export class CharacterAnimator {
     }
     this.base = next;
     this.baseName = resolved;
+    // Do NOT re-ground on every loco swap (walk/run feet bob is intentional).
   }
 
   /** Play a clamped one-shot overlay (attack/hit/cast/death). Fades the base out,
@@ -89,6 +111,8 @@ export class CharacterAnimator {
       fit?: number;
       hold?: boolean;
       onEnd?: () => void;
+      /** skip feet re-ground (rare) */
+      skipReground?: boolean;
     } = {},
   ): void {
     // Always alias-resolve (single string used to skip aliases → silent T-pose)
@@ -98,7 +122,8 @@ export class CharacterAnimator {
       opts.onEnd?.();
       return;
     }
-    const { fade = 0.12, timeScale = 1, fit, hold = false, onEnd } = opts;
+    const { fade = 0.12, timeScale = 1, fit, hold = false, onEnd, skipReground } =
+      opts;
     const a = this.actions[resolved];
     const ts = fit && fit > 0 ? a.getClip().duration / fit : timeScale;
     a.reset();
@@ -112,7 +137,13 @@ export class CharacterAnimator {
     if (this.base) this.base.fadeOut(fade);
     this.oneShot = a;
     this.oneShotHold = hold;
-    this.onOneShotEnd = onEnd ?? null;
+    this.onOneShotEnd = () => {
+      if (!skipReground) this.reGround();
+      onEnd?.();
+    };
+    // Immediate sample so first attack frame doesn't float
+    this.mixer.update(1 / 60);
+    if (!skipReground) this.reGround();
   }
 
   private handleFinished = (e: { action: THREE.AnimationAction }) => {
@@ -134,6 +165,7 @@ export class CharacterAnimator {
         this.base.play();
       }
       if (finished) finished.fadeOut(0.18);
+      this.reGround();
     }
     cb?.();
   };
@@ -174,6 +206,8 @@ export class CharacterAnimator {
     next.play();
     this.base = next;
     this.baseName = resolved;
+    this.mixer.update(0);
+    this.reGround();
   }
 
   /** Freeze on the current pose (used when a foe dies after its Death clip). */

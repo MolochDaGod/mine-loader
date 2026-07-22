@@ -203,7 +203,7 @@ export class GodDragonBoss {
       this.updateHpBar();
     }
 
-    // Gentle float / bob
+    // Flying best practices: altitude band above roost (never feet-on-terrain)
     this.group.position.y =
       this.base.y + this.kit.flightAlt + Math.sin(this.phaseT * 0.8) * 0.35;
 

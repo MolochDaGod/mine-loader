@@ -88,6 +88,20 @@ import {
   productionEnvSummary,
 } from "./productionAssets";
 import {
+  deployGroundHumanoid,
+  diagnoseCharacterLook,
+  placeFeetOnTerrain,
+  reGroundAfterAnimSample,
+} from "./animGrounding";
+import {
+  isFlyerKey,
+  flyerWorldY,
+  locomotionClassFor,
+  usesFlight,
+  usesFeetOnTerrain,
+} from "./locomotionClass";
+import { stepFlyer, type FlyerState } from "./flightLocomotion";
+import {
   cloneScene,
   newId,
   type ArenaSpec,
@@ -1421,13 +1435,14 @@ export class VoxelEngine {
     // turns into a combat role.
     ally?: AllyLoadout;
   }[] = [];
-  // Animated wandering wildlife (GLB animals). Each owns an AnimationMixer and
-  // a simple roam state machine (idle <-> walk within a home radius).
+  // Animated wandering wildlife (GLB animals). Ground animals: feet on terrain.
+  // Flyers (owl/dragon): altitude band — flightLocomotion, never feet snap.
   private critters: {
     holder: THREE.Group;
     mixer: THREE.AnimationMixer;
     actions: Record<string, THREE.AnimationAction>;
     current: THREE.AnimationAction | null;
+    modelKey: string;
     homeX: number;
     homeZ: number;
     roam: number;
@@ -1435,6 +1450,9 @@ export class VoxelEngine {
     dir: number;
     state: "idle" | "walk";
     timer: number;
+    /** phase for flyer bob */
+    phaseT: number;
+    flyer: boolean;
   }[] = [];
   // Mixers for animals placed via the editor (authored NPCs); rebuilt by
   // respawnAuthored, ticked alongside critters in the render loop.
@@ -4450,7 +4468,11 @@ export class VoxelEngine {
       inst.holder.scale.multiplyScalar(scale);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
-      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      const animator = this.makeGroundedAnimator(
+        inst.holder,
+        inst.mixer,
+        inst.actions,
+      );
       animator.setBase("Idle");
       const style: AttackStyle = isBoss ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role, style });
@@ -4486,7 +4508,11 @@ export class VoxelEngine {
       if (loadout.scale) inst.holder.scale.multiplyScalar(loadout.scale);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
-      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      const animator = this.makeGroundedAnimator(
+        inst.holder,
+        inst.mixer,
+        inst.actions,
+      );
       animator.setBase("Idle");
       const style: AttackStyle = stats.role === "support" ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role: "hero", style });
@@ -4626,7 +4652,11 @@ export class VoxelEngine {
       inst.holder.scale.multiplyScalar(scale);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
-      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      const animator = this.makeGroundedAnimator(
+        inst.holder,
+        inst.mixer,
+        inst.actions,
+      );
       animator.setBase("Idle");
       const style: AttackStyle = isBoss ? "magic" : "sword";
       this.humanoids.push({ holder: inst.holder, animator, role, style });
@@ -4902,7 +4932,11 @@ export class VoxelEngine {
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
-      const animator = new CharacterAnimator(inst.mixer, inst.actions);
+      const animator = this.makeGroundedAnimator(
+        inst.holder,
+        inst.mixer,
+        inst.actions,
+      );
       animator.setBase("Idle");
       const style = ROLE_STYLE[role];
       this.humanoids.push({ holder: inst.holder, animator, role, style });
@@ -4946,24 +4980,36 @@ export class VoxelEngine {
       const inst = instantiate(def, t);
       if (!inst.mixer || !inst.actions) return; // not an animated model
       const y = yTop(ix, iz);
+      const flyer = isFlyerKey(def.key);
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
+      if (flyer) {
+        // Start at cruise altitude — flying best practices (not feet on dirt)
+        inst.holder.position.y = flyerWorldY(y, def.key, rng() * 10);
+      }
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
       const idle =
-        inst.actions["Idle"] ?? Object.values(inst.actions)[0] ?? null;
+        inst.actions["Idle"] ??
+        inst.actions["Idle_Fly"] ??
+        inst.actions["Fly"] ??
+        Object.values(inst.actions)[0] ??
+        null;
       if (idle) idle.play();
       this.critters.push({
         holder: inst.holder,
         mixer: inst.mixer,
         actions: inst.actions,
         current: idle,
+        modelKey: def.key,
         homeX: ix + 0.5,
         homeZ: iz + 0.5,
-        roam: 4 + rng() * 5,
-        speed: 0.8 + rng() * 0.9,
+        roam: flyer ? 10 + rng() * 8 : 4 + rng() * 5,
+        speed: flyer ? 2.5 + rng() * 1.5 : 0.8 + rng() * 0.9,
         dir: rng() * Math.PI * 2,
         state: "idle",
         timer: 1 + rng() * 3,
+        phaseT: rng() * 10,
+        flyer,
       });
       animalCount++;
       charCount++;
@@ -5208,7 +5254,11 @@ export class VoxelEngine {
             inst.holder.scale.multiplyScalar(bossScale);
             inst.holder.rotation.y = rng() * Math.PI * 2;
             this.entityGroup!.add(inst.holder);
-            const animator = new CharacterAnimator(inst.mixer, inst.actions);
+            const animator = this.makeGroundedAnimator(
+              inst.holder,
+              inst.mixer,
+              inst.actions,
+            );
             animator.setBase("Idle");
             this.humanoids.push({
               holder: inst.holder,
@@ -5683,10 +5733,11 @@ export class VoxelEngine {
           // cliff test); surface patrollers follow the terrain + avoid edges
           p.holder.position.x = nx;
           p.holder.position.z = nz;
-          p.holder.position.y =
-            p.fixedY != null
-              ? p.fixedY
-              : this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+          placeFeetOnTerrain(
+            p.holder,
+            this.terrainFeetY(nx, nz, p.fixedY),
+            { regroundLocal: false },
+          );
         } else {
           // cliff / water / edge ahead — turn and pick a new heading next tick
           p.dir += Math.PI * (0.5 + Math.random() * 0.5);
@@ -5703,20 +5754,56 @@ export class VoxelEngine {
     // clampWhenFinished keeps the lid open once the clip ends)
     for (const m of this.chestAnims) m.update(dt);
 
-    // animated wildlife: tick mixers + a simple idle/walk wander state machine
+    // Wildlife: ground animals = feet on terrain; flyers = altitude band
     if (this.critters.length) {
       for (let i = 0; i < this.critters.length; i++) {
         const c = this.critters[i];
-        // skip culled-out animals entirely (no mixer cost off-screen)
         if (!c.holder.visible) continue;
         c.mixer.update(dt);
+        c.phaseT = (c.phaseT ?? 0) + dt;
+
+        if (c.flyer) {
+          // Flying best practices: cruise above terrain, own clips
+          c.timer -= dt;
+          if (c.timer <= 0) {
+            if (c.state === "idle") {
+              c.state = "walk";
+              c.timer = 3 + Math.random() * 4;
+              c.dir = Math.random() * Math.PI * 2;
+              this.playCritter(c, ["Fly", "Run", "Walk", "Idle_Fly", "Idle"]);
+            } else {
+              c.state = "idle";
+              c.timer = 2 + Math.random() * 3;
+              this.playCritter(c, ["Idle_Fly", "Idle", "Glide", "Fly"]);
+            }
+          }
+          const flyerState: FlyerState = {
+            key: c.modelKey,
+            homeX: c.homeX,
+            homeZ: c.homeZ,
+            roam: c.roam,
+            speed: c.speed,
+            dir: c.dir,
+            phaseT: c.phaseT,
+            state: c.state === "walk" ? "cruise" : "hover",
+            timer: c.timer,
+          };
+          stepFlyer(c.holder, flyerState, dt, (x, z) =>
+            this.terrainFeetY(x, z),
+          );
+          c.dir = flyerState.dir;
+          c.timer = flyerState.timer;
+          c.phaseT = flyerState.phaseT;
+          continue;
+        }
+
+        // Ground animals / mounts: feet on terrain, own skeleton clips
         c.timer -= dt;
         if (c.timer <= 0) {
           if (c.state === "idle") {
             c.state = "walk";
             c.timer = 2 + Math.random() * 4;
             c.dir = Math.random() * Math.PI * 2;
-            // chickens/chicks have "Run" but no "Walk"
             this.playCritter(c, ["Walk", "Run"]);
           } else {
             c.state = "idle";
@@ -5727,17 +5814,22 @@ export class VoxelEngine {
         if (c.state === "walk") {
           const nx = c.holder.position.x + Math.cos(c.dir) * c.speed * dt;
           const nz = c.holder.position.z + Math.sin(c.dir) * c.speed * dt;
-          // turn back toward home if straying past the roam radius
           const dx = nx - c.homeX;
           const dz = nz - c.homeZ;
           if (dx * dx + dz * dz > c.roam * c.roam) {
-            c.dir = Math.atan2(c.homeZ - c.holder.position.z, c.homeX - c.holder.position.x);
-          } else if (this.canWalkTo(c.holder.position.x, c.holder.position.z, nx, nz)) {
+            c.dir = Math.atan2(
+              c.homeZ - c.holder.position.z,
+              c.homeX - c.holder.position.x,
+            );
+          } else if (
+            this.canWalkTo(c.holder.position.x, c.holder.position.z, nx, nz)
+          ) {
             c.holder.position.x = nx;
             c.holder.position.z = nz;
-            c.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+            placeFeetOnTerrain(c.holder, this.terrainFeetY(nx, nz), {
+              regroundLocal: false,
+            });
           } else {
-            // cliff / water / edge ahead — turn away
             c.dir += Math.PI * (0.5 + Math.random() * 0.5);
           }
           c.holder.rotation.y = -c.dir + Math.PI / 2;
@@ -7353,6 +7445,16 @@ export class VoxelEngine {
   }
 
   /**
+   * World Y where character **feet** stand on terrain (SSOT).
+   * heights[] is the top solid block Y; standing surface is +1 (block top).
+   * fixedY pins underground / dungeon floors.
+   */
+  private terrainFeetY(x: number, z: number, fixedY?: number | null): number {
+    if (fixedY != null && Number.isFinite(fixedY)) return fixedY;
+    return this.surfaceY(Math.round(x), Math.round(z)) + 1;
+  }
+
+  /**
    * Lightweight ground walkability check used by wandering NPCs/critters.
    * Rejects a step that would leave the map, climb/drop a cliff steeper than one
    * voxel, or wade into water — so movers follow the terrain instead of clipping
@@ -7560,13 +7662,19 @@ export class VoxelEngine {
 
     group.add(inst.holder);
     this.playerAvatar = inst.holder;
-    // Pin to player feet immediately (even before first updatePlay)
+    // Bind-pose feet on local Y=0 (never pelvis-as-feet)
+    const ground = deployGroundHumanoid(inst.holder);
+    // Pin holder to player feet on terrain
     this.playerAvatar.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
     this.playerAvatar.rotation.y = this.playYaw;
 
     if (inst.mixer && inst.actions) {
-      this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions);
+      this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions, {
+        groundHolder: inst.holder,
+        groundY: 0,
+      });
       this.playerAnimator.forceBase("Idle");
+      reGroundAfterAnimSample(inst.holder, 0);
     } else {
       console.warn(
         `[PlayerAvatar] ${plan.catalogKey} static pose (pipeline=${plan.pipeline})`,
@@ -7584,9 +7692,14 @@ export class VoxelEngine {
     this.playerAvatar.userData.pipeline = plan.pipeline;
 
     this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
+    reGroundAfterAnimSample(inst.holder, 0);
+    const look = diagnoseCharacterLook(inst.holder);
+    if (!look.ok) {
+      console.warn(`[PlayerAvatar] grounding:`, look.errors.join("; "));
+    }
 
     console.info(
-      `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId}`,
+      `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId} h=${ground.height.toFixed(2)}m feetErr=${ground.feetError.toFixed(3)}`,
     );
   }
 
@@ -7852,7 +7965,10 @@ export class VoxelEngine {
     if (!a) return;
     const anim = this.playerAnimator;
     a.visible = this.camView === "third";
-    a.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
+    // Capsule playPos.y is feet; mesh local feet at 0 → stand on terrain
+    a.position.x = this.playPos.x;
+    a.position.z = this.playPos.z;
+    placeFeetOnTerrain(a, this.playPos.y, { regroundLocal: false });
     const sp2 =
       this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
     const speed = Math.sqrt(sp2);
@@ -8118,7 +8234,7 @@ export class VoxelEngine {
     const s = this.remoteStates.get(id)!;
     const animator =
       inst.mixer && inst.actions
-        ? new CharacterAnimator(inst.mixer, inst.actions)
+        ? this.makeGroundedAnimator(inst.holder, inst.mixer, inst.actions)
         : null;
     animator?.forceBase("Idle");
     // reflect the peer's held weapon + armor + cosmetics (after tint — the
@@ -10732,6 +10848,20 @@ export class VoxelEngine {
   /** Build the Play-mode foe list from procedural patrols (zombies + the boss)
    *  and authored enemy/boss NPCs. References existing holders/nodes — never
    *  owns geometry. Re-run on every enterPlay so foes revive for a rematch. */
+  /** CharacterAnimator with feet re-ground on skill/attack one-shots. */
+  private makeGroundedAnimator(
+    holder: THREE.Object3D,
+    mixer: THREE.AnimationMixer,
+    actions: Record<string, THREE.AnimationAction>,
+  ): CharacterAnimator {
+    deployGroundHumanoid(holder as THREE.Group);
+    const anim = new CharacterAnimator(mixer, actions, {
+      groundHolder: holder,
+      groundY: 0,
+    });
+    return anim;
+  }
+
   /** Avatar + foes + allies after enterPlay (async authored combat bodies). */
   private async bootstrapPlayCombat() {
     await this.buildPlayerAvatar();
@@ -10803,7 +10933,11 @@ export class VoxelEngine {
           inst.holder.rotation.y = node.rotation.y;
           if (boss) inst.holder.scale.multiplyScalar(1.6);
           this.entityGroup.add(inst.holder);
-          const animator = new CharacterAnimator(inst.mixer, inst.actions);
+          const animator = this.makeGroundedAnimator(
+            inst.holder,
+            inst.mixer,
+            inst.actions,
+          );
           animator.forceBase("Idle");
           style = boss ? "magic" : "sword";
           this.humanoids.push({
@@ -11014,7 +11148,9 @@ export class VoxelEngine {
       if (this.canWalkTo(ax, az, nx, nz)) {
         a.holder.position.x = nx;
         a.holder.position.z = nz;
-        a.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        placeFeetOnTerrain(a.holder, this.terrainFeetY(nx, nz), {
+          regroundLocal: false,
+        });
         a.holder.rotation.y = -ang + Math.PI / 2;
         return true;
       }
@@ -11312,7 +11448,9 @@ export class VoxelEngine {
       if (this.canWalkTo(ax, az, nx, nz)) {
         a.holder.position.x = nx;
         a.holder.position.z = nz;
-        a.holder.position.y = this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        placeFeetOnTerrain(a.holder, this.terrainFeetY(nx, nz), {
+          regroundLocal: false,
+        });
       }
       a.animator?.playOnce(["Dodge", "Roll", "Run", "SwordRun"], {
         fit: 0.4,
@@ -11937,10 +12075,12 @@ export class VoxelEngine {
       if (f.groundY != null || this.canWalkTo(fx, fz, nx, nz)) {
         f.holder.position.x = nx;
         f.holder.position.z = nz;
-        f.holder.position.y =
-          f.groundY != null
-            ? f.groundY
-            : this.surfaceY(Math.round(nx), Math.round(nz)) + 1;
+        // Feet on terrain (same SSOT as player) — never hip height
+        placeFeetOnTerrain(
+          f.holder,
+          this.terrainFeetY(nx, nz, f.groundY),
+          { regroundLocal: false },
+        );
         f.holder.rotation.y = -a + Math.PI / 2;
         return true;
       }

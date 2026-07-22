@@ -5,7 +5,9 @@
  * 1. Skills are pure descriptors (id, cost, cd, anim, vfx role)
  * 2. Engine only executes; UI only displays
  * 3. Explorer default kit always filled (guests never empty bar)
- * 4. Style packs map sword/bow/magic/gun → clip lists
+ * 4. Style packs map sword/bow/magic/gun → clip lists (aliases in animRetarget)
+ * 5. Clips must be position-stripped for grounded kits (modelLibrary + animGrounding)
+ * 6. grudge6 / Mixamo / TVS resolve the same logical clip names
  */
 
 export type WeaponStyle = "sword" | "bow" | "magic" | "gun" | "unarmed";

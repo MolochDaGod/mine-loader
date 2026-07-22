@@ -21,6 +21,8 @@ import {
   type ModelKind,
   type ModelDef,
 } from "@workspace/asset-catalog";
+import { prepareClipsForGroundedKit } from "./animGrounding";
+import { isBipedLocomotion, locomotionClassFor } from "./locomotionClass";
 
 /* =====================================================
    MODEL LIBRARY
@@ -291,7 +293,14 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     // (that cancelled scale and left cm meshes 100× tall).
     const offset = new THREE.Vector3(-center.x * scale, -box.min.y * scale, -center.z * scale);
 
-    return { raw: obj, scale, offset, animations };
+    // BIPED only: strip hip/root position (weapon skills / loco packs).
+    // Flyers (dragons/birds) + ground animals keep their own skeleton clips.
+    const loco = locomotionClassFor(def.kind, def.key);
+    const safeAnims = isBipedLocomotion(loco)
+      ? prepareClipsForGroundedKit(animations)
+      : animations;
+
+    return { raw: obj, scale, offset, animations: safeAnims };
   } catch {
     return null;
   }
@@ -333,8 +342,13 @@ export function instantiate(def: ModelDef, template: Template): Instance {
       if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
     });
     const mixer = new THREE.AnimationMixer(model);
+    // Biped clips may be double-prepared (idempotent strip); animals/flyers raw
+    const loco = locomotionClassFor(def.kind, def.key);
+    const clips = isBipedLocomotion(loco)
+      ? prepareClipsForGroundedKit(template.animations)
+      : template.animations;
     const actions: Record<string, THREE.AnimationAction> = {};
-    for (const clip of template.animations) {
+    for (const clip of clips) {
       actions[clip.name] = mixer.clipAction(clip);
     }
     return { holder, mixer, actions };
