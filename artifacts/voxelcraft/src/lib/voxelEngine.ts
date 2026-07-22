@@ -5482,19 +5482,30 @@ export class VoxelEngine {
       this.tileMeshes.set(`${t0.tx},${t0.tz}`, m0);
 
       if (this.renderCancelToken.id !== myToken) return;
-      if (this.onProgress) this.onProgress(100, "READY");
-      await sleep(skipLoading ? 20 : 120);
+      // Critical path before READY: explorer mesh + world entities (audit P0)
+      if (this.onProgress) this.onProgress(50, "PRELOADING EXPLORER...");
+      const heroDef =
+        CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
+      if (heroDef) await getTemplate(heroDef);
       if (this.renderCancelToken.id !== myToken) return;
-      // World is ready — resume rendering so the player sees it right away.
-      this.paused = false;
-      if (this.onReady) this.onReady();
 
       this.buildClouds();
       this.applyTOD();
 
       this.lastPopulate = { result, seed };
-      void this.populateModels(result, seed);
-      void this.applyScene();
+      if (this.onProgress) this.onProgress(65, "SPAWNING ENTITIES...");
+      await this.populateModels(result, seed);
+      if (this.renderCancelToken.id !== myToken) return;
+      if (this.onProgress) this.onProgress(85, "APPLYING SCENE...");
+      await this.applyScene();
+      if (this.renderCancelToken.id !== myToken) return;
+
+      if (this.onProgress) this.onProgress(100, "READY");
+      await sleep(skipLoading ? 20 : 80);
+      if (this.renderCancelToken.id !== myToken) return;
+      // World + entities ready — resume rendering / drop loader.
+      this.paused = false;
+      if (this.onReady) this.onReady();
 
       if (tiles.length > 1) {
         for (let ti = 1; ti < tiles.length; ti++) {

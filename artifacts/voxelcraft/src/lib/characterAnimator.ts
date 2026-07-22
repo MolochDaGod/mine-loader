@@ -49,13 +49,12 @@ export class CharacterAnimator {
   }
 
   /** Crossfade the looping base (locomotion) state. Accepts a single name or an
-   *  ordered list of fallbacks (e.g. ["SwordRun","Run"]). No-op if already on it. */
+   *  ordered list of fallbacks (e.g. ["SwordRun","Run"]). Always alias-resolves
+   *  so renamed clips still play (Idle→idle→Bip001_Idle). */
   setBase(name: string | string[], fade = 0.25): void {
     const resolved =
       typeof name === "string"
-        ? this.actions[name]
-          ? name
-          : null
+        ? this.resolve([name])
         : this.resolve(name);
     if (!resolved || resolved === this.baseName) return;
     const next = this.actions[resolved];
@@ -92,7 +91,9 @@ export class CharacterAnimator {
       onEnd?: () => void;
     } = {},
   ): void {
-    const resolved = typeof name === "string" ? (this.actions[name] ? name : null) : this.resolve(name);
+    // Always alias-resolve (single string used to skip aliases → silent T-pose)
+    const resolved =
+      typeof name === "string" ? this.resolve([name]) : this.resolve(name);
     if (!resolved) {
       opts.onEnd?.();
       return;
@@ -157,7 +158,7 @@ export class CharacterAnimator {
     this.oneShotHold = false;
     this.frozen = false;
     const resolved =
-      typeof name === "string" ? (this.actions[name] ? name : null) : this.resolve(name);
+      typeof name === "string" ? this.resolve([name]) : this.resolve(name);
     if (!resolved) return;
     const next = this.actions[resolved];
     for (const k in this.actions) {

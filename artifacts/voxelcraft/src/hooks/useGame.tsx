@@ -580,15 +580,19 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   const refreshFleetCharacters = useCallback(async () => {
     const roster = await fetchFleetCharacters();
-    setFleetCharacters(roster);
-    const active = pickActiveCharacter(roster, account?.characterId);
-    if (active && account) {
+    // Don't clobber a good in-memory roster with empty on flaky network
+    if (roster.length || fleetCharacters.length === 0) {
+      setFleetCharacters(roster.length ? roster : fleetCharacters);
+    }
+    const effective = roster.length ? roster : fleetCharacters;
+    const active = pickActiveCharacter(effective, account?.characterId);
+    if (active && account && active.id !== "guest_explorer") {
       const nextAcct = { ...account, characterId: active.id };
       saveAccount(nextAcct);
       setAccount(nextAcct);
     }
-    return roster;
-  }, [account]);
+    return effective;
+  }, [account, fleetCharacters]);
 
   const selectFleetCharacter = useCallback(
     (id: string | null) => {

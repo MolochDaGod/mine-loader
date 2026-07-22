@@ -101,9 +101,35 @@ function mapCharacter(c: Record<string, unknown>): FleetCharacter | null {
   };
 }
 
+const ROSTER_CACHE_KEY = "grudge_realms_fleet_roster_v1";
+
+function readRosterCache(): FleetCharacter[] {
+  try {
+    const raw = localStorage.getItem(ROSTER_CACHE_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as unknown;
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((c) => mapCharacter(c as Record<string, unknown>))
+      .filter((c): c is FleetCharacter => !!c);
+  } catch {
+    return [];
+  }
+}
+
+function writeRosterCache(roster: FleetCharacter[]) {
+  try {
+    localStorage.setItem(ROSTER_CACHE_KEY, JSON.stringify(roster));
+  } catch {
+    /* private mode */
+  }
+}
+
 /**
  * List heroes for the signed-in Grudge account (Builder Postgres).
  * Prefers warlords era roster used across Open / Island / Realms.
+ * On network failure, returns last cached roster (never wipe to empty when
+ * a session exists — soft-fail to guest was a production footgun).
  */
 export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
   if (!loadGrudgeSession()?.sessionToken) return [];
@@ -124,12 +150,16 @@ export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
       const mapped = list
         .map((c: Record<string, unknown>) => mapCharacter(c))
         .filter((c: FleetCharacter | null): c is FleetCharacter => !!c);
-      if (mapped.length || path.endsWith("/characters")) return mapped;
+      if (mapped.length || path.endsWith("/characters")) {
+        if (mapped.length) writeRosterCache(mapped);
+        return mapped;
+      }
     } catch {
       /* try next */
     }
   }
-  return [];
+  // Soft-fail: keep last known heroes so play still uses selected body
+  return readRosterCache();
 }
 
 /**
