@@ -14,6 +14,12 @@ import {
   professionLevels,
 } from "@/lib/harvestLoadout";
 import type { CombatState } from "@/lib/voxelEngine";
+import { skillKitForStyle } from "@/lib/weaponSkills";
+import { resolvePlayerAvatar } from "@/lib/playerAvatarResolve";
+import {
+  guestExplorerCharacter,
+  GUEST_EXPLORER_ID,
+} from "@/lib/fleetCharacters";
 import "./play-hud.css";
 
 function SlotFace({
@@ -109,7 +115,17 @@ export function PlayModeHud({
   const classSlots = useMemo(() => classSkillSlots(inventory), [inventory]);
   const equipTool = inventory[heldSlot];
 
-  const hero = fleetCharacters.find((c) => c.id === account?.characterId);
+  const hero =
+    fleetCharacters.find((c) => c.id === account?.characterId) ??
+    (account?.characterId === GUEST_EXPLORER_ID
+      ? guestExplorerCharacter(account?.username)
+      : null) ??
+    guestExplorerCharacter(account?.username || player.name);
+  const avatarPlan = useMemo(() => resolvePlayerAvatar(hero), [hero]);
+  const skillKit = useMemo(
+    () => skillKitForStyle(avatarPlan.weaponStyle),
+    [avatarPlan.weaponStyle],
+  );
   const stamina = combat?.stamina ?? 100;
   const maxStamina = combat?.maxStamina ?? 100;
   const mana = combat?.mana ?? 0;
@@ -384,19 +400,41 @@ export function PlayModeHud({
               </div>
 
               <div className="ph-combat-bar__slots">
-                {combatSlots.map((s, i) => (
-                  <SlotFace
-                    key={`cb${i}`}
-                    item={s}
-                    frame={RPG3.ab3Slot}
-                    index={i < 9 ? i : undefined}
-                    active={i === heldSlot}
-                    className={i >= 9 ? "ph-slot--wing" : ""}
-                    onClick={() => {
-                      if (i < 9) setHeldSlot(i);
-                    }}
-                  />
-                ))}
+                {combatSlots.map((s, i) => {
+                  // Overlay skill kit emoji on empty first-5 combat slots
+                  const skill = i < 5 ? skillKit[i] : null;
+                  const face =
+                    isRealItem(s)
+                      ? s
+                      : skill
+                        ? {
+                            id: skill.id,
+                            name: skill.name,
+                            emoji: skill.emoji,
+                            count: 1,
+                          }
+                        : s;
+                  return (
+                    <SlotFace
+                      key={`cb${i}`}
+                      item={face}
+                      frame={RPG3.ab3Slot}
+                      index={i < 9 ? i : undefined}
+                      active={i === heldSlot}
+                      className={i >= 9 ? "ph-slot--wing" : ""}
+                      title={
+                        skill
+                          ? `${skill.name}: ${skill.blurb}`
+                          : isRealItem(s)
+                            ? s.name
+                            : undefined
+                      }
+                      onClick={() => {
+                        if (i < 9) setHeldSlot(i);
+                      }}
+                    />
+                  );
+                })}
               </div>
 
               <div

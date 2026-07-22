@@ -59,6 +59,8 @@ function restMap(base: string) {
     lobbyWorlds: `${b}/api/lobby/worlds`,
     lobbyJoin: `${b}/api/lobby/join`,
     me: `${b}/api/me`,
+    /** Play bootstrap — explorer defaults, skill kits, AI contracts */
+    playBootstrap: `${b}/api/play/bootstrap`,
     /** Realtime persistent world (same host, WebSocket upgrade) */
     worldWs: `${b.replace(/^http/, "ws")}/api/ws`,
     ssot: `${b}/api/ssot`,
@@ -121,11 +123,32 @@ router.get("/ssot", (_req, res) => {
         preferredCdn: FLEET.assetsCdn,
       },
     },
+    play: {
+      guestExplorer: {
+        id: "guest_explorer",
+        catalogKey: "box_hero",
+        targetHeight: 2.4,
+        animPack: "mixamo_box_hero",
+        note: "Offline/guest body with full Idle/Walk/Run/Attack clips",
+      },
+      controls: {
+        holdQ: "combat_top / harvest_bottom radial",
+        tapQ: "weapon_tool_swap",
+        skills: "1-5 weapon · F class · R ultimate",
+        block: "E",
+        parry: "C",
+        dodge: "AA/DD",
+      },
+      party: { size: 4, crew: ["Bulwark", "Marksman", "Mender"] },
+      avatarEditor:
+        "https://threejs-rapier-react-three-controll.vercel.app/avatar",
+      characterStudio: "https://character.grudge-studio.com?era=warlords",
+    },
     consumers: [
       {
         id: "mine-loader",
         url: SPA_PUBLIC,
-        uses: ["blocks", "definitions", "lobby", "world-ws", "assets"],
+        uses: ["blocks", "definitions", "lobby", "world-ws", "assets", "play"],
       },
       {
         id: "voxgrudge",

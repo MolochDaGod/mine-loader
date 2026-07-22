@@ -99,6 +99,7 @@ import {
   pickActiveCharacter,
 } from "@/lib/fleetCharacters";
 import { ModeRadial } from "@/components/play/ModeRadial";
+import { refineLoadMessage } from "@/lib/voxelPlayPractices";
 
 type Tab = "world" | "chat" | "inventory" | "quests" | "character" | "skills";
 
@@ -952,13 +953,22 @@ export default function Game() {
     eng.setBindings(keybindings);
   }, [mode, keybindings]);
 
-  // Hotbar selection via the bound hotbar keys (1-9 by default) and mouse wheel
-  // while playing. Slot selection follows the player's keybindings.
+  // Hotbar: combat mode fires weapon skills 1–5; harvest selects inventory.
+  // Wheel always cycles held tool slot.
   useEffect(() => {
     if (mode !== "play") return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const slot = hotbarSlotForToken(e.key.toLowerCase(), keybindings);
-      if (slot !== null) setHeldSlot(slot);
+      if (slot === null) return;
+      const eng = canvasRef.current?.engine;
+      // Combat HUD mode: 1–5 = skill kit (standard / combo / move / uniques)
+      if (combat?.hudMode === "combat" && slot >= 0 && slot < 5) {
+        eng?.tryWeaponSkillSlot?.(slot + 1);
+        setHeldSlot(slot);
+        return;
+      }
+      setHeldSlot(slot);
     };
     const onWheel = (e: WheelEvent) => {
       setHeldSlot((s) => (s + (e.deltaY > 0 ? 1 : -1) + HOTBAR_SIZE) % HOTBAR_SIZE);
@@ -969,7 +979,7 @@ export default function Game() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("wheel", onWheel);
     };
-  }, [mode, setHeldSlot, keybindings]);
+  }, [mode, setHeldSlot, keybindings, combat?.hudMode]);
 
   // Keep the engine's reach-mission targets synced with accepted, incomplete
   // reach quests (target id = mission id). sceneRev re-runs this when the
@@ -1077,7 +1087,9 @@ export default function Game() {
         autoRotate
         wireframe={false}
         scene={scene}
-        onProgress={(pct, msg) => setProgress({ pct, msg })}
+        onProgress={(pct, msg) =>
+          setProgress({ pct, msg: refineLoadMessage(pct, msg) })
+        }
         onReady={() => {
           setLoading(false);
           // Auto-join the world chosen in the lobby (public or a private/friend

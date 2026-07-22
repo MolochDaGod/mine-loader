@@ -75,6 +75,13 @@ import {
   defaultHeldForStyle,
   type PlayerAvatarPlan,
 } from "./playerAvatarResolve";
+import { foeBrainFromLoadout, foeClipPack } from "./foeBrains";
+import {
+  skillBySlot,
+  skillForHotbar,
+  type WeaponSkillDef,
+  type WeaponStyle as SkillWeaponStyle,
+} from "./weaponSkills";
 import {
   cloneScene,
   newId,
@@ -8415,21 +8422,117 @@ export class VoxelEngine {
     this.emitCombat(true);
   }
 
+  /** Active weapon style for skill kit (avatar plan + held item). */
+  private playerWeaponStyle(): SkillWeaponStyle {
+    if (this.heldGun) return "gun";
+    if (this.heldRanged) return "bow";
+    if (this.heldMagic) return "magic";
+    const plan = this.avatarPlan?.weaponStyle;
+    if (plan === "bow" || plan === "magic" || plan === "gun" || plan === "unarmed")
+      return plan;
+    const k = (this.heldKey ?? "").toLowerCase();
+    if (!k || k.includes("hand") || k === "null") return "unarmed";
+    return "sword";
+  }
+
+  private skillCds = new Map<string, number>();
+
+  /** Execute a weapon skill def (stamina/mana/cd + anim + strike). */
+  private castWeaponSkill(def: WeaponSkillDef) {
+    if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
+    const nowCd = this.skillCds.get(def.id) ?? 0;
+    if (nowCd > 0) return;
+    if (this.playStamina < def.stamina) return;
+    if (this.playMana < def.mana) return;
+    this.playStamina -= def.stamina;
+    this.playMana = Math.max(0, this.playMana - def.mana);
+    this.skillCds.set(def.id, def.cooldown);
+
+    // Class barrier / mend
+    if (def.id === "unique_barrier" || def.id.includes("barrier")) {
+      this.barrierHp = Math.max(this.barrierHp, 40);
+      this.playerAnimator?.playOnce(def.clips, { fit: 0.6, fade: 0.1 });
+      this.emitCombat(true);
+      return;
+    }
+    if (def.id === "class_mend" || def.id.includes("mend") || def.id.includes("heal")) {
+      this.playHealth = Math.min(this.playMaxHealth, this.playHealth + 28);
+      this.playerAnimator?.playOnce(def.clips, { fit: 0.55, fade: 0.1 });
+      this.emitCombat(true);
+      return;
+    }
+    if (this.heldMagic && (def.kind === "standard" || def.id.includes("bolt"))) {
+      this.castSpell("fireball");
+      this.emitCombat(true);
+      return;
+    }
+    if (this.heldMagic && def.id.includes("frost")) {
+      this.castSpell("blizzard");
+      this.emitCombat(true);
+      return;
+    }
+    if (this.heldMagic && def.id.includes("meteor")) {
+      this.castSpell("fireball");
+      this.castSpell("push");
+      this.emitCombat(true);
+      return;
+    }
+
+    // Melee / hybrid: boosted attack window + lunge
+    if (this.playAttackT > 0 || this.playAttackCd > 0) return;
+    this.playAttackT = Math.max(ATTACK_DUR, 0.35 + def.lunge * 0.15);
+    this.playAttackHit = false;
+    this.playAttackCd = Math.max(0.15, def.cooldown * 0.15);
+    // stash mul for applyMeleeHit via heldDamage boost
+    const base = this.weaponDamage();
+    this.heldDamage = Math.round(base * def.dmgMul);
+    const aim = this.aimForward();
+    if (Math.abs(def.lunge) > 0.05) {
+      const profile = comboMotionProfile(def.kind === "ultimate" ? 2 : 1);
+      this.motionDash.startFromProfile(
+        this.playPos,
+        new THREE.Vector3(aim.x, 0, aim.z).multiplyScalar(def.lunge >= 0 ? 1 : -1),
+        { ...profile, peak: profile.peak * Math.abs(def.lunge) },
+        this.playAttackT,
+      );
+    }
+    this.playerAnimator?.playOnce(def.clips, {
+      fit: this.playAttackT,
+      fade: 0.08,
+    });
+    this.wakeFoes(this.playPos.x, this.playPos.z, 16);
+    if (this.coopActive) this.onCoopAction?.({ kind: "melee" });
+    this.emitCombat(true);
+    // restore heldDamage next frame after hit window
+    setTimeout(() => {
+      if (this.heldDamage === Math.round(base * def.dmgMul)) this.heldDamage = base;
+    }, Math.max(200, this.playAttackT * 1000));
+  }
+
   private tryClassAbility() {
-    // Class ability 0 — prefer magic push / combat skill; extend via loadout later
-    if (this.heldMagic) this.castSpell("push");
+    const def = skillBySlot(this.playerWeaponStyle(), "class");
+    if (def) this.castWeaponSkill(def);
+    else if (this.heldMagic) this.castSpell("push");
     else this.performAttack();
     this.emitCombat(true);
   }
 
   private tryUltimate() {
-    // Ultimate / relic — strong magic or heavy attack
-    if (this.heldMagic) this.castSpell("fireball");
+    const def = skillBySlot(this.playerWeaponStyle(), "ultimate");
+    if (def) this.castWeaponSkill(def);
+    else if (this.heldMagic) this.castSpell("fireball");
     else {
       this.comboStage = 2;
       this.performAttack();
     }
     this.emitCombat(true);
+  }
+
+  /** Combat hotbar skill 1–5 (when combat HUD mode). */
+  tryWeaponSkillSlot(slot1to5: number) {
+    if (this.playHudMode !== "combat") return;
+    const def = skillForHotbar(this.playerWeaponStyle(), slot1to5 - 1);
+    if (def) this.castWeaponSkill(def);
   }
 
   /** @deprecated path for old nearest-only lock; use cycleLockOn */
@@ -10652,18 +10755,28 @@ export class VoxelEngine {
     name: string,
     groundY?: number,
   ): Foe {
+    // Pure brain: role/stats/style from name + boss flag (voxel AI practice)
+    const brain = foeBrainFromLoadout({ name, isBoss, stage: 1 });
+    const styleMap: Record<string, AttackStyle> = {
+      sword: "sword",
+      magic: "magic",
+      punch: "unarmed",
+      bow: "magic", // ranged reach still from brain; clips via animator aliases
+    };
+    const styleFromBrain = styleMap[brain.style] ?? "sword";
+    const style = this.foeAnim.get(holder)?.style ?? styleFromBrain;
     return {
       holder,
       authored,
-      isBoss,
+      isBoss: brain.role === "boss" || isBoss,
       name,
       homeX: holder.position.x,
       homeZ: holder.position.z,
       baseScale: holder.scale.x,
-      hp: isBoss ? 320 : 60,
-      maxHp: isBoss ? 320 : 60,
+      hp: brain.hp,
+      maxHp: brain.hp,
       stagger: 0,
-      staggerMax: isBoss ? 120 : 45,
+      staggerMax: brain.staggerMax,
       state: "idle",
       stateT: 0,
       attackCd: 0,
@@ -10676,21 +10789,21 @@ export class VoxelEngine {
       kbX: 0,
       kbZ: 0,
       deadT: 0,
-      aggro: isBoss ? 55 : 18,
-      reach: isBoss ? 4.2 : 2.2,
-      speed: isBoss ? 3.2 : 2.6,
-      dmg: isBoss ? 5 : 2,
-      windup: isBoss ? 0.8 : 0.55,
+      aggro: brain.aggro,
+      reach: brain.reach,
+      speed: brain.speed,
+      dmg: Math.max(2, Math.round(brain.dmg * 0.35)), // scale vs player HP curve
+      windup: brain.windup,
       aoe: false,
-      aoeRadius: isBoss ? 6 : 0,
+      aoeRadius: isBoss || brain.role === "boss" ? 6 : 0,
       lastSeenX: holder.position.x,
       lastSeenZ: holder.position.z,
       alert: 0,
       animator: this.foeAnim.get(holder)?.animator,
-      style: this.foeAnim.get(holder)?.style ?? "unarmed",
+      style,
       groundY,
       customId: null,
-      maxStage: isBoss ? 3 : 1,
+      maxStage: isBoss || brain.role === "boss" ? 3 : 1,
     };
   }
 
@@ -14393,6 +14506,14 @@ export class VoxelEngine {
   private updateMagic(dt: number) {
     if (this.playMana < MANA_MAX)
       this.playMana = Math.min(MANA_MAX, this.playMana + MANA_REGEN * dt);
+    // Weapon skill cooldowns (1–5 / F / R kits)
+    if (this.skillCds.size) {
+      for (const [id, left] of this.skillCds) {
+        const n = left - dt;
+        if (n <= 0) this.skillCds.delete(id);
+        else this.skillCds.set(id, n);
+      }
+    }
     for (const id of SPELL_IDS)
       if (this.spellCds[id] > 0) this.spellCds[id] = Math.max(0, this.spellCds[id] - dt);
     // barrier: follow the player, expire by time (or when absorbed out)
@@ -14470,13 +14591,16 @@ export class VoxelEngine {
    *  stretched to span its wind-up + strike window so the swing reads in time. */
   private playFoeAttack(f: Foe) {
     if (!f.animator) return;
-    const names: string[] = f.aoe
-      ? ["MagicArea", "GreatSword"]
-      : f.style === "magic"
-        ? ["MagicCast", "GreatSword"]
+    const pack = foeClipPack(
+      f.style === "magic"
+        ? "magic"
         : f.style === "sword"
-          ? ["SwordAttack", "GreatSword"]
-          : ["Punch", "Kick"];
+          ? "sword"
+          : "punch",
+    );
+    const names: string[] = f.aoe
+      ? ["MagicArea", "GreatSword", ...pack.strike]
+      : pack.strike;
     // windup (+0.18 strike) is the active swing; stretch the clip over a bit more
     // so its follow-through bleeds into the recover state
     const windup =

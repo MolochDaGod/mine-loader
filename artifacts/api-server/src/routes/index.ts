@@ -11,11 +11,13 @@ import assetsRouter from "./assets";
 import meRouter from "./me";
 import lobbyRouter from "./lobby";
 import ssotRouter from "./ssot";
+import playRouter from "./play";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(ssotRouter);
+router.use(playRouter);
 router.use(runtimeRouter);
 router.use(jobsRouter);
 router.use(npcRouter);
