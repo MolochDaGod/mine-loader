@@ -8370,8 +8370,9 @@ export class VoxelEngine {
    */
   private cycleLockOn(dir: 1 | -1 = 1) {
     if (this.mode !== "play" || this.playDead) return;
+    // Soft-lock = Tab (not R — R is ultimate). RMB short-click = hard focus.
     if (this.godDragonArena && this.godDragonArena.living.length > 0) {
-      const id = this.godDragonArena.cycleFocus(this.playPos);
+      const id = this.godDragonArena.cycleFocus(this.playPos, dir < 0);
       this.lockTarget = null;
       if (id) {
         this.emitCombat(true);

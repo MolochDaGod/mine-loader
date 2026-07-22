@@ -6,6 +6,7 @@
    Hold Q = harvest/combat radial · Tap Q = weapon/tool swap
    E block · C parry · F class · R ultimate · 1–5 skills
    AA/DD dodge · X roll · RMB focus · Tab soft-lock
+   UI (not engine binds): I = Main Panel · O = Settings · V = camera
 ===================================================== */
 
 import { HOTBAR_SIZE } from "./items";
@@ -81,15 +82,35 @@ export const ACTION_DEFS: ActionDef[] = [
   { id: "weaponSwap", label: "Weapon / Tool Swap (Tap)", group: "Mode", hint: "Tap Q: swap primary ↔ secondary" },
 
   { id: "attack", label: "Standard Attack", group: "Combat", hint: "Slot 1 / LMB — basic attack" },
-  { id: "aim", label: "Focus / Aim (RMB)", group: "Combat", hint: "Focus lock + ADS; steer melee & cast direction" },
+  {
+    id: "aim",
+    label: "Focus / Aim (RMB)",
+    group: "Combat",
+    hint: "Short RMB = hard focus; hold RMB = ADS. Not R (R is ultimate).",
+  },
   { id: "block", label: "Block", group: "Combat", hint: "Hold E to guard" },
-  { id: "parry", label: "Parry", group: "Combat", hint: "Tap C for parry window" },
+  {
+    id: "parry",
+    label: "Parry",
+    group: "Combat",
+    hint: "Tap C for parry (C is not settings / not main panel)",
+  },
   { id: "dodge", label: "Dodge (fallback)", group: "Combat", hint: "Optional single-key dodge; prefer AA/DD" },
   { id: "roll", label: "Roll Back", group: "Combat", hint: "X = roll back; +A/D for side rolls" },
   { id: "classAbility", label: "Class Ability 0", group: "Combat", hint: "F — class skill" },
-  { id: "ultimate", label: "Ultimate / Relic", group: "Combat", hint: "R — ultimate / special" },
+  {
+    id: "ultimate",
+    label: "Ultimate / Relic",
+    group: "Combat",
+    hint: "R — ultimate only (soft-lock is Tab; focus is RMB)",
+  },
   { id: "sheath", label: "Sheath Weapons", group: "Combat", hint: "Z — hide / draw weapons" },
-  { id: "lockon", label: "Soft-Lock Next", group: "Combat", hint: "Tab — cycle soft-lock targets" },
+  {
+    id: "lockon",
+    label: "Soft-Lock Next",
+    group: "Combat",
+    hint: "Tab — cycle soft-lock / dragon hot zones",
+  },
   { id: "lockonPrev", label: "Soft-Lock Previous", group: "Combat", hint: "Ctrl+Tab — previous soft-lock" },
   { id: "allyTarget", label: "Ally Target Cycle", group: "Combat", hint: "Shift+Tab — allies + self for heals" },
 

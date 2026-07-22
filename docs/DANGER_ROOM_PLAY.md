@@ -13,13 +13,14 @@ voxel stack:
 |--------------------|--------------------|
 | **Player character** | **Fleet Builder 4-slot** (`/api/characters?era=warlords`) via `setFleetPlayer` — grudge6 race GLB from CDN **or** voxel TVS skin from class/avatarKey |
 | **Controller** | Existing Play pointer-lock + WASD + jump/sprint/parry/dodge |
-| **Camera** | Existing first/third toggle (`C` / camera action); fleet/grudge6 + boss tests prefer **third** |
+| **Camera** | `V` first/third; fleet/grudge6 + boss tests prefer **third** |
 | **Animations** | `CharacterAnimator` + clip aliases (box_hero / grudge6 / TVS) |
-| **Weapon skills** | Held tools, gun seeker/beam, spells Z/X/H/B/G; class→default style from fleet classId |
+| **Weapon skills** | 1–5 skills · F class · R ult · spells as bound |
 | **Effects** | Beam palette from race/class (`gunCombat.beamColorForCharacter`) |
 | **Motion-Math (MM)** | `MotionDash` on LMB melee — combo stages 0→1→2 (advance / lunge-rebound / poke) |
-| **Soft lock** | `R` cycles **god-dragon hot zones** / foes (attack priority + cyan ring) |
-| **RMB focus** | Short RMB click toggles **hard focus** (strafe-aim at soft-lock); hold RMB = ADS |
+| **Soft lock** | **Tab** cycles **god-dragon hot zones** / foes (not R — R is ultimate) |
+| **RMB focus** | Short RMB click toggles **hard focus**; hold RMB = ADS |
+| **UI** | **I** Main panel · **O** Settings · **C** Parry only |
 | **Boss bar** | `CombatHUD` via `CombatState.boss` (god-aspect kits or Hollow arena) |
 
 ### Character resolution (`playerAvatarResolve.ts`)
@@ -52,9 +53,9 @@ Aliases: `fire`→usurper, `frost`→nightmare, `void`→soul_eater, `leviathan`
 2. Pick hero on Hero tab if needed (`selectFleetCharacter`).
 3. Enter **Play** (or open a boss URL — arena spawns around player).
 4. **LMB** — melee + MM lunge (combo chains every ~0.9s window).
-5. **R** — cycle soft-lock onto cyan **hot zones** / foes.
-6. **Short RMB** — hard **focus** (camera/strafe tracks soft-lock); hold RMB = aim.
-7. **F** parry · **Q** dodge · **C** camera · spells as bound.
+5. **Tab** — soft-lock onto cyan **hot zones** / foes.
+6. **Short RMB** — hard **focus** (strafe tracks soft-lock); hold RMB = aim.
+7. **E** block · **C** parry · **F** class · **R** ultimate · **Q** mode/swap.
 8. Boss bar shows aspect name, stage (HP thirds), and focus hint.
 
 ## Boss kits

@@ -1,18 +1,21 @@
 /**
  * Attached character MainPanel for production Nexus (Mine-Loader) era:
- * arena, boss fights, survival — hotkey C (same contract as Flare MainPanel).
+ * arena, boss fights, survival — hotkey **I** (Inventory / Main Panel).
+ * **C** is reserved for parry; settings open with **O**.
  *
- * Uses runs/dist race meshes under assets/models/races when available.
+ * Profession levels (mine / wood / farm / build) live here, not on the harvest HUD plate.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useGame } from "@/hooks/useGame";
 import { totalDefense } from "@/lib/items";
+import { professionLevels } from "@/lib/harvestLoadout";
 
 export type NexusPanelKey =
   | "equipment"
   | "attributes"
   | "skills"
+  | "professions"
   | "inventory"
   | "quests";
 
@@ -20,6 +23,7 @@ const PANELS: { key: NexusPanelKey; label: string }[] = [
   { key: "equipment", label: "Equipment" },
   { key: "attributes", label: "Attributes" },
   { key: "skills", label: "Skills" },
+  { key: "professions", label: "Professions" },
   { key: "inventory", label: "Inventory" },
   { key: "quests", label: "Quests" },
 ];
@@ -49,8 +53,9 @@ export function NexusMainPanel({
   onActiveTabChange,
   contextLabel = "Nexus",
 }: Props) {
-  const { player, inventory, equipment, quests, world } = useGame();
+  const { player, inventory, equipment, quests, world, professions } = useGame();
   const [tab, setTab] = useState<NexusPanelKey>(controlledTab ?? "equipment");
+  const profs = professionLevels(player.level, professions);
 
   useEffect(() => {
     if (controlledTab) setTab(controlledTab);
@@ -134,7 +139,7 @@ export function NexusMainPanel({
               fontSize: 11,
             }}
           >
-            Close · C
+            Close · I / Esc
           </button>
         </header>
 
@@ -193,15 +198,27 @@ export function NexusMainPanel({
           {tab === "skills" && (
             <Section title="Weapon skill hotkeys (vfxgrudge)">
               <p style={{ fontSize: 12, color: THEME.muted, lineHeight: 1.5 }}>
-                Skill bar <strong>1–0</strong> and combat keys map to Fantasy VFX Sandbox effects
-                (fireball, getsuga slash, chain lightning, moon beam, frost wave…). GLBs live under{" "}
+                Skill bar <strong>1–5</strong> in combat mode + class/ult keys. VFX live under{" "}
                 <code>models/vfx/</code>. Magic weapons unlock the spell bar in Play.
               </p>
               <ul style={{ fontSize: 12, color: THEME.text, lineHeight: 1.7, paddingLeft: 18 }}>
-                <li>1 Fireball · 2 Getsuga Slash · 3 Chain Lightning</li>
-                <li>4 Moon Beam · 5 Frost Wave · 6 Poison Cloud</li>
-                <li>7 Inferno · 8 Ice/Lightning Burst · 9 Arcane Swirl · 0 Fire Aura</li>
+                <li>1 Standard · 2 Combo · 3 Move · 4–5 Weapon uniques</li>
+                <li>F Class ability · R Ultimate · E Block · C Parry</li>
+                <li>RMB Focus/ADS · Tab Soft-lock · Hold Q Mode radial</li>
               </ul>
+            </Section>
+          )}
+          {tab === "professions" && (
+            <Section title="Gathering & craft ranks">
+              <p style={{ fontSize: 12, color: THEME.muted, marginBottom: 10, lineHeight: 1.45 }}>
+                Profession levels drive harvest yields and unlocks. Shown here (I panel) —
+                not crowded onto the harvest HUD plate.
+              </p>
+              <Row label="⛏ Mining" value={`Lv ${profs.mining}`} />
+              <Row label="🪓 Woodcutting" value={`Lv ${profs.woodcutting}`} />
+              <Row label="🌾 Farming" value={`Lv ${profs.farming}`} />
+              <Row label="🔨 Building" value={`Lv ${profs.building}`} />
+              <Row label="Hero level" value={`Lv ${player.level}`} />
             </Section>
           )}
           {tab === "inventory" && (
@@ -292,7 +309,10 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Hotkey C toggles panel (when not typing). */
+/**
+ * Hotkey I toggles Main Panel (inventory / professions / equipment).
+ * C is combat parry — never bind panel to C.
+ */
 export function useNexusMainPanelHotkeys(
   open: boolean,
   setOpen: (v: boolean | ((b: boolean) => boolean)) => void,
@@ -300,8 +320,33 @@ export function useNexusMainPanelHotkeys(
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (e.code === "KeyC" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable))
+        return;
+      if (e.code === "KeyI" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setOpen((v) => !v);
+      }
+      if (e.code === "Escape" && open) {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, setOpen]);
+}
+
+/** Hotkey O opens/closes Settings (moved off C so parry stays free). */
+export function useSettingsHotkey(
+  open: boolean,
+  setOpen: (v: boolean | ((b: boolean) => boolean)) => void,
+) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable))
+        return;
+      if (e.code === "KeyO" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setOpen((v) => !v);
       }

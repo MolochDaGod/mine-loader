@@ -27,6 +27,7 @@ import { MmoTheme } from "@/components/mmo/MmoChrome";
 import {
   NexusMainPanel,
   useNexusMainPanelHotkeys,
+  useSettingsHotkey,
 } from "@/components/mmo/NexusMainPanel";
 import { MMO } from "@/lib/mmoUi";
 import { GameIcon } from "@/components/GameIcon";
@@ -207,6 +208,7 @@ export default function Game() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [mainPanelOpen, setMainPanelOpen] = useState(false);
   useNexusMainPanelHotkeys(mainPanelOpen, setMainPanelOpen);
+  // settings hotkey O wired below after settingsOpen state
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState({ pct: 0, msg: "INITIALIZING..." });
 
@@ -222,6 +224,7 @@ export default function Game() {
     () => localStorage.getItem("vr_seen_help") !== "1",
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  useSettingsHotkey(settingsOpen, setSettingsOpen);
   const [benchOpen, setBenchOpen] = useState(false);
   // when the bench is opened by pressing E at a forge, open it on the Forged tab
   const [benchFromForge, setBenchFromForge] = useState(false);
@@ -1276,9 +1279,17 @@ export default function Game() {
             <GameIcon name="item-creator" fallback="⚒️" size={22} />
           </button>
           <button
+            onClick={() => setMainPanelOpen(true)}
+            aria-label="Main panel (I)"
+            title="Main panel · I — equipment, professions, inventory"
+            className="btn-pop flex h-9 w-9 items-center justify-center bg-card font-mono text-xs font-black text-foreground hover:bg-muted"
+          >
+            I
+          </button>
+          <button
             onClick={() => setSettingsOpen(true)}
-            aria-label="Settings"
-            title="Settings"
+            aria-label="Settings (O)"
+            title="Settings · O"
             className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
           >
             <GameIcon name="hud-settings" fallback="⚙️" size={22} />
@@ -1394,7 +1405,7 @@ export default function Game() {
       )}
       {/* Boss / hurt / spell overlay keeps sitting above the part_3 chrome */}
       {mode === "play" && <CombatHUD combat={combat} />}
-      {/* Attached character MainPanel (C) — arena / boss / survival production */}
+      {/* Attached character MainPanel (I) — equipment, professions, inventory */}
       <NexusMainPanel
         open={mainPanelOpen}
         onClose={() => setMainPanelOpen(false)}
@@ -1472,7 +1483,7 @@ export default function Game() {
             {inputLabel(keybindings.roll)} roll · {inputLabel(keybindings.classAbility)}{" "}
             class · {inputLabel(keybindings.ultimate)} ult ·{" "}
             {inputLabel(keybindings.lockon)} lock · {inputLabel(keybindings.interact)}{" "}
-            interact · {inputLabel(keybindings.camera)} view
+            interact · {inputLabel(keybindings.camera)} view · I panel · O settings
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">

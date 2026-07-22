@@ -63,13 +63,13 @@
   color: #1a1208;
 }
 
-/* ---- Harvest: left MOBA rack (avatar + 6 tools + gold) ---- */
+/* ---- Harvest: RIGHT MOBA rack (avatar + 6 tools + gold; profs → I panel) ---- */
 .ph-harvest-rack {
   pointer-events: auto;
   position: absolute;
-  left: 0.5rem;
+  right: 0.5rem;
   bottom: 1rem;
-  width: min(320px, 42vw);
+  width: min(300px, 38vw);
   z-index: 24;
 }
 .ph-harvest-rack__frame {
@@ -80,10 +80,10 @@
 }
 .ph-harvest-rack__avatar {
   position: absolute;
-  left: 4%;
-  top: 8%;
-  width: 22%;
-  height: 55%;
+  left: 3.5%;
+  top: 10%;
+  width: 24%;
+  height: 58%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -94,23 +94,31 @@
   object-fit: contain;
   filter: drop-shadow(0 2px 4px #000);
 }
+/* Tool grid sits in the center plate of mis_main_frame art */
 .ph-harvest-rack__tools {
   position: absolute;
-  left: 28%;
-  top: 12%;
-  width: 36%;
-  height: 48%;
+  left: 30%;
+  top: 14%;
+  width: 42%;
+  height: 52%;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(2, 1fr);
-  gap: 4%;
-  padding: 1%;
+  gap: 6% 5%;
+  padding: 2%;
+  box-sizing: border-box;
+}
+.ph-harvest-rack__tools .ph-slot {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: 1;
 }
 .ph-harvest-rack__gold {
   position: absolute;
-  left: 28%;
-  bottom: 14%;
-  width: 36%;
+  left: 30%;
+  bottom: 12%;
+  width: 42%;
   display: flex;
   align-items: center;
   gap: 0.35rem;
@@ -122,33 +130,40 @@
   width: 18px;
   height: 18px;
 }
+/* Hint only — full ranks in Main Panel (I) */
 .ph-harvest-rack__profs {
   position: absolute;
-  right: 4%;
-  top: 10%;
-  width: 30%;
-  height: 55%;
+  right: 3%;
+  top: 14%;
+  width: 24%;
+  height: 50%;
   display: flex;
   flex-direction: column;
-  justify-content: space-evenly;
+  justify-content: center;
   font-size: 9px;
   font-weight: 800;
   text-shadow: 0 1px 2px #000;
-  padding: 0.25rem;
+  padding: 0.2rem;
 }
 .ph-harvest-rack__profs span {
   display: flex;
-  justify-content: space-between;
-  opacity: 0.9;
+  flex-direction: column;
+  gap: 0.2rem;
+  opacity: 0.92;
+  line-height: 1.25;
+}
+.ph-harvest-rack__profs--hint b {
+  color: #f0c060;
+  letter-spacing: 0.06em;
 }
 
-/* Harvest bottom: mab frame (HP/stam + tool + abilities + consumables) */
+/* Harvest LEFT: mab frame — large tool + abilities + pots + meters */
 .ph-harvest-bar {
   pointer-events: auto;
   position: absolute;
-  right: 0.5rem;
+  left: 0.5rem;
   bottom: 0.75rem;
-  width: min(420px, 48vw);
+  width: min(460px, 52vw);
   z-index: 24;
 }
 .ph-harvest-bar__frame {
@@ -195,22 +210,42 @@
   letter-spacing: 0.02em;
   text-shadow: 0 1px 2px #000, 0 0 4px #000;
 }
+/* Skills row: first child (tool) is larger; rest fill remaining width */
 .ph-harvest-bar__skills {
   position: absolute;
-  left: 3%;
-  top: 10%;
-  width: 72%;
-  height: 42%;
+  left: 2.5%;
+  top: 8%;
+  width: 74%;
+  height: 46%;
   display: flex;
-  align-items: center;
-  gap: 1.5%;
+  align-items: flex-end;
+  gap: 1.8%;
+}
+.ph-harvest-bar__skills .ph-slot {
+  flex: 1 1 0;
+  max-height: 78%;
+  align-self: flex-end;
+}
+.ph-harvest-bar__skills .ph-slot--tool {
+  flex: 0 0 22%;
+  max-height: 100%;
+  max-width: 22%;
+  aspect-ratio: 1;
+  align-self: center;
+  z-index: 2;
+}
+.ph-harvest-bar__skills .ph-slot--tool img.icon,
+.ph-harvest-bar__skills .ph-slot--tool .emoji {
+  width: 78%;
+  height: 78%;
+  font-size: clamp(16px, 2.8vw, 28px);
 }
 .ph-harvest-bar__pots {
   position: absolute;
-  right: 4%;
-  top: 12%;
+  right: 3%;
+  top: 10%;
   width: 20%;
-  height: 40%;
+  height: 42%;
   display: flex;
   gap: 4%;
   align-items: center;

@@ -3,7 +3,7 @@
  *
  * - Motion-Math lunge / rebound (LMB combo)
  * - God-aspect + Namma arena bosses (testable via URL)
- * - Hot-zone focus for R / lockon
+ * - Hot-zone soft-lock: Tab · hard focus: short RMB (not R — R is ultimate)
  *
  * Test URLs:
  *   https://mine-loader.vercel.app/#/play?boss=usurper

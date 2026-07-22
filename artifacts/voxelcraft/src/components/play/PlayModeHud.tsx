@@ -11,7 +11,6 @@ import {
   goldAmount,
   harvestToolRack,
   isRealItem,
-  professionLevels,
 } from "@/lib/harvestLoadout";
 import type { CombatState } from "@/lib/voxelEngine";
 import { skillKitForStyle } from "@/lib/weaponSkills";
@@ -85,7 +84,6 @@ export function PlayModeHud({
     setHeldSlot,
     fleetCharacters,
     account,
-    professions,
   } = useGame();
   const [hudMode, setHudMode] = useState<PlayHudMode>("harvest");
   const [autoHarvest, setAutoHarvest] = useState(false);
@@ -107,10 +105,7 @@ export function PlayModeHud({
   const tools = useMemo(() => harvestToolRack(inventory), [inventory]);
   const pots = useMemo(() => consumableSlots(inventory, 3), [inventory]);
   const gold = useMemo(() => goldAmount(inventory), [inventory]);
-  const profs = useMemo(
-    () => professionLevels(player.level, professions),
-    [player.level, professions],
-  );
+  // Profession ranks live in Main Panel (I) — not on the harvest HUD plate.
   const combatSlots = useMemo(() => combatBarSlots(inventory), [inventory]);
   const classSlots = useMemo(() => classSkillSlots(inventory), [inventory]);
   const equipTool = inventory[heldSlot];
@@ -172,88 +167,23 @@ export function PlayModeHud({
 
       {hudMode === "harvest" ? (
         <>
-          {/* Left: avatar + 6 harvest tools + gold + professions (part_3 MOBA plate) */}
-          <div className="ph-harvest-rack">
-            <div
-              className="ph-harvest-rack__frame"
-              style={{ backgroundImage: `url(${RPG3.mobaMain})` }}
-            >
-              <div className="ph-harvest-rack__avatar">
-                <div
-                  style={{
-                    width: "100%",
-                    height: "100%",
-                    backgroundImage: `url(${RPG3.mobaAvatar})`,
-                    backgroundSize: "contain",
-                    backgroundPosition: "center",
-                    backgroundRepeat: "no-repeat",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: 28,
-                  }}
-                  title={hero?.name || player.name}
-                >
-                  ⛏️
-                </div>
-              </div>
-              <div className="ph-harvest-rack__tools">
-                {tools.map((t, i) => (
-                  <SlotFace
-                    key={`t${i}`}
-                    item={t}
-                    frame={RPG3.mabSlot}
-                    active={isRealItem(t) && equipTool?.id === t.id}
-                    onClick={() => equipToolFromRack(t)}
-                    title={
-                      isRealItem(t)
-                        ? t.name
-                        : `Tool slot ${i + 1}`
-                    }
-                  />
-                ))}
-              </div>
-              <div className="ph-harvest-rack__gold">
-                <img src={RPG3.coin} alt="" />
-                <span>{gold}</span>
-              </div>
-              <div className="ph-harvest-rack__profs">
-                <span>
-                  <em style={{ fontStyle: "normal", opacity: 0.7 }}>Mine</em>
-                  <b>Lv {profs.mining}</b>
-                </span>
-                <span>
-                  <em style={{ fontStyle: "normal", opacity: 0.7 }}>Wood</em>
-                  <b>Lv {profs.woodcutting}</b>
-                </span>
-                <span>
-                  <em style={{ fontStyle: "normal", opacity: 0.7 }}>Farm</em>
-                  <b>Lv {profs.farming}</b>
-                </span>
-                <span>
-                  <em style={{ fontStyle: "normal", opacity: 0.7 }}>Build</em>
-                  <b>Lv {profs.building}</b>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Right/bottom: HP + stamina, tool + abilities, consumables (part_3 MOBA action) */}
+          {/* LEFT: action bar — large equipped tool + abilities + pots + HP/STA
+              (swapped: was right; tool sits in oversized first slot) */}
           <div className="ph-harvest-bar">
             <div
               className="ph-harvest-bar__frame"
               style={{ backgroundImage: `url(${RPG3.mabFrame})` }}
             >
               <div className="ph-harvest-bar__skills">
-                {/* 1 equipped tool */}
+                {/* Equipped tool — larger slot aligned to art frame */}
                 <SlotFace
                   item={equipTool}
                   frame={RPG3.mabSlot}
                   active
                   index={0}
-                  title={equipTool?.name ?? "Equipped tool"}
+                  className="ph-slot--tool"
+                  title={equipTool?.name ?? "Equipped tool (large slot)"}
                 />
-                {/* 2–5 abilities / passives / auto */}
                 {HARVEST_ABILITY_META.map((a, i) => {
                   const isAuto = a.id === "ability_auto";
                   return (
@@ -314,6 +244,58 @@ export function PlayModeHud({
                     STA {Math.round(stamina)}/{Math.round(maxStamina)}
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT: avatar + 6 tool rack + gold (professions moved to Main Panel · I) */}
+          <div className="ph-harvest-rack">
+            <div
+              className="ph-harvest-rack__frame"
+              style={{ backgroundImage: `url(${RPG3.mobaMain})` }}
+            >
+              <div className="ph-harvest-rack__avatar">
+                <div
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    backgroundImage: `url(${RPG3.mobaAvatar})`,
+                    backgroundSize: "contain",
+                    backgroundPosition: "center",
+                    backgroundRepeat: "no-repeat",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 28,
+                  }}
+                  title={hero?.name || player.name}
+                >
+                  ⛏️
+                </div>
+              </div>
+              <div className="ph-harvest-rack__tools">
+                {tools.map((t, i) => (
+                  <SlotFace
+                    key={`t${i}`}
+                    item={t}
+                    frame={RPG3.mabSlot}
+                    active={isRealItem(t) && equipTool?.id === t.id}
+                    onClick={() => equipToolFromRack(t)}
+                    title={
+                      isRealItem(t) ? t.name : `Tool slot ${i + 1}`
+                    }
+                  />
+                ))}
+              </div>
+              <div className="ph-harvest-rack__gold">
+                <img src={RPG3.coin} alt="" />
+                <span>{gold}</span>
+              </div>
+              <div className="ph-harvest-rack__profs ph-harvest-rack__profs--hint">
+                <span title="Open with I">
+                  <em style={{ fontStyle: "normal", opacity: 0.75 }}>Mine · Wood · Farm · Build</em>
+                  <b>I panel</b>
+                </span>
               </div>
             </div>
           </div>

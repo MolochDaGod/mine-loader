@@ -38,17 +38,22 @@ describe("findConflicts", () => {
     expect(findConflicts(DEFAULT_BINDINGS).size).toBe(0);
   });
 
-  it("canonical defaults: E block, C parry, F class, R ult, Q mode/swap", () => {
+  it("canonical defaults: E block, C parry, F class, R ult, RMB aim/focus, Tab lock", () => {
     expect(DEFAULT_BINDINGS.block).toBe("e");
     expect(DEFAULT_BINDINGS.parry).toBe("c");
     expect(DEFAULT_BINDINGS.classAbility).toBe("f");
     expect(DEFAULT_BINDINGS.ultimate).toBe("r");
+    expect(DEFAULT_BINDINGS.aim).toBe("mouse2"); // focus — not R
     expect(DEFAULT_BINDINGS.modeHold).toBe("q");
     expect(DEFAULT_BINDINGS.weaponSwap).toBe("q");
     expect(DEFAULT_BINDINGS.roll).toBe("x");
     expect(DEFAULT_BINDINGS.sheath).toBe("z");
     expect(DEFAULT_BINDINGS.lockon).toBe("tab");
     expect(DEFAULT_BINDINGS.interact).toBe("t");
+    expect(DEFAULT_BINDINGS.camera).toBe("v");
+    // C is parry only — not shared with another combat action
+    expect(actionsForToken("c", DEFAULT_BINDINGS)).toEqual(["parry"]);
+    expect(actionsForToken("r", DEFAULT_BINDINGS)).toEqual(["ultimate"]);
   });
 
   it("reports a token bound to more than one action", () => {
