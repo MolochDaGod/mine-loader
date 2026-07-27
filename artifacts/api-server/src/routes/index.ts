@@ -12,8 +12,12 @@ import meRouter from "./me";
 import lobbyRouter from "./lobby";
 import ssotRouter from "./ssot";
 import playRouter from "./play";
+import fleetProxyRouter from "./fleetProxy";
 
 const router: IRouter = Router();
+
+// Fleet identity proxies BEFORE local 404s — Replit has no Vercel rewrites.
+router.use(fleetProxyRouter);
 
 router.use(healthRouter);
 router.use(ssotRouter);

@@ -1,8 +1,23 @@
 # Mine-Loader — Grudge Studio identity & data integration
 
-**App:** https://mine-loader.vercel.app · edge `mine.grudge-studio.com`  
-**Login:** https://id.grudge-studio.com/login  
+**App:** https://mine-loader.vercel.app · edge `mine.grudge-studio.com` · Replit `mine-loader.replit.app`  
+**Login + auth API hub:** https://id.grudge-studio.com  
+(`id-gateway` → Railway for `/api/auth/*` including `session/exchange`, `grudge-bridge`, `me`)  
+**Never** call apex `https://grudge-studio.com/api/auth/*` for identity.  
 **Client:** `artifacts/voxelcraft/src/lib/grudgeAuth.ts` · `fleetCharacters.ts`
+
+### Host matrix (service recognition)
+
+| Host | Same-origin rewrites | Characters | Auth `/api/auth/me` | Notes |
+|------|----------------------|------------|---------------------|--------|
+| `mine.grudge-studio.com` / `mine-loader.vercel.app` | Yes (vercel.json) | Builder via rewrite | ID via rewrite | **Production preferred** |
+| `mine-loader.replit.app` | No (Express only) | Absolute Builder **or** `fleetProxy` | Absolute ID **or** `fleetProxy` | Needs CORS + SSO allowlist for `*.replit.app` |
+| Railway `mine-loader-api-production` | N/A (API) | — | — | Worlds / blocks / me; JWT verify via Builder |
+
+**Inconsistent Grudge ID recognition** on Replit was caused by:
+1. `*.replit.app` missing from Railway CORS + SSO return allowlist → browser blocked / login would not return tokens  
+2. Client preferred same-origin `/api/auth/*` + `/api/characters` (404 on Replit) without absolute fallback order  
+3. Stale Replit API without fleet proxy routes
 
 This document is the **fleet-aligned** contract. It does **not** invent a parallel identity
 or character database. It integrates Realms with the same systems as Open / Warlords.
@@ -135,6 +150,13 @@ curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.vercel.app/api/charac
 # expect 401 (Builder), not Realms 404
 
 curl.exe -s https://mine-loader-api-production.up.railway.app/api/healthz
+
+# Replit (after API redeploy + fleetProxy)
+curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.replit.app/api/auth/me
+# expect 401 (proxied), not 404
+curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.replit.app/api/characters
+# expect 401 (proxied to Builder)
 ```
 
-Manual: Sign in → lobby shows fleet character dropdown → worlds load → refresh stays logged in.
+Manual: Sign in on each host → lobby shows fleet character dropdown → worlds load → refresh stays logged in.  
+Cross-check: same Grudge account UUID on Open, Vercel Mine-Loader, and Replit.

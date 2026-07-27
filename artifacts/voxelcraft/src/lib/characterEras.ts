@@ -200,16 +200,35 @@ export function characterListPathsForEra(era: FleetEraId): string[] {
   ];
 }
 
-/** Absolute Builder API fallbacks when same-origin rewrite is flaky. */
-export const BUILDER_API_BASES = [
-  "", // same-origin first (Vercel rewrite)
-  (
-    (typeof import.meta !== "undefined" &&
-      (import.meta as { env?: { VITE_GRUDGE_API_BASE?: string } }).env
-        ?.VITE_GRUDGE_API_BASE) ||
-    "https://grudge-api-production-0d46.up.railway.app"
-  ).replace(/\/+$/, ""),
-] as const;
+/**
+ * Builder API bases for character list.
+ * Vercel/edge: same-origin rewrite first, then Railway.
+ * Replit publish: Railway first (no /api/characters rewrite → 404).
+ */
+function detectReplitHost(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    const h = window.location.hostname.toLowerCase();
+    return (
+      h.endsWith(".replit.app") ||
+      h.endsWith(".replit.dev") ||
+      h.endsWith(".repl.co")
+    );
+  } catch {
+    return false;
+  }
+}
+
+const BUILDER_ABS = (
+  (typeof import.meta !== "undefined" &&
+    (import.meta as { env?: { VITE_GRUDGE_API_BASE?: string } }).env
+      ?.VITE_GRUDGE_API_BASE) ||
+  "https://grudge-api-production-0d46.up.railway.app"
+).replace(/\/+$/, "");
+
+export const BUILDER_API_BASES: readonly string[] = detectReplitHost()
+  ? [BUILDER_ABS, ""]
+  : ["", BUILDER_ABS];
 
 const SELECTED_BY_ERA_KEY = "grudge.selectedCharacterByEra";
 

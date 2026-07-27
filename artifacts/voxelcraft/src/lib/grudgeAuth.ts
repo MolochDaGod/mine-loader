@@ -20,22 +20,68 @@ const GRUDGE_ID_URL = (
   .toString()
   .replace(/\/+$/, "");
 
+/** Builder Postgres / auth API (Railway). */
+export const BUILDER_API_ORIGIN = (
+  import.meta.env.VITE_GRUDGE_API_BASE ??
+  "https://grudge-api-production-0d46.up.railway.app"
+)
+  .toString()
+  .replace(/\/+$/, "");
+
+/** Realms world API authority (blocks, me, lobby, worlds). */
+export const REALMS_API_ORIGIN = (
+  import.meta.env.VITE_MINELOADER_API ??
+  "https://mine-loader-api-production.up.railway.app"
+)
+  .toString()
+  .replace(/\/+$/, "");
+
 /**
- * Auth hosts — same-origin first (Vercel rewrites → id / Railway), then absolute.
- * Order matches grudge-production-wiring + open.grudge-studio.com.
- * Never use deprecated api.grudge-studio.com as primary.
+ * True when this tab is Replit publish / always-on (no Vercel fleet rewrites).
+ * Same-origin `/api/auth/*` and `/api/characters` 404 here — use absolute fleet hosts.
  */
-const GRUDGE_API_FALLBACKS: string[] = [
-  // Same-origin satellite rewrite (vercel.json /api/auth/* → id)
-  "",
-  (
-    import.meta.env.VITE_GRUDGE_API_BASE ??
-    "https://grudge-api-production-0d46.up.railway.app"
-  )
-    .toString()
-    .replace(/\/+$/, ""),
-  "https://id.grudge-studio.com",
-].filter((v, i, a) => a.indexOf(v) === i);
+export function isReplitHost(hostname?: string): boolean {
+  const h = (hostname ?? (typeof window !== "undefined" ? window.location.hostname : "")).toLowerCase();
+  return (
+    h.endsWith(".replit.app") ||
+    h.endsWith(".replit.dev") ||
+    h.endsWith(".repl.co") ||
+    h === "mine-loader.replit.app"
+  );
+}
+
+/**
+ * True when same-origin Vercel/edge rewrites to Builder + ID are expected.
+ * Replit publish is NOT a fleet rewrite host.
+ */
+export function hasFleetSameOriginRewrites(): boolean {
+  if (typeof window === "undefined") return true;
+  if (isReplitHost()) return false;
+  const h = window.location.hostname.toLowerCase();
+  return (
+    h.endsWith(".vercel.app") ||
+    h.endsWith(".grudge-studio.com") ||
+    h === "localhost" ||
+    h === "127.0.0.1"
+  );
+}
+
+/**
+ * Auth hosts — **id.grudge-studio.com is SSOT** (id-gateway → Railway).
+ * Same-origin rewrite is optional convenience; never apex grudge-studio.com.
+ */
+function buildGrudgeApiFallbacks(): string[] {
+  const ID = GRUDGE_ID_URL; // https://id.grudge-studio.com
+  // id hub first for me/exchange/bridge; Railway only as implementation fallback
+  const abs = [ID, BUILDER_API_ORIGIN];
+  if (hasFleetSameOriginRewrites()) {
+    // Prefer absolute id hub even when rewrites exist (rewrites should also point at id)
+    return [ID, "", BUILDER_API_ORIGIN].filter((v, i, a) => a.indexOf(v) === i);
+  }
+  return abs.filter((v, i, a) => a.indexOf(v) === i);
+}
+
+const GRUDGE_API_FALLBACKS: string[] = buildGrudgeApiFallbacks();
 
 const APP_ID = "mine-loader";
 const STORAGE_KEY = "voxelrealms.grudge";
@@ -350,39 +396,68 @@ function authHeaders(token: string | null): Record<string, string> {
   return headers;
 }
 
-/** POST launch-token exchange / bridge across fleet auth hosts. */
+/**
+ * POST launch-token exchange / bridge across fleet auth hosts.
+ * Single body shape (server accepts aliases); stop after definitive 401/403
+ * so we never spam grudge-studio.com/session/exchange in the console.
+ */
 async function exchangeLaunchToken(launchToken: string): Promise<string | null> {
+  // Already a session JWT — callers should use it directly; never "exchange" it in a loop.
+  if (looksLikeSessionJwt(launchToken)) return launchToken;
+
   const audience =
     typeof window !== "undefined" ? window.location.origin : "";
-  const bodies = [
-    JSON.stringify({ token: launchToken, audience }),
-    JSON.stringify({ launchToken, audience }),
-    JSON.stringify({ grudge_token: launchToken, audience }),
-    JSON.stringify({ token: launchToken }),
-  ];
+  const body = JSON.stringify({
+    token: launchToken,
+    launchToken,
+    grudge_token: launchToken,
+    audience,
+    origin: audience,
+  });
   const paths = ["/api/auth/session/exchange", "/api/auth/grudge-bridge"];
+  // id.grudge-studio.com only (handles exchange/bridge via id-gateway)
+  const bases = [
+    GRUDGE_ID_URL,
+    ...GRUDGE_API_FALLBACKS.filter(
+      (b) =>
+        b !== "" &&
+        !/\/\/grudge-studio\.com$/i.test(b) &&
+        b !== GRUDGE_ID_URL,
+    ),
+  ].filter((v, i, a) => a.indexOf(v) === i);
 
-  for (const base of GRUDGE_API_FALLBACKS) {
+  for (const base of bases) {
     for (const path of paths) {
-      for (const body of bodies) {
-        try {
-          const res = await fetch(`${base}${path}`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            },
-            credentials: "include",
-            body,
-            signal: AbortSignal.timeout(10000),
-          });
-          if (!res.ok) continue;
-          const json = await res.json().catch(() => null);
-          const token = detectSessionToken(json);
-          if (token) return token;
-        } catch {
-          /* try next */
+      try {
+        const res = await fetch(`${base}${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          // Cross-origin: Bearer-only response; cookies optional on id host
+          credentials:
+            typeof window !== "undefined" &&
+            base &&
+            !base.startsWith(window.location.origin)
+              ? "omit"
+              : "include",
+          body,
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.status === 401 || res.status === 403) {
+          // Definitive reject — do not thrash alternate body shapes
+          console.warn(
+            `[grudgeAuth] exchange ${res.status} at ${base}${path} — token invalid/expired or audience mismatch`,
+          );
+          return null;
         }
+        if (!res.ok) continue;
+        const json = await res.json().catch(() => null);
+        const token = detectSessionToken(json);
+        if (token) return token;
+      } catch {
+        /* try next host/path */
       }
     }
   }
@@ -427,9 +502,39 @@ export async function grudgeLogout(token: string | null): Promise<void> {
   }
 }
 
+/** Paths that live on Builder Postgres (not Realms world API). */
+function isBuilderFleetPath(path: string): boolean {
+  const p = path.replace(/^https?:\/\/[^/]+/i, "");
+  return (
+    p.startsWith("/api/characters") ||
+    p.startsWith("/api/account") ||
+    p.startsWith("/api/wallet") ||
+    p.startsWith("/api/inventory") ||
+    p.startsWith("/api/auth") ||
+    p.startsWith("/api/professions")
+  );
+}
+
+/** Paths that live on Mine-Loader Realms Railway (world authority). */
+function isRealmsFleetPath(path: string): boolean {
+  const p = path.replace(/^https?:\/\/[^/]+/i, "");
+  return (
+    p.startsWith("/api/me") ||
+    p.startsWith("/api/worlds") ||
+    p.startsWith("/api/lobby") ||
+    p.startsWith("/api/blocks") ||
+    p.startsWith("/api/definitions") ||
+    p.startsWith("/api/ssot") ||
+    p.startsWith("/api/play") ||
+    p.startsWith("/api/healthz")
+  );
+}
+
 /**
- * Authenticated same-origin fetch for fleet routes rewritten on Vercel
- * (`/api/characters`, `/api/account`, `/api/wallet`) or Realms API (`/api/me`, worlds).
+ * Authenticated fleet fetch.
+ * - Vercel/edge: same-origin rewrites first
+ * - Replit publish: absolute Builder / Realms / ID hosts (no rewrite layer)
+ * Retries absolute bases when same-origin returns 404/502 (inconsistent host).
  */
 export async function fleetApiFetch(
   path: string,
@@ -450,19 +555,78 @@ export async function fleetApiFetch(
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  // Absolute Builder URL allowed as fallback when same-origin rewrite fails.
-  const p =
-    path.startsWith("http://") || path.startsWith("https://")
+
+  const absolute =
+    path.startsWith("http://") || path.startsWith("https://");
+  const rel = absolute
+    ? path.replace(/^https?:\/\/[^/]+/i, "") || "/"
+    : path.startsWith("/")
       ? path
-      : path.startsWith("/")
-        ? path
-        : `/${path}`;
-  return fetch(p, {
-    ...init,
-    headers,
-    credentials: "include",
-    signal: init.signal ?? AbortSignal.timeout(15000),
-  });
+      : `/${path}`;
+
+  const candidates: string[] = [];
+  if (absolute) {
+    candidates.push(path);
+  } else if (hasFleetSameOriginRewrites()) {
+    candidates.push(rel);
+    if (isBuilderFleetPath(rel)) {
+      candidates.push(`${BUILDER_API_ORIGIN}${rel}`);
+      candidates.push(`https://id.grudge-studio.com${rel}`);
+    } else if (isRealmsFleetPath(rel)) {
+      candidates.push(`${REALMS_API_ORIGIN}${rel}`);
+    } else {
+      candidates.push(`${BUILDER_API_ORIGIN}${rel}`);
+      candidates.push(`${REALMS_API_ORIGIN}${rel}`);
+    }
+  } else {
+    // Replit / hosts without fleet rewrites — absolute first
+    if (isBuilderFleetPath(rel)) {
+      candidates.push(`${BUILDER_API_ORIGIN}${rel}`);
+      if (rel.startsWith("/api/auth")) {
+        candidates.push(`https://id.grudge-studio.com${rel}`);
+      }
+    } else if (isRealmsFleetPath(rel)) {
+      candidates.push(`${REALMS_API_ORIGIN}${rel}`);
+      candidates.push(rel); // optional local Replit API if present
+    } else {
+      candidates.push(`${BUILDER_API_ORIGIN}${rel}`);
+      candidates.push(`${REALMS_API_ORIGIN}${rel}`);
+      candidates.push(rel);
+    }
+  }
+
+  const pageOrigin =
+    typeof window !== "undefined" ? window.location.origin : "";
+
+  let last: Response | null = null;
+  let lastErr: unknown = null;
+  for (const url of candidates) {
+    try {
+      const crossOrigin =
+        url.startsWith("http://") || url.startsWith("https://")
+          ? !pageOrigin || !url.startsWith(pageOrigin)
+          : false;
+      const res = await fetch(url, {
+        ...init,
+        headers,
+        // Cross-origin fleet APIs: Bearer is SSOT (no cookie CORS dependency)
+        credentials: crossOrigin ? "omit" : "include",
+        signal: init.signal ?? AbortSignal.timeout(15000),
+      });
+      last = res;
+      // Retry only hard routing failures (missing rewrite / wrong host)
+      if (res.status === 404 || res.status === 502 || res.status === 503) {
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (last) return last;
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error(`fleetApiFetch failed for ${path}`);
 }
 
 /**
@@ -476,14 +640,13 @@ async function completeHandoff(
 ): Promise<GrudgeSession> {
   let sessionToken: string | null = null;
 
+  // Prefer sso_token / long JWT as session — never POST it as a launch exchange
+  // (that path used to hit grudge-studio.com/session/exchange in a 401 storm).
   if (preferAsSession || looksLikeSessionJwt(token)) {
     sessionToken = token;
   } else {
     sessionToken = await exchangeLaunchToken(token);
-    if (!sessionToken) {
-      // Last resort: some gateways already mint a usable JWT as grudge_token
-      if (looksLikeSessionJwt(token)) sessionToken = token;
-    }
+    if (!sessionToken && looksLikeSessionJwt(token)) sessionToken = token;
   }
 
   if (!sessionToken) {
@@ -493,7 +656,18 @@ async function completeHandoff(
     );
   }
 
-  const me = await fetchMe(sessionToken);
+  let me = await fetchMe(sessionToken);
+  // If sso_token was rejected by /me but looks like a launch token was mis-detected,
+  // try one exchange as last resort.
+  if (!me && !preferAsSession && looksLikeSessionJwt(token)) {
+    // keep sessionToken
+  } else if (!me && !looksLikeSessionJwt(token)) {
+    const exchanged = await exchangeLaunchToken(token);
+    if (exchanged) {
+      sessionToken = exchanged;
+      me = await fetchMe(sessionToken);
+    }
+  }
   let user = me ?? handoffUser;
 
   // Decode JWT claims if profile endpoints are down
