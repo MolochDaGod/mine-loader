@@ -4,6 +4,7 @@ import type {
   HarvestableObject,
   MapSpec,
   NpcObject,
+  PathObject,
   PropObject,
   SceneDoc,
   Vec3,
@@ -85,6 +86,7 @@ export function mapTemplateKit(tpl: MapTemplate): MapKit {
     tpl.id === "pirate-test-island" ||
     tpl.id === "lobby-hub" ||
     tpl.id === "starter-village" ||
+    tpl.id === "water-taiga-village" ||
     tpl.id.startsWith("sector-") ||
     tpl.id.startsWith("event-") ||
     tpl.id.startsWith("instance-") ||
@@ -113,6 +115,7 @@ export function mapTemplateGroup(tpl: MapTemplate): MapGroup {
     tpl.id === "pirate-test-island" ||
     tpl.id === "lobby-hub" ||
     tpl.id === "starter-village" ||
+    tpl.id === "water-taiga-village" ||
     tpl.id.startsWith("elven-") ||
     tpl.id.startsWith("mountain-") ||
     tpl.id.startsWith("reef-")
@@ -159,6 +162,208 @@ function harvestable(
     pos,
     yaw,
     scale,
+  };
+}
+
+/* ----------------------- Water Taiga Village Lobby ------------------------ */
+/**
+ * Default generic load / deploy-test lobby.
+ *
+ * - Landmark: `water_taiga_village` GLB (catalog targetHeight 16, footprint 56×44)
+ *   so placement scale is SI-ish vs ~2.4-block heroes (not a 100× diorama).
+ * - Textured floor + ring of water for the "water taiga" look.
+ * - Craft stations + chests with E-interact kinds.
+ * - Vendor NPCs (butcher, jeweller, blacksmith, barkeep, trader) with patrol paths.
+ * - Path objects for pathfinding demos (yard → dock → boat).
+ * - Starter kit for deployment assistance + gameplay testing.
+ */
+function buildWaterTaigaVillageLobby(): WorldFile {
+  _seq = 0;
+  const G = 48; // grass / snow pad surface
+  const Y = G + 1;
+  const WY = 45; // water surface animals
+  const C = 64; // center of 128 arena
+
+  const map: MapSpec = {
+    kind: "arena",
+    ground: G,
+    wallHeight: 12,
+    wallThickness: 2,
+    bedrockLayers: 1,
+    stoneLayers: 3,
+    oreLayers: 1,
+    // Shore lake south/east of plaza (not full-map flood) — walkable pad stays dry
+    water: { x: 52, z: 78, w: 64, l: 42, depth: 20 },
+    floorBlock: "grass",
+    wallBlock: "brickGrey",
+    grassField: true,
+  };
+
+  const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
+
+  // Plaza center — dry pad north of the taiga lake
+  const VX = C - 4;
+  const VZ = C - 8;
+
+  const props: PropObject[] = [
+    // —— Landmark village (scaled by modelCatalog footprint + height) ——
+    prop("water_taiga_village", at(VX, VZ, G - 1), 0, 1),
+    // Satellite taiga house + shop for E-building tests
+    prop("taiga_house", at(VX - 22, VZ - 14, G), Math.PI * 0.15, 1),
+    prop("wood_shop", at(VX + 20, VZ - 10, G), -Math.PI * 0.2, 1),
+    prop("survival_house", at(VX - 18, VZ + 16, G), Math.PI * 0.9, 1),
+    // —— Craft / storage (E interact) ——
+    prop("forge", at(VX - 6, VZ - 8), Math.PI / 2),
+    prop("anvil", at(VX - 4, VZ - 8), Math.PI / 2),
+    prop("workbench_advanced", at(VX - 2, VZ - 6), 0),
+    prop("grindstone", at(VX - 8, VZ - 8), Math.PI / 2),
+    prop("weapon_rack", at(VX + 4, VZ - 7), 0),
+    prop("chest", at(VX + 2, VZ - 5), 0.4),
+    prop("chest", at(VX - 10, VZ + 4), -0.3),
+    prop("campfire", at(VX, VZ - 4), 0),
+    prop("torch", at(VX - 12, VZ - 12)),
+    prop("torch", at(VX + 12, VZ - 12)),
+    prop("torch", at(VX - 12, VZ + 12)),
+    prop("torch", at(VX + 12, VZ + 12)),
+    prop("barrel_water", at(VX + 6, VZ - 6), 0),
+    // —— Dock / boats on the lake shore (E-board + pathfind end) ——
+    prop("rowboat", at(VX + 28, VZ + 36, WY), 0.35, 1),
+    prop("dock_boat", at(VX + 22, VZ + 38, WY), -0.2, 1),
+    prop("home_raft", at(VX + 34, VZ + 30, WY), 0.1, 1),
+    prop("cannon", at(VX + 18, VZ + 30), Math.PI * 0.85, 1),
+    // Shore trees (SI height via catalog)
+    prop("palm", at(VX - 28, VZ + 10), 0.4, 1),
+    prop("palm", at(VX + 32, VZ + 12), -0.5, 1),
+    prop("redwood_tree", at(VX - 26, VZ - 18), 0.2, 1),
+    prop("redwood_tree", at(VX + 26, VZ - 16), -0.7, 1),
+    prop("rock3", at(VX + 18, VZ + 24), 0.5, 1),
+    prop("rock11", at(VX - 20, VZ + 22), 1.1, 1),
+  ];
+
+  const harvestables: HarvestableObject[] = [
+    harvestable("berry_bush", at(VX - 8, VZ + 10), 0, 1),
+    harvestable("berry_bush", at(VX + 10, VZ + 8), 0.6, 1),
+    harvestable("rock_chunk", at(VX + 18, VZ + 14), 0.3, 1),
+    harvestable("mossy_rock_chunk", at(VX - 16, VZ + 14), 1.0, 1),
+    harvestable("woods_grass_bush", at(VX - 14, VZ - 16), 0.2, 1),
+  ];
+
+  // Vendors + guards — chat personalities via npcId; patrol for pathfinding demos
+  const npcs: NpcObject[] = [
+    npc("village_butcher", at(VX + 8, VZ - 2), {
+      npcId: "butcher",
+      yaw: Math.PI,
+      behavior: "patrol",
+      patrolRadius: 6,
+      patrolSpeed: 1.4,
+    }),
+    npc("village_jeweller", at(VX - 8, VZ), {
+      npcId: "jeweller",
+      yaw: Math.PI * 0.5,
+      behavior: "idle",
+    }),
+    npc("village_pub_landlord", at(VX + 2, VZ + 6), {
+      npcId: "barkeep",
+      yaw: Math.PI,
+      behavior: "idle",
+    }),
+    npc("box_hero", at(VX - 5, VZ - 9), {
+      npcId: "blacksmith",
+      yaw: 0,
+      behavior: "idle",
+    }),
+    npc("box_hero", at(VX + 10, VZ - 6), {
+      npcId: "trader",
+      yaw: -Math.PI * 0.4,
+      behavior: "idle",
+    }),
+    npc("village_market_woman", at(VX + 6, VZ + 2), {
+      npcId: "trader",
+      yaw: Math.PI * 1.2,
+      behavior: "patrol",
+      patrolRadius: 5,
+      patrolSpeed: 1.2,
+    }),
+    // Guards + helpers
+    npc("knight", at(VX - 14, VZ - 4), { yaw: Math.PI / 2, behavior: "idle" }),
+    npc("ranger_captain", at(VX + 14, VZ - 4), {
+      yaw: -Math.PI / 2,
+      behavior: "idle",
+    }),
+    npc("village_old_man", at(VX, VZ + 10), {
+      npcId: "explorer",
+      yaw: Math.PI,
+      behavior: "idle",
+    }),
+    // Light fauna
+    npc("pig", at(VX - 12, VZ + 8), { yaw: 0.4 }),
+    npc("sheep", at(VX + 12, VZ + 10), { yaw: -0.8 }),
+    npc("chicken", at(VX - 4, VZ + 12), { yaw: 0.2 }),
+    npc("horse", at(VX + 16, VZ + 4), { yaw: 1.1 }),
+    // Water life
+    npc("axolotl", at(VX + 28, VZ + 32, WY), { yaw: 0.3 }),
+    npc("glow_squid", at(VX - 24, VZ + 34, WY - 1), { yaw: 1.1 }),
+  ];
+
+  // Pathfinding routes: plaza → dock → boat (NPC path behavior / unit orders)
+  const pathYardToDock: PathObject = {
+    id: nextId("path"),
+    kind: "path",
+    loop: true,
+    speed: 1.6,
+    waypoints: [
+      at(VX, VZ - 2),
+      at(VX + 8, VZ + 8),
+      at(VX + 14, VZ + 18),
+      at(VX + 20, VZ + 28),
+      at(VX + 14, VZ + 18),
+      at(VX + 8, VZ + 8),
+    ],
+  };
+  const pathShopLoop: PathObject = {
+    id: nextId("path"),
+    kind: "path",
+    loop: true,
+    speed: 1.2,
+    waypoints: [
+      at(VX - 6, VZ - 2),
+      at(VX + 6, VZ - 2),
+      at(VX + 6, VZ + 6),
+      at(VX - 6, VZ + 6),
+    ],
+  };
+
+  // Link butcher to yard→dock path for pathfinding tests
+  const butcher = npcs.find((n) => n.npcId === "butcher");
+  if (butcher) {
+    butcher.behavior = "path";
+    butcher.pathId = pathYardToDock.id;
+    butcher.speed = 1.5;
+  }
+  const market = npcs.find((n) => n.model === "village_market_woman");
+  if (market) {
+    market.behavior = "path";
+    market.pathId = pathShopLoop.id;
+    market.speed = 1.1;
+  }
+
+  const scene: SceneDoc = {
+    ...emptyScene(),
+    map,
+    npcs,
+    props,
+    harvestables,
+    paths: [pathYardToDock, pathShopLoop],
+    spawn: { x: VX, y: Y, z: VZ - 14 },
+  };
+
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: "Water Taiga Village",
+    createdAt: Date.now(),
+    world: { seed: 17001, chunkIdx: 4, tod: 10 },
+    scene,
   };
 }
 
@@ -1156,7 +1361,24 @@ export const DRAGON_ISLAND_TEMPLATES: MapTemplate[] =
     build: () => buildDragonIslandWorldFile(t.aspectId),
   }));
 
+/** Canonical default map for generic load / deploy assist / playtest. */
+export const DEFAULT_LOBBY_MAP_ID = "water-taiga-village";
+
 export const MAP_TEMPLATES: MapTemplate[] = [
+  // —— DEFAULT lobby / deploy-test hub (first home pick) ——
+  {
+    id: DEFAULT_LOBBY_MAP_ID,
+    name: "Water Taiga Village",
+    blurb:
+      "Default load map — SI-scaled water_taiga_village landmark, textured pad, pathfinding routes, E-interact stations & vendors, boats/cannon for deploy + gameplay testing.",
+    size: "Lobby · 128",
+    group: "home",
+    icon: "🌲",
+    kit: "island",
+    seedLabel: 17001,
+    build: buildWaterTaigaVillageLobby,
+  },
+
   // —— Dragon roost islands (mountain bowl + harvest + boss pad) ——
   ...DRAGON_ISLAND_TEMPLATES,
 

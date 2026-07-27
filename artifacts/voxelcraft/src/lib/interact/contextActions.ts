@@ -93,6 +93,18 @@ export function actionsForTarget(target: InteractTarget): InteractAction[] {
         act("open_forge", "Use station", "⚒️"),
         act("inspect", "Inspect", "🔍"),
       ];
+    case "vendor":
+      return [
+        act("talk_vendor", "Talk (E)", "💬"),
+        act("open_shop", "Open shop", "🛒"),
+        act("view_inventory", "Trade inventory", "🎒"),
+        act("inspect", "Inspect vendor", "🔍"),
+      ];
+    case "cannon":
+      return [
+        act("fire_cannon", "Fire cannon (E)", "💥"),
+        act("inspect", "Inspect cannon", "🔍"),
+      ];
     case "unit":
       return [
         act("assign_auto_harvest", "Auto-harvest nearby", "🪓", {
@@ -137,35 +149,49 @@ export function groupActions(
   return out;
 }
 
-/** Map prop model keys → interact kind. */
+/** Map prop model keys → interact kind (propOrganization SSOT + heuristics). */
 export function kindFromPropModel(model: string): InteractTargetKind {
-  if (model === "chest" || model === "dungeon_chest" || model === "knights_chest")
-    return "chest";
-  if (
-    model === "forge" ||
-    model === "anvil" ||
-    model === "blast_furnace" ||
-    model === "workbench" ||
-    model === "workbench_advanced"
-  )
-    return "workbench";
-  if (
-    model === "home_raft" ||
-    model === "upgraded_raft" ||
-    model === "raft" ||
-    model.startsWith("raft_")
-  )
-    return "raft";
-  if (model === "boat" || model === "dock_boat" || model === "rowboat")
-    return "boat";
+  // Inline mirror of @workspace/asset-catalog propOrganization (keeps browser
+  // bundle free of monorepo path issues when dist lags). Keep in sync.
+  const ORG: Record<string, InteractTargetKind> = {
+    forge: "forge",
+    anvil: "workbench",
+    workbench: "workbench",
+    workbench_advanced: "workbench",
+    grindstone: "workbench",
+    blast_furnace: "workbench",
+    chest: "chest",
+    dungeon_chest: "chest",
+    knights_chest: "chest",
+    home_raft: "raft",
+    upgraded_raft: "raft",
+    raft: "raft",
+    boat: "boat",
+    dock_boat: "boat",
+    rowboat: "boat",
+    cannon: "cannon",
+    wood_shop: "vendor",
+    shallowstead_pirate_tavern: "vendor",
+    water_taiga_village: "building",
+    taiga_house: "building",
+    survival_house: "building",
+    forest_villa: "building",
+    houses: "building",
+    viking_fisherman_house: "building",
+  };
+  if (ORG[model]) return ORG[model];
+  if (model.startsWith("raft_")) return "raft";
+  if (model.includes("chest")) return "chest";
+  if (model.includes("shop") || model.includes("market") || model.includes("tavern"))
+    return "vendor";
   if (
     model === "viking_fisherman_house" ||
     model.includes("fisherman_dock") ||
     model.includes("house") ||
+    model.includes("village") ||
     model.includes("tower") ||
     model.includes("building") ||
-    model.includes("barn") ||
-    model.includes("shop")
+    model.includes("barn")
   )
     return "building";
   return "prop";
@@ -177,4 +203,29 @@ export function labelForTarget(kind: InteractTargetKind, model?: string): string
     return model.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
   return kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
+/** "Press E to …" fragment for HUD prompts. */
+export function ePromptForModel(model: string): string {
+  const kind = kindFromPropModel(model);
+  switch (kind) {
+    case "chest":
+      return "open chest";
+    case "forge":
+      return "use forge";
+    case "workbench":
+      return "use station";
+    case "boat":
+      return "board boat";
+    case "raft":
+      return "board raft";
+    case "vendor":
+      return "talk to vendor";
+    case "cannon":
+      return "fire cannon";
+    case "building":
+      return "enter building";
+    default:
+      return "interact";
+  }
 }

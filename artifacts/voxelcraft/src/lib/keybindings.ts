@@ -88,7 +88,7 @@ export const ACTION_DEFS: ActionDef[] = [
     group: "Combat",
     hint: "Short RMB = hard focus; hold RMB = ADS. Not R (R is ultimate).",
   },
-  { id: "block", label: "Block", group: "Combat", hint: "Hold E to guard" },
+  { id: "block", label: "Block", group: "Combat", hint: "Hold T to guard (E is interact)" },
   {
     id: "parry",
     label: "Parry",
@@ -133,7 +133,12 @@ export const ACTION_DEFS: ActionDef[] = [
   { id: "ally2", label: "Ally Command 2", group: "Party", hint: "F2" },
   { id: "ally3", label: "Ally Command 3", group: "Party", hint: "F3" },
 
-  { id: "interact", label: "Interact", group: "Interaction", hint: "Doors, chests, forges, boats (T)" },
+  {
+    id: "interact",
+    label: "Interact",
+    group: "Interaction",
+    hint: "E — chests, forges, vendors, boats, doors (contextual)",
+  },
   { id: "leaveDungeon", label: "Leave Dungeon", group: "Interaction", hint: "L near entrance" },
   { id: "camera", label: "Toggle Camera", group: "Interaction", hint: "First / third-person" },
   { id: "parachute", label: "Parachute", group: "Interaction" },
@@ -141,7 +146,8 @@ export const ACTION_DEFS: ActionDef[] = [
 
 /**
  * Canonical default scheme (fleet-wide).
- * Conflicts intentionally avoided: E block, C parry, F class, R ult, T interact.
+ * E = interact (vendors / stations / boats) · T = block · C = parry · F class · R ult.
+ * Matches Mine-Loader UI prompts and water-taiga lobby playtests.
  */
 export const DEFAULT_BINDINGS: Bindings = {
   moveForward: "w",
@@ -151,9 +157,9 @@ export const DEFAULT_BINDINGS: Bindings = {
   jump: " ",
   sink: "control",
   sprint: "shift",
-  interact: "t",
+  interact: "e",
   leaveDungeon: "l",
-  block: "e",
+  block: "t",
   parry: "c",
   dodge: "capslock", // prefer AA/DD; keep a rare single-key fallback
   roll: "x",

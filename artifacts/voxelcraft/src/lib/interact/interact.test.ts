@@ -63,6 +63,9 @@ describe("context actions", () => {
     expect(kindFromPropModel("survival_house")).toBe("building");
     expect(kindFromPropModel("workbench_advanced")).toBe("workbench");
     expect(kindFromPropModel("workbench")).toBe("workbench");
+    expect(kindFromPropModel("wood_shop")).toBe("vendor");
+    expect(kindFromPropModel("cannon")).toBe("cannon");
+    expect(kindFromPropModel("water_taiga_village")).toBe("building");
   });
 });
 

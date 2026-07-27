@@ -417,9 +417,23 @@ export const WEAPON_HAND_GRIP: Record<string, Partial<HandGripSpec>> = {
   sawed_shotgun: { rotDeg: [0, 90, 0], offset: [0, -0.08, 0.06], scale: 0.7 },
 };
 
-/** Merge default HAND_GRIP with any per-weapon override. */
+/**
+ * Extra hand sockets for tools / props (propOrganization SSOT).
+ * Keep lightweight so we don't pull the monorepo package into every client path.
+ */
+const PROP_HAND_SOCKETS: Record<string, Partial<HandGripSpec>> = {
+  torch: { offset: [0, -0.1, 0.04], scale: 0.7 },
+  pickaxe: { offset: [0, -0.14, 0.03], rotDeg: [-10, 0, 0], scale: 0.55 },
+  axe: { offset: [0, -0.14, 0.03], rotDeg: [-10, 10, 0], scale: 0.55 },
+  hammer: { offset: [0, -0.12, 0.03], scale: 0.55 },
+  fishing_rod: { offset: [0, -0.16, 0.04], rotDeg: [20, 0, 0], scale: 0.5 },
+};
+
+/** Merge default HAND_GRIP with any per-weapon / prop-org override. */
 export function resolveHandGrip(modelKey: string | null | undefined): HandGripSpec {
-  const over = modelKey ? WEAPON_HAND_GRIP[modelKey] : undefined;
+  const over = modelKey
+    ? WEAPON_HAND_GRIP[modelKey] ?? PROP_HAND_SOCKETS[modelKey]
+    : undefined;
   if (!over) {
     return {
       offset: [...HAND_GRIP.offset] as [number, number, number],

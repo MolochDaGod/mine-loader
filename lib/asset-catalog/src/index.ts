@@ -12,6 +12,22 @@ export {
 } from "./modelCatalog";
 
 export {
+  type ScaleBand,
+  type PropInteractKind,
+  type PropInteractMeta,
+  type HandSocketMeta,
+  type PropOrgEntry,
+  PROP_ORG,
+  getPropOrg,
+  inferScaleBand,
+  inferInteractKind,
+  interactPrompt,
+  lobbyDeployPropKeys,
+  listByCategory,
+  listByScaleBand,
+} from "./propOrganization";
+
+export {
   type AssetKind,
   type AssetCategory,
   type AssetSource,

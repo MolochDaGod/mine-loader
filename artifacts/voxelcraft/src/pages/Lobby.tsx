@@ -33,6 +33,12 @@ function inviteUrl(code: string): string {
 
 const GROUP_ORDER: { id: MapGroup; title: string; blurb: string }[] = [
   {
+    id: "home",
+    title: "Home · Lobby · Deploy Test",
+    blurb:
+      "Default: Water Taiga Village (SI-scaled landmark, E-vendors, pathfinding). Also starter village, pirate test, lobby hub.",
+  },
+  {
     id: "islands",
     title: "Island Seed Prefabs",
     blurb:
@@ -42,11 +48,6 @@ const GROUP_ORDER: { id: MapGroup; title: string; blurb: string }[] = [
     id: "survival",
     title: "Survival Seeds",
     blurb: "Minecraft-style procedural worlds — fixed seeds, biomes, caves, ore.",
-  },
-  {
-    id: "home",
-    title: "Home & Islands",
-    blurb: "Authored homes, villages, and scenic shells with harvest kits.",
   },
   {
     id: "sector",

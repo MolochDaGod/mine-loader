@@ -15,7 +15,9 @@ export type InteractTargetKind =
   | "building"
   | "workbench"
   | "unit"
-  | "item";
+  | "item"
+  | "vendor"
+  | "cannon";
 
 export type InteractActionId =
   | "open_chest"
@@ -36,7 +38,10 @@ export type InteractActionId =
   | "start_job_crafting"
   | "inspect"
   | "upgrade_raft"
-  | "assign_auto_profession";
+  | "assign_auto_profession"
+  | "talk_vendor"
+  | "open_shop"
+  | "fire_cannon";
 
 export interface InteractTarget {
   kind: InteractTargetKind;

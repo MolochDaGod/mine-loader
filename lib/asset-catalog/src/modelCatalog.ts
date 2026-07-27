@@ -58,6 +58,19 @@ export interface ModelDef {
   /** Multi-mesh pack isolation (never place whole pack) */
   meshName?: string;
   meshNames?: string[];
+  /**
+   * SI scale band for organization / UI filters.
+   * See propOrganization.ts — optional; inferred from targetHeight when omitted.
+   */
+  scaleBand?:
+    | "tool"
+    | "furniture"
+    | "vehicle"
+    | "tree"
+    | "building"
+    | "landmark"
+    | "display"
+    | "character";
 }
 
 /* ---------- CATALOG ---------- */
@@ -563,7 +576,19 @@ export const PROPS: ModelDef[] = [
   { key: "houses", kind: "prop", format: "glb", dir: "structures", file: "houses.glb", targetHeight: 8, structure: { footprint: { w: 10, d: 17 }, door: { side: "-z", offset: 0 } } },
   // Showcase packs — not live buildings (displayOnly: diorama scale only)
   { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 4, displayOnly: true },
-  { key: "water_taiga_village", kind: "prop", format: "glb", dir: "structures", file: "water_taiga_village.glb", targetHeight: 14, structure: { footprint: { w: 52, d: 41 }, door: { side: "-z", offset: 0 } } },
+  // Water Taiga Village — default lobby / deploy-test landmark.
+  // Footprint ~52×41 blocks @ hero scale (~2.4) ≈ village plaza SI fit.
+  // Height 16 so roofs sit above 2.4 m humans without shrinking XZ.
+  {
+    key: "water_taiga_village",
+    kind: "prop",
+    format: "glb",
+    dir: "structures",
+    file: "water_taiga_village.glb",
+    targetHeight: 16,
+    scaleBand: "landmark",
+    structure: { footprint: { w: 56, d: 44 }, door: { side: "-z", offset: 0 } },
+  },
   // Whole block atlas sheet — never flatten land under this; diorama only
   { key: "block_assets", kind: "prop", format: "glb", dir: "structures", file: "block_assets.glb", targetHeight: 4, displayOnly: true },
   // modular building kit — grid-snapping construction pieces baked at world
