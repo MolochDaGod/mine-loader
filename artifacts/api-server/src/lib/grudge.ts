@@ -1,38 +1,18 @@
 /**
- * Grudge ID session verification.
+ * Grudge ID session verification for Mine-Loader Realms API.
  *
- * Voxel Realms authenticates players against the hosted Grudge ID service
- * (id.grudge-studio.com / grudge-studio.com). The browser obtains a Grudge
- * *session token* (by exchanging a one-time launch token on the Grudge backend)
- * and sends it to us as a bearer token. We verify it server-side by asking the
- * Grudge backend who it belongs to, then trust the canonical identity it returns.
+ * Identity SSOT: https://id.grudge-studio.com  (id-gateway → Railway grudge-api)
+ * Characters/account: Builder Postgres via GRUDGE_BUILDER_API (not this DB)
+ * Realms worlds: this service's DATABASE_URL (Mine-Loader Postgres only)
  *
- * Verification results are cached briefly so a burst of authenticated requests
- * from the same player doesn't hammer the Grudge backend.
+ * Browser sends Authorization: Bearer <session JWT from id login / sso_token>.
+ * We verify via GET {id|builder}/api/auth/me — never invent a second login.
  */
 
-/**
- * Fleet identity verification hosts (in order).
- * Characters / wallet remain on Builder Postgres; this only validates JWT → user.
- * Realms Postgres `players` is membership cache keyed by that user id — not a second identity SSOT.
- */
-const GRUDGE_API_BASES = [
-  process.env.GRUDGE_API_BASE,
-  "https://grudge-api-production-0d46.up.railway.app",
-  "https://id.grudge-studio.com",
-]
-  .filter((v): v is string => !!v && v.trim() !== "")
-  .map((v) => v.replace(/\/+$/, ""))
-  .filter((v, i, a) => a.indexOf(v) === i);
+import crypto from "node:crypto";
+import { getConfig } from "../config/env";
 
-/** How long a successful verification is trusted before we re-check. */
-const CACHE_TTL_MS = 60_000;
-/** Cap the cache so a flood of distinct/garbage tokens can't grow it unbounded. */
-const CACHE_MAX = 5_000;
-/** Don't wait forever on the upstream identity service. */
-const FETCH_TIMEOUT_MS = 8_000;
-
-/** Canonical identity as returned by the Grudge `/api/auth/me` endpoint. */
+/** Canonical identity as returned by Grudge `/api/auth/me`. */
 export interface GrudgeUser {
   id: string;
   username?: string | null;
@@ -47,6 +27,24 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX = 5_000;
+const FETCH_TIMEOUT_MS = 8_000;
+
+function str(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+/** Identity verify hosts: id hub first, then Builder Railway. */
+function verifyBases(): string[] {
+  const cfg = getConfig();
+  return [cfg.grudgeIdUrl, cfg.grudgeBuilderApi, cfg.grudgeApiBase]
+    .filter((v): v is string => !!v && v.trim() !== "")
+    .map((v) => v.replace(/\/+$/, ""))
+    .filter((v, i, a) => a.indexOf(v) === i);
+}
 
 function readCache(token: string): GrudgeUser | null {
   const entry = cache.get(token);
@@ -60,23 +58,15 @@ function readCache(token: string): GrudgeUser | null {
 
 function writeCache(token: string, user: GrudgeUser): void {
   if (cache.size >= CACHE_MAX) {
-    // Cheap eviction: drop the oldest-inserted key.
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
   }
   cache.set(token, { user, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
-function str(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed === "" ? undefined : trimmed;
-}
-
 /**
- * Normalise whatever shape `/api/auth/me` returns into a GrudgeUser. The Grudge
- * page wraps the user under a few possible keys, so we look through the common
- * ones and require a stable `id`.
+ * Normalise `/api/auth/me` JSON into GrudgeUser.
+ * Accepts flat JWT-ish claims, { user }, { account }, success envelopes.
  */
 function normalizeUser(payload: unknown): GrudgeUser | null {
   if (!payload || typeof payload !== "object") return null;
@@ -86,27 +76,85 @@ function normalizeUser(payload: unknown): GrudgeUser | null {
     (root.account as Record<string, unknown> | undefined) ??
     root;
 
-  const id = str(candidate.id) ?? str(candidate.userId) ?? str(candidate.sub);
+  const id =
+    str(candidate.id) ??
+    str(candidate.userId) ??
+    str(candidate.user_id) ??
+    str(candidate.sub);
   if (!id) return null;
+
+  const grudgeId =
+    str(candidate.grudgeId) ??
+    str(candidate.grudge_id) ??
+    // Some envelopes put grudgeId on root only
+    str(root.grudgeId) ??
+    str(root.grudge_id) ??
+    null;
 
   return {
     id,
-    username: str(candidate.username) ?? null,
+    username: str(candidate.username) ?? str(root.username) ?? null,
     displayName:
       str(candidate.displayName) ??
       str(candidate.username) ??
-      str(candidate.grudgeId) ??
+      str(root.displayName) ??
+      grudgeId ??
       id,
-    grudgeId: str(candidate.grudgeId) ?? null,
-    role: str(candidate.role) ?? null,
+    grudgeId,
+    role: str(candidate.role) ?? str(root.role) ?? null,
   };
 }
 
 /**
- * Verify a Grudge session token and return the canonical user, or `null` if the
- * token is missing/invalid/expired. We send the token via both the
- * `X-Session-Token` header and `Authorization: Bearer` because the Grudge
- * backend's CORS allow-list advertises both and we don't control which it reads.
+ * Optional local JWT decode when SESSION_SECRET / JWT_SECRET matches grudge-api.
+ * Avoids network hop when secrets are shared; still falls back to /api/auth/me.
+ */
+function tryLocalJwt(token: string): GrudgeUser | null {
+  const secret =
+    process.env.SESSION_SECRET ||
+    process.env.JWT_SECRET ||
+    process.env.GRUDGE_JWT_SECRET;
+  if (!secret) return null;
+  try {
+    // Minimal HS256 verify without jsonwebtoken dep (3 segments)
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const [h, p, s] = parts;
+    if (!h || !p || !s) return null;
+    const data = `${h}.${p}`;
+    const expected = crypto
+      .createHmac("sha256", secret)
+      .update(data)
+      .digest("base64url");
+    const a = Buffer.from(expected);
+    const b = Buffer.from(s.replace(/=+$/, ""));
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      const expectedB64 = crypto
+        .createHmac("sha256", secret)
+        .update(data)
+        .digest("base64")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      const b2 = Buffer.from(s.replace(/=+$/, ""));
+      const a2 = Buffer.from(expectedB64);
+      if (a2.length !== b2.length || !crypto.timingSafeEqual(a2, b2)) return null;
+    }
+    const json = Buffer.from(p.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString(
+      "utf8",
+    );
+    const payload = JSON.parse(json) as Record<string, unknown>;
+    if (payload.exp && Number(payload.exp) * 1000 < Date.now() - 30_000) return null;
+    if (payload.type === "launch") return null; // must exchange first
+    return normalizeUser(payload);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify a Grudge session token → canonical user, or null.
+ * Order: cache → local JWT (if secret shared) → id.grudge-studio.com/me → Builder /me.
  */
 export async function verifyGrudgeSession(
   token: string | null | undefined,
@@ -117,7 +165,13 @@ export async function verifyGrudgeSession(
   const cached = readCache(clean);
   if (cached) return cached;
 
-  for (const base of GRUDGE_API_BASES) {
+  const local = tryLocalJwt(clean);
+  if (local) {
+    writeCache(clean, local);
+    return local;
+  }
+
+  for (const base of verifyBases()) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
@@ -137,7 +191,7 @@ export async function verifyGrudgeSession(
         return user;
       }
     } catch {
-      // try next host
+      /* try next host */
     } finally {
       clearTimeout(timer);
     }
@@ -145,7 +199,7 @@ export async function verifyGrudgeSession(
   return null;
 }
 
-/** Pull a Grudge session token out of the request's auth headers. */
+/** Pull Bearer or X-Session-Token from request headers. */
 export function extractSessionToken(headers: {
   authorization?: string;
   "x-session-token"?: string | string[];
@@ -158,4 +212,9 @@ export function extractSessionToken(headers: {
   const xst = headers["x-session-token"];
   const raw = Array.isArray(xst) ? xst[0] : xst;
   return str(raw) ?? null;
+}
+
+/** Clear verify cache (tests / secret rotation). */
+export function clearGrudgeSessionCache(): void {
+  cache.clear();
 }

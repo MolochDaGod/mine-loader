@@ -12,8 +12,12 @@
 #        PORT=8080
 #        NODE_ENV=production
 #        LOG_LEVEL=info
+#        GRUDGE_ID_URL=https://id.grudge-studio.com
 #        GRUDGE_API_BASE=https://id.grudge-studio.com
-#        (DATABASE_URL from Postgres plugin)
+#        GRUDGE_BUILDER_API=https://grudge-api-production-0d46.up.railway.app
+#        PUBLIC_API_URL=https://mine-loader-api-production.up.railway.app
+#        (DATABASE_URL from Postgres plugin — Realms worlds only)
+#        optional: SESSION_SECRET= same as grudge-api for local JWT verify
 #   5. Scale: always 1 replica (in-memory world authority)
 #   6. Generate domain → mine-loader-api-production.up.railway.app
 #      Then update vercel.json rewrite destination to that host.

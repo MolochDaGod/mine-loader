@@ -23,12 +23,25 @@ const EDGE_PUBLIC =
 
 /** Fleet identity / characters (not voxel world data). */
 const FLEET = {
-  grudgeId: "https://id.grudge-studio.com",
-  /** Builder Postgres — characters, account bag, wallet */
-  builderApi: "https://grudge-api-production-0d46.up.railway.app",
+  /** Login + /api/auth/* (id-gateway) — use for token exchange / me */
+  grudgeId: process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com",
+  /** Builder Postgres — characters, account bag, wallet (shared with Open) */
+  builderApi:
+    process.env.GRUDGE_BUILDER_API ||
+    process.env.GRUDGE_GAME_DATA ||
+    "https://grudge-api-production-0d46.up.railway.app",
   objectStore: "https://objectstore.grudge-studio.com",
   assetsCdn: "https://assets.grudge-studio.com",
   infoApi: "https://info.grudge-studio.com",
+  auth: {
+    login: `${(process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com").replace(/\/+$/, "")}/login`,
+    me: `${(process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com").replace(/\/+$/, "")}/api/auth/me`,
+    exchange: `${(process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com").replace(/\/+$/, "")}/api/auth/session/exchange`,
+    bridge: `${(process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com").replace(/\/+$/, "")}/api/auth/grudge-bridge`,
+    /** Same-origin proxies on this API (Bearer passthrough) */
+    proxyAuth: "/api/auth/*",
+    proxyCharacters: "/api/characters",
+  },
 } as const;
 
 /**
@@ -103,19 +116,28 @@ router.get("/ssot", (_req, res) => {
         defaultWorldBlocks: 256,
       },
       auth: {
-        bearer: "Grudge session JWT",
-        verify: "GET {GRUDGE_API_BASE}/api/auth/me",
+        bearer: "Grudge session JWT (sso_token from id.grudge-studio.com login)",
+        verify: "GET {GRUDGE_ID_URL}/api/auth/me  (fallback Builder)",
+        grudgeIdUrlEnv: "GRUDGE_ID_URL",
         grudgeApiBaseEnv: "GRUDGE_API_BASE",
-        defaults: [
-          "https://grudge-api-production-0d46.up.railway.app",
-          "https://id.grudge-studio.com",
-        ],
+        grudgeBuilderApiEnv: "GRUDGE_BUILDER_API",
+        optionalSharedSecret: "SESSION_SECRET or JWT_SECRET (same as grudge-api for local verify)",
+        defaults: {
+          id: "https://id.grudge-studio.com",
+          builder: "https://grudge-api-production-0d46.up.railway.app",
+        },
       },
       database: {
         kind: "postgresql",
         env: "DATABASE_URL",
-        owner: "Mine-Loader Railway service (single replica)",
+        owner: "Mine-Loader Railway service (single replica) — worlds/blocks/lobby only",
         tables: ["blocks", "players", "shared_worlds", "persistent_worlds", "world_members"],
+        note:
+          "players.id = Grudge user id (cache). Characters/account bag live on Builder Postgres, not this DB.",
+        sharedWithFleet: {
+          identity: "JWT from id.grudge-studio.com (same grudge_id / user id)",
+          characters: "GET Builder /api/characters with same Bearer",
+        },
       },
       assets: {
         spaPublic: "/assets/*",

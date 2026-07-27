@@ -20,10 +20,17 @@ export interface AppConfig {
   /** Public base URL for CDN-hosted block/asset images (optional). */
   objectStoragePublicUrl: string | null;
   /**
-   * Grudge identity verify base (Bearer JWT → user).
-   * Defaults try Builder Railway then id.grudge-studio.com.
+   * Primary Grudge identity verify base (Bearer JWT → /api/auth/me).
+   * Prefer id.grudge-studio.com (id-gateway). Legacy alias of grudgeIdUrl.
    */
   grudgeApiBase: string;
+  /** Grudge ID hub — login + auth APIs (id-gateway → Railway). */
+  grudgeIdUrl: string;
+  /**
+   * Builder Postgres API — characters, account bag, wallet.
+   * NOT the Realms world DB. Client/proxy uses this for roster sharing.
+   */
+  grudgeBuilderApi: string;
   /** Public API origin advertised in /api/ssot (optional override). */
   publicApiUrl: string | null;
   /** 3D model CDN root (optional; empty = same-origin /assets). */
@@ -59,10 +66,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const nodeEnv = env["NODE_ENV"] ?? "development";
-  const grudgeApiBase = (
-    env["GRUDGE_API_BASE"] ||
+  // Identity hub first (id-gateway). GRUDGE_API_BASE historically pointed at Builder.
+  const grudgeIdUrl = (
+    env["GRUDGE_ID_URL"] ||
+    env["GRUDGE_AUTH_GATEWAY"] ||
+    "https://id.grudge-studio.com"
+  ).replace(/\/+$/, "");
+  const grudgeBuilderApi = (
+    env["GRUDGE_BUILDER_API"] ||
+    env["GRUDGE_GAME_DATA"] ||
     "https://grudge-api-production-0d46.up.railway.app"
   ).replace(/\/+$/, "");
+  // Prefer explicit ID hub; if GRUDGE_API_BASE is set to apex portal, coerce to id
+  let grudgeApiBase = (
+    env["GRUDGE_API_BASE"] ||
+    grudgeIdUrl
+  ).replace(/\/+$/, "");
+  if (/^https?:\/\/(www\.)?grudge-studio\.com$/i.test(grudgeApiBase)) {
+    grudgeApiBase = grudgeIdUrl;
+  }
 
   return {
     nodeEnv,
@@ -75,6 +97,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       env["OBJECT_STORAGE_PUBLIC_R2_URL"] ||
       "https://assets.grudge-studio.com",
     grudgeApiBase,
+    grudgeIdUrl,
+    grudgeBuilderApi,
     publicApiUrl: env["PUBLIC_API_URL"]?.trim() || null,
     assetCdnBaseUrl:
       env["ASSET_CDN_BASE_URL"] || env["VITE_ASSET_BASE_URL"] || null,

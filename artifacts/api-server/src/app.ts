@@ -35,7 +35,33 @@ app.use(
     },
   }),
 );
-app.use(cors());
+// Fleet CORS — Bearer JWT from Open / SPA / Replit / id hub. Credentials optional.
+const FLEET_ORIGIN_RE =
+  /^https:\/\/([a-z0-9-]+\.)*(grudge-studio\.com|vercel\.app|replit\.app|replit\.dev|repl\.co|puter\.site|puter\.work|railway\.app)(:\d+)?$/i;
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin) return cb(null, true);
+      if (origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
+        return cb(null, true);
+      }
+      if (FLEET_ORIGIN_RE.test(origin)) return cb(null, origin);
+      // Dev / unknown: allow (Bearer is the real gate)
+      return cb(null, true);
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Session-Token",
+      "If-Match",
+      "X-Progress-Revision",
+      "X-Requested-With",
+    ],
+    exposedHeaders: ["X-Progress-Revision", "ETag", "X-Grudge-Fleet-Proxy"],
+  }),
+);
 // Worlds can carry large authored scenes; allow up to ~3 MB (route enforces a
 // tighter ~2 MB cap on the world data itself).
 app.use(express.json({ limit: "3mb" }));

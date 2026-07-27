@@ -1,30 +1,41 @@
 /**
- * Fleet identity / character proxy for hosts without Vercel rewrites
- * (notably https://mine-loader.replit.app).
+ * Fleet identity + character proxy on Mine-Loader API.
  *
- * Forwards:
- *   /api/auth/*      → id.grudge-studio.com (then Railway Builder)
- *   /api/characters* → grudge-api-production (Builder Postgres)
+ * Lets browsers call same-origin (or this Railway host) for:
+ *   /api/auth/*      → id.grudge-studio.com (id-gateway)
+ *   /api/characters* → Builder Postgres (grudge-api Railway)
  *   /api/account/*   → Builder
  *   /api/wallet*     → Builder
  *
- * JWT stays Bearer-only; we do not invent a second identity store.
+ * Worlds / blocks stay on this service's DATABASE_URL.
+ * JWT is Bearer-only — shared with Open via fleet token keys + id login.
  */
 import { Router, type IRouter, type Request, type Response } from "express";
-
-const BUILDER = (
-  process.env.GRUDGE_API_BASE || "https://grudge-api-production-0d46.up.railway.app"
-).replace(/\/+$/, "");
-/** Auth SSOT — id-gateway owns login + /api/auth/* (exchange, bridge, me). */
-const ID_HOST = (process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com").replace(
-  /\/+$/,
-  "",
-);
+import { getConfig } from "../config/env";
 
 const router: IRouter = Router();
 
+function idHost(): string {
+  try {
+    return getConfig().grudgeIdUrl;
+  } catch {
+    return (process.env.GRUDGE_ID_URL || "https://id.grudge-studio.com").replace(/\/+$/, "");
+  }
+}
+
+function builderHost(): string {
+  try {
+    return getConfig().grudgeBuilderApi;
+  } catch {
+    return (
+      process.env.GRUDGE_BUILDER_API ||
+      process.env.GRUDGE_GAME_DATA ||
+      "https://grudge-api-production-0d46.up.railway.app"
+    ).replace(/\/+$/, "");
+  }
+}
+
 async function proxy(req: Request, res: Response, targets: string[]): Promise<void> {
-  // Full path as the browser requested (includes /api/... and query).
   const pathWithQuery = req.originalUrl || req.url || "/";
   const headers: Record<string, string> = {
     accept: typeof req.headers.accept === "string" ? req.headers.accept : "application/json",
@@ -73,40 +84,39 @@ async function proxy(req: Request, res: Response, targets: string[]): Promise<vo
       const text = await upstream.text();
       lastStatus = upstream.status;
       lastText = text;
-      // Retry only first-host 404 (ID missing route → try Builder)
-      if (upstream.status === 404 && i < targets.length - 1) {
-        continue;
-      }
+      if (upstream.status === 404 && i < targets.length - 1) continue;
       const ct = upstream.headers.get("content-type");
       if (ct) res.setHeader("content-type", ct);
       const rev = upstream.headers.get("x-progress-revision");
       if (rev) res.setHeader("x-progress-revision", rev);
+      res.setHeader("X-Grudge-Fleet-Proxy", base);
       res.status(upstream.status).send(text);
       return;
     } catch {
-      /* try next host */
+      /* try next */
     }
   }
 
-  res.status(lastStatus).type("json").send(
-    lastText.startsWith("{") ? lastText : JSON.stringify({ error: lastText }),
-  );
+  res
+    .status(lastStatus)
+    .type("json")
+    .send(lastText.startsWith("{") ? lastText : JSON.stringify({ error: lastText }));
 }
 
-// Auth — id.grudge-studio.com only (id-gateway → Railway). Do not hit apex portal.
+// Auth — id hub only
 router.use("/auth", (req, res) => {
-  void proxy(req, res, [ID_HOST]);
+  void proxy(req, res, [idHost()]);
 });
 
-// Builder character / account / wallet SSOT (Postgres, not id UI)
+// Builder character / account / wallet (shared Postgres with Open / Warlords)
 router.use("/characters", (req, res) => {
-  void proxy(req, res, [BUILDER]);
+  void proxy(req, res, [builderHost()]);
 });
 router.use("/account", (req, res) => {
-  void proxy(req, res, [BUILDER]);
+  void proxy(req, res, [builderHost()]);
 });
 router.use("/wallet", (req, res) => {
-  void proxy(req, res, [BUILDER]);
+  void proxy(req, res, [builderHost()]);
 });
 
 export default router;

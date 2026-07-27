@@ -23,7 +23,9 @@ describe("loadConfig", () => {
     expect(cfg.logLevel).toBe("info");
     // Fleet default CDN for Codex block icons
     expect(cfg.objectStoragePublicUrl).toBe("https://assets.grudge-studio.com");
-    expect(cfg.grudgeApiBase).toContain("grudge-api-production");
+    expect(cfg.grudgeIdUrl).toContain("id.grudge-studio.com");
+    expect(cfg.grudgeApiBase).toContain("id.grudge-studio.com");
+    expect(cfg.grudgeBuilderApi).toContain("grudge-api-production");
   });
 
   it("aggregates all missing-required errors into one message", () => {
