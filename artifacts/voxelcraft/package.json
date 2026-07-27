@@ -95,6 +95,8 @@
     "zod": "catalog:"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.3",
+    "three-mesh-bvh": "^0.9.10",
     "three": "catalog:"
   }
 }
