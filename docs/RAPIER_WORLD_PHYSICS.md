@@ -7,18 +7,29 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 1. **Rapier world physics** (one sim per client engine)
 2. **Helpers** — wireframe colliders for editor / debug (not forced on in production)
 3. **SI meters** — gravity ~−30, 60 Hz step
+4. **Character controller** — Rapier CCT when using kinematic capsules (see [RAPIER_CHARACTER_CONTROLLER.md](./RAPIER_CHARACTER_CONTROLLER.md))
+
+**Official Rapier guides we follow:**
+
+- [Character controller](https://rapier.rs/docs/user_guides/javascript/character_controller)
+- [Common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes) (SI units, mass/density, no pixel physics)
+- [Determinism](https://rapier.rs/docs/user_guides/javascript/determinism) (fixed step, same create order, no Math.sin seeds)
 
 ## Mine-Loader (voxelcraft)
 
 | Piece | Path |
 |-------|------|
 | WorldPhysics | `artifacts/voxelcraft/src/lib/physics/WorldPhysics.ts` |
+| CCT config | `…/characterControllerConfig.ts` |
+| CCT wrapper | `…/RapierCharacterController.ts` |
 | RapierHelper | `artifacts/voxelcraft/src/lib/physics/RapierHelper.ts` |
 | Wired in | `voxelEngine.ts` — init, step, applyScene sync, dispose |
 
 **Authored editor colliders** (SceneDoc `colliders[]`) are mirrored as **fixed Rapier cuboids**.
 
-Voxel `solidAtCell` remains the primary play locomotion filter; Rapier is world SSOT for authored boxes, debug, and future dynamic bodies.
+**Player CCT:** `worldPhysics.createPlayerController(feet)` → `movePlayer(id, wishXZ, { jump, sprint })`.
+
+Voxel `solidAtCell` remains the default play locomotion filter; enable CCT for authored-collider / SI platforming worlds.
 
 ### Toggle helpers
 
