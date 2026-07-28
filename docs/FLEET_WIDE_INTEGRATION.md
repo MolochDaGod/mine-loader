@@ -128,7 +128,8 @@ DATABASE_URL=$DATABASE_PUBLIC_URL node scripts/migrate-railway.mjs
 | `/login` | id.grudge-studio.com/login |
 | `/api/characters*` | Builder Railway |
 | `/api/account/*` | Builder Railway |
-| `/api/inventory*` | Builder Railway |
+| `/api/inventory*` | Builder Railway *(route may 404 — use `/api/account/resources` for bag)* |
+| `/api/account/resources` | Builder Railway (account bag SSOT) |
 | `/api/wallet*` | Builder Railway |
 | `/api/objectstore/*` | objectstore |
 | `/api/*` | Mine-Loader Railway (worlds, blocks, me, WS) |
@@ -166,7 +167,8 @@ curl -s https://mine-loader-api-production.up.railway.app/api/ssot | head -c 300
 curl -sI https://mine-loader.vercel.app/ | head -5
 curl -sI https://mine-loader.vercel.app/api/auth/me     # 401 via id-gateway
 curl -sI https://mine-loader.vercel.app/api/characters  # 401 Builder
-curl -sI https://mine-loader.vercel.app/api/inventory   # 401 Builder after rewrite
+curl -sI https://mine-loader.vercel.app/api/account/resources  # 401/200 Builder bag
+# Note: /api/inventory is rewritten but Builder may not expose that path — prefer resources
 
 # Edge
 curl -sI https://mine.grudge-studio.com/ | head -5
