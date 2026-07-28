@@ -44,3 +44,23 @@ export {
   type ColliderMaterialPreset,
   type ColliderShapeKind,
 } from "./colliderPresets";
+export {
+  JOINT_PRESETS,
+  JOINT_USE,
+  JOINT_RULES,
+  JOINT_DOF,
+  JOINT_APPROACH,
+  AXIS_X,
+  AXIS_Y,
+  AXIS_Z,
+  IDENTITY_QUAT,
+  ORIGIN,
+  buildJointData,
+  applyJointMotor,
+  type FleetJointRole,
+  type FleetJointKind,
+  type JointRolePreset,
+  type JointMotorPreset,
+  type BuildJointOpts,
+  type JointSolverApproach,
+} from "./jointPresets";

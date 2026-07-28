@@ -2,7 +2,7 @@
 
 **Official:** https://rapier.rs/docs/user_guides/javascript/rigid_bodies
 
-Also: [colliders](./RAPIER_COLLIDERS.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes) · [determinism](https://rapier.rs/docs/user_guides/javascript/determinism)
+Also: [colliders](./RAPIER_COLLIDERS.md) · [joints](./RAPIER_JOINTS.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes) · [determinism](https://rapier.rs/docs/user_guides/javascript/determinism)
 
 ## Code
 

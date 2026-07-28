@@ -8,10 +8,13 @@
  *   - Optional ground plane under spawn
  *   - RapierHelper debug wires (editor / ?physicsDebug=1)
  *   - Collider materials / sensors / groups via colliderPresets
+ *   - Impulse joints (doors, wheels, ragdolls, ropes) via jointPresets
  *
  * Docs:
  *   https://rapier.rs/docs/user_guides/javascript/rigid_bodies
  *   https://rapier.rs/docs/user_guides/javascript/colliders
+ *   https://rapier.rs/docs/user_guides/javascript/joints
+ *   https://rapier.rs/docs/user_guides/javascript/joint_constraints
  *   https://rapier.rs/docs/user_guides/javascript/character_controller
  *   https://rapier.rs/docs/user_guides/javascript/common_mistakes
  *   https://rapier.rs/docs/user_guides/javascript/determinism
@@ -45,6 +48,12 @@ import {
   applyColliderMaterial,
   type FleetColliderRole,
 } from "./colliderPresets";
+import {
+  applyJointMotor,
+  buildJointData,
+  type BuildJointOpts,
+  type FleetJointRole,
+} from "./jointPresets";
 
 /** Rapier ActiveEvents / ActiveCollisionTypes bits used by material apply. */
 function rapierColliderBits() {
@@ -55,6 +64,12 @@ function rapierColliderBits() {
       RAPIER.ActiveCollisionTypes.KINEMATIC_FIXED,
   };
 }
+
+type TrackedJoint = {
+  id: string;
+  joint: RAPIER.ImpulseJoint;
+  approach: "impulse" | "multibody";
+};
 
 export interface WorldPhysicsConfig {
   gravity?: number;
@@ -79,6 +94,8 @@ export class WorldPhysics {
   private nextDyn = 0;
   /** Ordered player CCT handles (create order matters for determinism). */
   private players = new Map<string, PlayerControllerHandle>();
+  /** Impulse joints (doors, wheels, ropes…) — create order for determinism. */
+  private joints = new Map<string, TrackedJoint>();
 
   private constructor(world: RAPIER.World) {
     this.world = world;
@@ -433,6 +450,118 @@ export class WorldPhysics {
     this.players.delete(id);
   }
 
+  // ── Joints (impulse — fleet default for games) ─────────────────────────
+
+  /**
+   * Create an impulse joint between two rigid-bodies.
+   * Anchors/axes in each body's local space. See jointPresets / RAPIER_JOINTS.md.
+   *
+   * Permanent rigid glue → prefer multi-collider on one body, not weld_fixed.
+   * Motors auto-applied for hinge_motor / slide_motor roles.
+   */
+  createJoint(
+    role: FleetJointRole,
+    body1: RAPIER.RigidBody,
+    body2: RAPIER.RigidBody,
+    opts: BuildJointOpts & { id?: string; wakeUp?: boolean } = {},
+  ): { id: string; joint: RAPIER.ImpulseJoint } {
+    const { data, preset } = buildJointData(RAPIER.JointData, role, opts);
+    const wake = opts.wakeUp ?? true;
+    const joint = this.world.createImpulseJoint(
+      data as RAPIER.JointData,
+      body1,
+      body2,
+      wake,
+    );
+    if (preset.motor) {
+      applyJointMotor(
+        joint as unknown as {
+          configureMotorVelocity(v: number, d: number): void;
+          configureMotorPosition?(p: number, s: number, d: number): void;
+          configureMotor?(p: number, v: number, s: number, d: number): void;
+        },
+        preset.motor,
+      );
+    }
+    const id = opts.id ?? `joint_${this.nextDyn++}`;
+    this.joints.set(id, { id, joint, approach: "impulse" });
+    return { id, joint };
+  }
+
+  /**
+   * Multibody joint (reduced coordinates) — tree topology only.
+   * Prefer createJoint (impulse) for doors/breakables; use this for stable robotic arms.
+   */
+  createMultibodyJoint(
+    role: FleetJointRole,
+    body1: RAPIER.RigidBody,
+    body2: RAPIER.RigidBody,
+    opts: BuildJointOpts & { id?: string; wakeUp?: boolean } = {},
+  ): { id: string; joint: RAPIER.MultibodyJoint } {
+    const { data } = buildJointData(RAPIER.JointData, role, opts);
+    const joint = this.world.createMultibodyJoint(
+      data as RAPIER.JointData,
+      body1,
+      body2,
+      opts.wakeUp ?? true,
+    );
+    const id = opts.id ?? `mjoint_${this.nextDyn++}`;
+    // Track as multibody — remove via removeMultibodyJoint
+    this.joints.set(id, {
+      id,
+      joint: joint as unknown as RAPIER.ImpulseJoint,
+      approach: "multibody",
+    });
+    return { id, joint };
+  }
+
+  getJoint(id: string): RAPIER.ImpulseJoint | undefined {
+    return this.joints.get(id)?.joint;
+  }
+
+  removeJoint(id: string, wakeUp = true): void {
+    const tracked = this.joints.get(id);
+    if (!tracked) return;
+    if (tracked.approach === "multibody") {
+      this.world.removeMultibodyJoint(
+        tracked.joint as unknown as RAPIER.MultibodyJoint,
+        wakeUp,
+      );
+    } else {
+      this.world.removeImpulseJoint(tracked.joint, wakeUp);
+    }
+    this.joints.delete(id);
+  }
+
+  /** Motor velocity along free DOF (revolute rad/s, prismatic m/s). */
+  setJointMotorVelocity(
+    joint: RAPIER.ImpulseJoint,
+    targetVel: number,
+    damping = 0.5,
+  ): void {
+    const j = joint as unknown as {
+      configureMotorVelocity?: (v: number, d: number) => void;
+    };
+    j.configureMotorVelocity?.(targetVel, damping);
+  }
+
+  /** Motor position target along free DOF. */
+  setJointMotorPosition(
+    joint: RAPIER.ImpulseJoint,
+    targetPos: number,
+    stiffness: number,
+    damping: number,
+  ): void {
+    const j = joint as unknown as {
+      configureMotorPosition?: (p: number, s: number, d: number) => void;
+    };
+    j.configureMotorPosition?.(targetPos, stiffness, damping);
+  }
+
+  get jointCount(): number {
+    return this.joints.size;
+  }
+
   castRay(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
@@ -498,6 +627,10 @@ export class WorldPhysics {
     }
     for (const id of [...this.players.keys()]) {
       this.removePlayerController(id);
+    }
+    // Remove joints before bodies they link
+    for (const id of [...this.joints.keys()]) {
+      this.removeJoint(id, false);
     }
     for (const [, b] of this.authored) {
       this.world.removeCollider(b.collider, true);
