@@ -1,13 +1,17 @@
 import { describe, it, expect } from "vitest";
 import {
+  ASSEMBLY_PATTERNS,
   AXIS_Y,
   JOINT_APPROACH,
+  JOINT_CONSTRAINT_RULES,
   JOINT_DOF,
   JOINT_PRESETS,
   JOINT_RULES,
   JOINT_USE,
   applyJointMotor,
   buildJointData,
+  planLoopClosingChain,
+  selectJointApproach,
 } from "./jointPresets";
 
 describe("jointPresets (Rapier joints guide)", () => {
@@ -105,5 +109,56 @@ describe("jointPresets (Rapier joints guide)", () => {
     );
     expect(JOINT_RULES.some((r) => /multi-collider/i.test(r))).toBe(true);
     expect(JOINT_RULES.some((r) => /motor/i.test(r))).toBe(true);
+  });
+
+  describe("joint_constraints decision helpers", () => {
+    it("documents full-coordinates vs reduced-coordinates", () => {
+      expect(JOINT_APPROACH.impulse.officialName).toMatch(/constraints-based/i);
+      expect(JOINT_APPROACH.multibody.officialName).toMatch(/reduced/i);
+      expect(JOINT_APPROACH.impulse.jointsCanBeViolated).toBe(true);
+      expect(JOINT_APPROACH.multibody.jointsCanBeViolated).toBe(false);
+      expect(JOINT_APPROACH.impulse.jointForcesReadable).toBe(true);
+      expect(JOINT_APPROACH.multibody.jointForcesReadable).toBe(false);
+    });
+
+    it("selectJointApproach: games → impulse, robotics tree → multibody, loop → hybrid", () => {
+      expect(
+        selectJointApproach({ topology: "tree", frequentAddRemove: true }),
+      ).toBe("impulse");
+      expect(
+        selectJointApproach({ topology: "tree", robotics: true }),
+      ).toBe("multibody");
+      expect(selectJointApproach({ topology: "graph" })).toBe("impulse");
+      expect(selectJointApproach({ topology: "closed_loop" })).toBe("hybrid");
+      expect(
+        selectJointApproach({ topology: "tree", needJointForces: true }),
+      ).toBe("impulse");
+    });
+
+    it("planLoopClosingChain matches necklace spanning-tree + closer", () => {
+      const plan = planLoopClosingChain(5);
+      expect(plan.strategy).toBe("hybrid");
+      expect(plan.treeEdges).toHaveLength(4);
+      expect(plan.treeEdges.every((e) => e.approach === "multibody")).toBe(true);
+      expect(plan.loopClosingEdge).toEqual({
+        i: 4,
+        j: 0,
+        approach: "impulse",
+      });
+    });
+
+    it("maps assembly patterns (SCARA tree vs necklace)", () => {
+      expect(ASSEMBLY_PATTERNS.robot_arm_tree.strategy).toBe("multibody");
+      expect(ASSEMBLY_PATTERNS.necklace_loop.strategy).toBe("hybrid");
+      expect(ASSEMBLY_PATTERNS.game_small.strategy).toBe("impulse");
+      expect(ASSEMBLY_PATTERNS.mooring_graph.topology).toBe("graph");
+    });
+
+    it("exports joint_constraints checklist", () => {
+      expect(JOINT_CONSTRAINT_RULES.some((r) => /loop-closing/i.test(r))).toBe(true);
+      expect(JOINT_CONSTRAINT_RULES.some((r) => /reduced-coordinates/i.test(r))).toBe(
+        true,
+      );
+    });
   });
 });

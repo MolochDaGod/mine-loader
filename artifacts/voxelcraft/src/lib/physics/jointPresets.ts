@@ -89,48 +89,237 @@ export const JOINT_DOF: Record<FleetJointKind, JointDofInfo> = {
   },
 };
 
-// ── Impulse vs multibody ──────────────────────────────────────────────────
+// ── Impulse vs multibody (joint_constraints guide) ────────────────────────
 
 /**
- * Two modeling approaches (joint_constraints guide).
- * Fleet games default to **impulse** joints.
+ * Two modeling approaches from
+ * https://rapier.rs/docs/user_guides/javascript/joint_constraints
+ *
+ * - **impulse** = constraints-based / full-coordinates (`ImpulseJointSet`)
+ * - **multibody** = reduced-coordinates (`MultibodyJointSet`)
+ *
+ * Fleet games default to **impulse**. Use multibody for stable robotic trees.
+ * Closed loops: multibody spanning-tree + impulse **loop-closing** joints.
  */
 export type JointSolverApproach = "impulse" | "multibody";
+
+/** Hybrid = multibody tree + impulse loop-closers (necklace pattern). */
+export type JointAssemblyStrategy = JointSolverApproach | "hybrid";
 
 export const JOINT_APPROACH = {
   impulse: {
     id: "impulse" as const,
+    /** Official name in joint_constraints guide */
+    officialName: "constraints-based (full-coordinates)",
+    rapierSet: "ImpulseJointSet",
     rapierApi: "world.createImpulseJoint",
     removeApi: "world.removeImpulseJoint",
+    /** How position is encoded */
+    coordinates: "full (6 DOF per body, then constrain)",
+    topology: "any graph (closed loops OK)" as const,
+    jointsCanBeViolated: true,
+    jointForcesReadable: true,
+    addRemoveSpeed: "fast" as const,
+    largeAssemblyStability: "needs more solver iterations",
     pros: [
       "Fast add/remove (doors, breakables, pickups)",
       "Any graph topology (closed loops OK)",
       "Joint forces readable (break when force > threshold)",
-      "Standard game-engine style",
+      "Standard video-game style (most engines)",
     ],
     cons: [
-      "Can stretch if solver under-converges",
-      "Large assemblies need more iterations",
+      "Joints can stretch if solver under-converges",
+      "Large assemblies break without enough iterations",
+      "Large timesteps may explode",
     ],
     fleetDefault: true,
+    preferWhen: [
+      "video game / small assemblies",
+      "joints added/removed often",
+      "need breakable welds / force readback",
+      "graph topology (not a pure tree)",
+    ],
   },
   multibody: {
     id: "multibody" as const,
+    officialName: "reduced-coordinates",
+    rapierSet: "MultibodyJointSet",
     rapierApi: "world.createMultibodyJoint",
     removeApi: "world.removeMultibodyJoint",
+    coordinates: "reduced (only free DOF variables)",
+    topology: "tree only (no closed loops alone)" as const,
+    jointsCanBeViolated: false,
+    jointForcesReadable: false,
+    addRemoveSpeed: "slow" as const,
+    largeAssemblyStability: "stable",
     pros: [
-      "Joints never violated (reduced coordinates)",
-      "Stable large articulations / robotics",
-      "Larger timesteps more forgiving",
+      "Joints never violated (DOF in equations of motion)",
+      "Stable large articulations / robotics / IK-friendly",
+      "Moderately large timesteps more forgiving",
     ],
     cons: [
-      "Tree topology only (no closed loops alone)",
+      "Tree topology only — cannot represent closed loops alone",
       "Slow add/remove",
-      "Forces not explicitly retrieved",
+      "Forces never computed explicitly",
     ],
     fleetDefault: false,
+    preferWhen: [
+      "robotics / SCARA arms / control",
+      "large stable tree assemblies",
+      "need joints that never stretch",
+    ],
   },
 } as const;
+
+/**
+ * Fleet assembly patterns from joint_constraints (tree SCARA vs necklace graph).
+ */
+export type FleetAssemblyPattern =
+  | "game_small" // door, wheel, crate weld — pure impulse
+  | "ragdoll_tree" // limbs as tree; impulse fine (or multibody if huge)
+  | "robot_arm_tree" // SCARA-like: multibody preferred
+  | "necklace_loop" // closed loop: hybrid (tree multibody + loop-close impulse)
+  | "mooring_graph"; // ropes to pier — impulse graph
+
+export interface AssemblyPatternInfo {
+  id: FleetAssemblyPattern;
+  topology: "tree" | "graph" | "closed_loop";
+  strategy: JointAssemblyStrategy;
+  /** Official analogy from docs */
+  analogy: string;
+  fleetExamples: string[];
+  notes: string;
+}
+
+export const ASSEMBLY_PATTERNS: Record<FleetAssemblyPattern, AssemblyPatternInfo> = {
+  game_small: {
+    id: "game_small",
+    topology: "tree",
+    strategy: "impulse",
+    analogy: "Typical game joints — small, often added/removed",
+    fleetExamples: ["Door hinge", "wheel axle", "breakable weld", "fan motor"],
+    notes: "Default. Impulse is faster and supports force readback for breakables.",
+  },
+  ragdoll_tree: {
+    id: "ragdoll_tree",
+    topology: "tree",
+    strategy: "impulse",
+    analogy: "Tree of spherical joints (can use multibody if very long chains)",
+    fleetExamples: ["Humanoid ragdoll", "hanging lantern chain of balls"],
+    notes: "Tree fits multibody, but games usually use impulse for simplicity + break.",
+  },
+  robot_arm_tree: {
+    id: "robot_arm_tree",
+    topology: "tree",
+    strategy: "multibody",
+    analogy: "SCARA arm — revolute chain + optional prismatic (docs figure left)",
+    fleetExamples: ["Dock crane", "forge articulated tool", "siege arm"],
+    notes: "Reduced coordinates: accuracy for control/IK; tree only.",
+  },
+  necklace_loop: {
+    id: "necklace_loop",
+    topology: "closed_loop",
+    strategy: "hybrid",
+    analogy: "Five pearls, five ball joints — docs figure right / loop-closing",
+    fleetExamples: ["Necklace", "closed chain fence ring", "circular link belt"],
+    notes:
+      "Multibody spanning-tree (n-1 joints) + impulse loop-closing joint on the last edge.",
+  },
+  mooring_graph: {
+    id: "mooring_graph",
+    topology: "graph",
+    strategy: "impulse",
+    analogy: "Multiple ropes/tethers form a graph, not a tree",
+    fleetExamples: ["Ship mooring multi-line", "tent guy-lines", "net"],
+    notes: "Graph topology → impulse only (or hybrid if you carve a spanning tree).",
+  },
+};
+
+export interface SelectJointApproachInput {
+  /** Connectivity of the assembly */
+  topology: "tree" | "graph" | "closed_loop";
+  /** Need reaction force for breakables / UI */
+  needJointForces?: boolean;
+  /** Doors, pickups, temporary welds */
+  frequentAddRemove?: boolean;
+  /** Long kinematic chains that must not stretch */
+  largeStableAssembly?: boolean;
+  /** Robotics / IK / control */
+  robotics?: boolean;
+}
+
+/**
+ * Pick impulse | multibody | hybrid from joint_constraints decision rules.
+ * Games almost always land on impulse; robotics tree → multibody; loops → hybrid.
+ */
+export function selectJointApproach(
+  input: SelectJointApproachInput,
+): JointAssemblyStrategy {
+  if (input.topology === "closed_loop") return "hybrid";
+  if (input.topology === "graph") return "impulse";
+  // tree:
+  if (input.needJointForces || input.frequentAddRemove) return "impulse";
+  if (input.robotics || input.largeStableAssembly) return "multibody";
+  return "impulse"; // fleet game default
+}
+
+/**
+ * Plan for connecting N bodies in a cycle (necklace).
+ * Multibody tree edges: [0-1], [1-2], …, [(n-2)-(n-1)]
+ * Loop-closing impulse edge: [(n-1)-0]
+ *
+ * Official: spanning-tree multibody + joint constraint to close the loop.
+ */
+export function planLoopClosingChain(bodyCount: number): {
+  strategy: "hybrid";
+  treeEdges: Array<{ i: number; j: number; approach: "multibody" }>;
+  loopClosingEdge: { i: number; j: number; approach: "impulse" } | null;
+  notes: string;
+} {
+  if (bodyCount < 2) {
+    return {
+      strategy: "hybrid",
+      treeEdges: [],
+      loopClosingEdge: null,
+      notes: "Need at least 2 bodies",
+    };
+  }
+  const treeEdges: Array<{ i: number; j: number; approach: "multibody" }> = [];
+  for (let i = 0; i < bodyCount - 1; i++) {
+    treeEdges.push({ i, j: i + 1, approach: "multibody" });
+  }
+  const loopClosingEdge =
+    bodyCount >= 3
+      ? ({ i: bodyCount - 1, j: 0, approach: "impulse" } as const)
+      : null;
+  return {
+    strategy: "hybrid",
+    treeEdges,
+    loopClosingEdge,
+    notes:
+      bodyCount >= 3
+        ? `${bodyCount - 1} multibody tree joints + 1 impulse loop-closer (${bodyCount - 1}→0)`
+        : "2 bodies: single multibody edge is enough (no loop)",
+  };
+}
+
+/** Decision checklist from joint_constraints (fleet). */
+export const JOINT_CONSTRAINT_RULES = [
+  "Two approaches: reduced-coordinates (multibody) vs constraints-based (impulse)",
+  "Multibody: DOF reduced in equations — joints cannot be violated",
+  "Impulse: full 6-DOF bodies + solver constraints — can stretch if under-converged",
+  "Multibody topology = tree only; impulse = any graph",
+  "Video games → impulse (small assemblies, frequent add/remove)",
+  "Robotics / control / IK → multibody when topology is a tree",
+  "Closed loops (necklace): multibody spanning-tree + impulse loop-closing joint",
+  "Loop-closer attaches two multibody links that complete the cycle",
+  "Joint forces only on impulse joints (breakable welds need impulse)",
+  "Add/remove: impulse fast, multibody slow",
+  "Large multibody assemblies stay stable; large impulse chains need more iterations",
+  "Moderately large timesteps safer on multibody than impulse",
+  "Fleet default createJoint = impulse; createMultibodyJoint / createJointChain for trees",
+  "createLoopClosingJoint = impulse joint used only to close a multibody cycle",
+] as const;
 
 // ── Fleet roles ───────────────────────────────────────────────────────────
 
@@ -431,4 +620,7 @@ export const JOINT_RULES = [
   "Kinematic parent + dynamic child works for hinges on elevators",
   "SI meters / radians; fixed 1/60 step; create order for determinism",
   "Do not use joints to glue every prop — prefer compounds / multi-collider",
+  // joint_constraints (see JOINT_CONSTRAINT_RULES for full set)
+  "selectJointApproach: closed_loop→hybrid, graph→impulse, robotics tree→multibody",
+  "planLoopClosingChain(n): n-1 multibody edges + 1 impulse closer",
 ] as const;

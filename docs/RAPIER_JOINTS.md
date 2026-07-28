@@ -1,7 +1,7 @@
 # Rapier joints — fleet map
 
 **Official:** https://rapier.rs/docs/user_guides/javascript/joints  
-**Constraints / impulse vs multibody:** https://rapier.rs/docs/user_guides/javascript/joint_constraints
+**Constraints / impulse vs multibody:** [RAPIER_JOINT_CONSTRAINTS.md](./RAPIER_JOINT_CONSTRAINTS.md) · https://rapier.rs/docs/user_guides/javascript/joint_constraints
 
 Also: [rigid-bodies](./RAPIER_RIGID_BODIES.md) · [colliders](./RAPIER_COLLIDERS.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [world physics](./RAPIER_WORLD_PHYSICS.md)
 
@@ -30,6 +30,8 @@ Anchors (and axes) are in each body’s **local** space.
 
 ## Impulse vs multibody (pick one)
 
+Full decision table, assembly patterns, and necklace **loop-closing** → **[RAPIER_JOINT_CONSTRAINTS.md](./RAPIER_JOINT_CONSTRAINTS.md)**.
+
 | | **Impulse** (`createImpulseJoint`) | **Multibody** (`createMultibodyJoint`) |
 |--|------------------------------------|----------------------------------------|
 | Model | Full coordinates + constraints | Reduced coordinates |
@@ -39,7 +41,7 @@ Anchors (and axes) are in each body’s **local** space.
 | Forces | Readable (breakables) | Not retrieved |
 | **Fleet default** | **Yes (games)** | Robotics / huge arms |
 
-Closed loops (necklace): multibody spanning-tree + **loop-closing impulse** joints.
+Closed loops (necklace): multibody spanning-tree + **loop-closing impulse** joints (`createJointChain(..., { approach: "multibody", closeLoop: true })`).
 
 ## Fixed joint vs multi-collider
 

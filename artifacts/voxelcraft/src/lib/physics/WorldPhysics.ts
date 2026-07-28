@@ -51,8 +51,12 @@ import {
 import {
   applyJointMotor,
   buildJointData,
+  planLoopClosingChain,
+  selectJointApproach,
   type BuildJointOpts,
   type FleetJointRole,
+  type JointAssemblyStrategy,
+  type SelectJointApproachInput,
 } from "./jointPresets";
 
 /** Rapier ActiveEvents / ActiveCollisionTypes bits used by material apply. */
@@ -491,6 +495,7 @@ export class WorldPhysics {
   /**
    * Multibody joint (reduced coordinates) — tree topology only.
    * Prefer createJoint (impulse) for doors/breakables; use this for stable robotic arms.
+   * See joint_constraints: reduced-coordinates approach.
    */
   createMultibodyJoint(
     role: FleetJointRole,
@@ -513,6 +518,110 @@ export class WorldPhysics {
       approach: "multibody",
     });
     return { id, joint };
+  }
+
+  /**
+   * Impulse joint used only to **close a multibody loop** (necklace pattern).
+   * Official: loop-closing constraint between two multibody links.
+   * Same API as createJoint — named for intent / code review clarity.
+   */
+  createLoopClosingJoint(
+    role: FleetJointRole,
+    bodyA: RAPIER.RigidBody,
+    bodyB: RAPIER.RigidBody,
+    opts: BuildJointOpts & { id?: string; wakeUp?: boolean } = {},
+  ): { id: string; joint: RAPIER.ImpulseJoint } {
+    return this.createJoint(role, bodyA, bodyB, {
+      ...opts,
+      id: opts.id ?? `loop_close_${this.nextDyn++}`,
+    });
+  }
+
+  /**
+   * Connect bodies in order as a chain (tree path).
+   * - approach impulse: all createImpulseJoint
+   * - approach multibody: all createMultibodyJoint (must stay a tree)
+   * - closeLoop: after tree edges, impulse loop-closer bodies[n-1] → bodies[0]
+   *
+   * Necklace (5 pearls): createJointChain(pearls, "ragdoll_ball", { approach: "multibody", closeLoop: true })
+   */
+  createJointChain(
+    bodies: RAPIER.RigidBody[],
+    role: FleetJointRole,
+    opts: BuildJointOpts & {
+      approach?: "impulse" | "multibody";
+      closeLoop?: boolean;
+      /** Role for the loop-closing impulse joint (default same as role). */
+      loopRole?: FleetJointRole;
+      idPrefix?: string;
+      wakeUp?: boolean;
+    } = {},
+  ): {
+    strategy: JointAssemblyStrategy;
+    treeIds: string[];
+    loopClosingId: string | null;
+  } {
+    if (bodies.length < 2) {
+      return { strategy: opts.approach ?? "impulse", treeIds: [], loopClosingId: null };
+    }
+    const approach = opts.approach ?? "impulse";
+    const prefix = opts.idPrefix ?? "chain";
+    const treeIds: string[] = [];
+    const jointOpts: BuildJointOpts & { wakeUp?: boolean } = {
+      anchor1: opts.anchor1,
+      anchor2: opts.anchor2,
+      axis: opts.axis,
+      frame1: opts.frame1,
+      frame2: opts.frame2,
+      limits: opts.limits,
+      springRest: opts.springRest,
+      springStiffness: opts.springStiffness,
+      springDamping: opts.springDamping,
+      ropeLength: opts.ropeLength,
+      wakeUp: opts.wakeUp,
+    };
+
+    for (let i = 0; i < bodies.length - 1; i++) {
+      const id = `${prefix}_${i}_${i + 1}`;
+      if (approach === "multibody") {
+        this.createMultibodyJoint(role, bodies[i], bodies[i + 1], {
+          ...jointOpts,
+          id,
+        });
+      } else {
+        this.createJoint(role, bodies[i], bodies[i + 1], { ...jointOpts, id });
+      }
+      treeIds.push(id);
+    }
+
+    let loopClosingId: string | null = null;
+    let strategy: JointAssemblyStrategy = approach;
+    if (opts.closeLoop && bodies.length >= 3) {
+      // Official necklace plan: n-1 tree edges + impulse closer (n-1 → 0)
+      const plan = planLoopClosingChain(bodies.length);
+      strategy = plan.strategy;
+      const edge = plan.loopClosingEdge!;
+      const closer = this.createLoopClosingJoint(
+        opts.loopRole ?? role,
+        bodies[edge.i],
+        bodies[edge.j],
+        {
+          ...jointOpts,
+          id: `${prefix}_loop_${edge.i}_${edge.j}`,
+        },
+      );
+      loopClosingId = closer.id;
+    }
+
+    return { strategy, treeIds, loopClosingId };
+  }
+
+  /**
+   * Recommend impulse | multibody | hybrid (joint_constraints decision).
+   * Does not create joints — pure policy helper.
+   */
+  recommendJointStrategy(input: SelectJointApproachInput): JointAssemblyStrategy {
+    return selectJointApproach(input);
   }
 
   getJoint(id: string): RAPIER.ImpulseJoint | undefined {
