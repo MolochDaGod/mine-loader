@@ -21,3 +21,10 @@ export {
   type PlayerControllerHandle,
   type MovePlayerResult,
 } from "./RapierCharacterController";
+export {
+  RIGID_BODY_PRESETS,
+  RIGID_BODY_USE,
+  RIGID_BODY_RULES,
+  type FleetRigidBodyRole,
+  type RigidBodyPreset,
+} from "./rigidBodyPresets";

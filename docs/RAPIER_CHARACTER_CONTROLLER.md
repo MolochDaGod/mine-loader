@@ -4,9 +4,11 @@
 
 | Topic | URL |
 |-------|-----|
+| Rigid-bodies | https://rapier.rs/docs/user_guides/javascript/rigid_bodies |
 | Character controller | https://rapier.rs/docs/user_guides/javascript/character_controller |
 | Common mistakes | https://rapier.rs/docs/user_guides/javascript/common_mistakes |
 | Determinism | https://rapier.rs/docs/user_guides/javascript/determinism |
+| Fleet rigid-body map | [RAPIER_RIGID_BODIES.md](./RAPIER_RIGID_BODIES.md) |
 
 ## What we ship
 

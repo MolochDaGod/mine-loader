@@ -11,6 +11,7 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 
 **Official Rapier guides we follow:**
 
+- [Rigid-bodies](https://rapier.rs/docs/user_guides/javascript/rigid_bodies) — fixed / dynamic / kinematic types ([fleet map](./RAPIER_RIGID_BODIES.md))
 - [Character controller](https://rapier.rs/docs/user_guides/javascript/character_controller)
 - [Common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes) (SI units, mass/density, no pixel physics)
 - [Determinism](https://rapier.rs/docs/user_guides/javascript/determinism) (fixed step, same create order, no Math.sin seeds)
