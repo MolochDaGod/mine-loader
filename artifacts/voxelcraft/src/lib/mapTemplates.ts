@@ -854,8 +854,11 @@ function buildPirateTestIsland(): WorldFile {
     // Elven treehouse sample on tropical practice (Fabled / event preview)
     prop("elven_treehouse", at(TROP.x - 18, TROP.z + 10, Y - 1), Math.PI * 0.25, 1),
     // Fully upgraded raft sample on tropical dock (target after QuickCraft)
+    // Far from home spawn → enemy watercraft AI (hostile flotilla)
     prop("upgraded_raft", at(TROP.x - 12, TROP.z - 22, WY), Math.PI * 0.6, 1),
-    // Mid-tier rowboat on ocean for comparison
+    // Hostile patrol boat mid-channel (aggro when player sails)
+    prop("dock_boat", at(130, 145, WY), Math.PI * 0.2, 1),
+    // Mid-tier rowboat on ocean for comparison (friendly / practice)
     prop("rowboat", at(HOME.x + 40, HOME.z + 50, WY), 0.4, 1),
     // Improved shells + green belt (redwood 4–8 m, plants pack)
     prop("tropical_island", at(TROP.x + 22, TROP.z + 8, G - 1), Math.PI * 0.4, 0.85),

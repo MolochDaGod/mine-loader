@@ -794,6 +794,7 @@ export default function Game() {
     setProgress({ pct: 0, msg: "OPENING PORTAL..." });
     eng.cfg.chunkIdx = file.world.chunkIdx;
     eng.setScene(file.scene);
+    eng.setWorldDisplayName(file.name ?? world.name ?? "");
     eng.setTimeOfDay(file.world.tod);
     return eng
       .generate(file.world.seed)

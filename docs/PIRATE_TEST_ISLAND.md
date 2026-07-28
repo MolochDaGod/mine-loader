@@ -87,6 +87,24 @@ Outputs: `public/assets/islands/*`
 | Grass field | `islandGrass.ts` |
 | Harvest defs | `palm_tree`, `rock_chunk` |
 | HUD modes | `PlayModeHud` Harvest / Combat toggle |
+| Cannonball VFX | `cannonVfx.ts` (trail, splash, impact) |
+| Ocean polish | `oceanWaterPolish.ts` (Gerstner-ish + caustic tint) |
+| shipCatalog bridge | `shipCatalogBridge.ts` (rowboat→galleon ↔ raft tiers) |
+| Enemy flotilla AI | `enemyWatercraft.ts` + far `dock_boat` / tropical raft |
+
+## Showcase parity (Pirates in the sea)
+
+Reference: https://adapt-three-js-water-bmff.bolt.host/?ref=threejsresources
+
+| Feature | Status |
+|---------|--------|
+| Board & sail | Done (E / WASD) |
+| Deck cannon + ball VFX | Done (trail / splash / impact) |
+| Dynamic water look | Ocean polish plane on pirate map |
+| Raft upgrade craft | Done |
+| Fleet ship class bridge | `resolveWatercraftStats` |
+| Enemy ships | Hostile craft mid-channel + tropical dock |
+| Multi-class GLB fleet | Partial — voxel props; lobby uses shipCatalog GLBs |
 
 ## Grudge 6 / RTS
 

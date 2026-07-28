@@ -104,6 +104,17 @@ Live:
 
 ---
 
+## Pirate water loop (related)
+
+Also see `docs/PIRATE_TEST_ISLAND.md` for:
+
+- Cannonball VFX (`cannonVfx.ts`)
+- Ocean polish plane (`oceanWaterPolish.ts`)
+- shipCatalog ↔ raft bridge (`shipCatalogBridge.ts`)
+- Enemy watercraft AI (`enemyWatercraft.ts`)
+
+Showcase reference: https://adapt-three-js-water-bmff.bolt.host/?ref=threejsresources
+
 ## Adding more from the clone
 
 1. Port texture/pack only if Codex face art missing — prefer catalog atlas.  

@@ -137,6 +137,18 @@ import {
   raftHasModule,
   getRaftTier,
 } from "./raftUpgrade";
+import { resolveWatercraftStats } from "./shipCatalogBridge";
+import { CannonVfxSystem, createCannonballMesh } from "./cannonVfx";
+import {
+  OceanWaterPolish,
+  wantsOceanPolish,
+} from "./oceanWaterPolish";
+import {
+  createEnemyBoatState,
+  stepEnemyBoat,
+  damageEnemyBoat,
+  type EnemyBoatState,
+} from "./enemyWatercraft";
 import {
   actionsForTarget,
   kindFromPropModel,
@@ -1718,6 +1730,13 @@ export class VoxelEngine {
   private mountedBoat: THREE.Object3D | null = null;
   private boatHeading = 0;
   private boatSpeed = 0;
+  /** Showcase-grade cannon trails/splashes (Pirates in the sea parity). */
+  private cannonVfx: CannonVfxSystem | null = null;
+  /** Animated ocean plane for pirate / coastal maps. */
+  private oceanPolish: OceanWaterPolish | null = null;
+  /** Hostile sail craft that pursue + fire deck guns. */
+  private enemyBoats: EnemyBoatState[] = [];
+  private worldDisplayName = "";
   // Parachute (Play mode): deploy with P while falling to glide down slowly with
   // WASD steering. The canopy is a cloned shared template (detach, never dispose);
   // `parachuteToken` guards stale async loads, `airborneT` gates deploy.
@@ -1919,7 +1938,7 @@ export class VoxelEngine {
     /** what was fired: bolts fly flat, arrows arc under gravity and drop as
      *  recoverable arrows, fireballs explode on impact, thrown items (bombs)
      *  arc and detonate/damage on impact; seeker homes; beam is a flash path */
-    kind: "bolt" | "arrow" | "fire" | "thrown" | "seeker" | "beam";
+    kind: "bolt" | "arrow" | "fire" | "thrown" | "seeker" | "beam" | "cannon";
     /** thrown-only: AOE blast radius on impact (0/absent = direct hit only) */
     aoe?: number;
     /** seeker/beam: physical knockback impulse (unless blocked) */
@@ -4422,6 +4441,8 @@ export class VoxelEngine {
     this.dungeonDoors = [];
     this.forges = [];
     this.mountedBoat = null;
+    this.enemyBoats = [];
+    this.disposeOceanPolish();
     // entityGroup.clear() below detaches the canopy too — drop our reference and
     // bump the token so any in-flight async load can't re-attach a stale mesh.
     this.parachuteOpen = false;
@@ -5611,7 +5632,134 @@ export class VoxelEngine {
     } finally {
       // Never leave the loop stuck paused. Only the run that still owns the
       // cancel token resumes — a superseding generate() keeps its own pause.
-      if (this.renderCancelToken.id === myToken) this.paused = false;
+      if (this.renderCancelToken.id === myToken) {
+        this.paused = false;
+        this.setupOceanPolish();
+        // enemy flotilla after world models exist (async populate may still run)
+        queueMicrotask(() => this.seedEnemyWatercraft());
+      }
+    }
+  }
+
+  /** Showcase ocean plane on pirate / coastal maps. */
+  private setupOceanPolish(): void {
+    this.disposeOceanPolish();
+    if (!this.cfg.showWater) return;
+    const map = this.scene_?.map;
+    const name = this.worldDisplayName || "";
+    const mapId =
+      /pirate/i.test(name)
+        ? "pirate-test-island"
+        : /taiga|water/i.test(name)
+          ? "water-taiga-village"
+          : name.toLowerCase().replace(/\s+/g, "-");
+    const bigWater =
+      map?.water && (map.water.w ?? 0) * (map.water.l ?? 0) >= 800;
+    if (!wantsOceanPolish(mapId) && !bigWater) return;
+    const polish = new OceanWaterPolish({
+      size: Math.max(160, this.genCHUNK * 0.95),
+      segments: 72,
+      amp: 0.2,
+      opacity: 0.7,
+    });
+    polish.setWaterLevel(this.waterLevel);
+    polish.setCenter(this.genCHUNK / 2, this.genCHUNK / 2);
+    this.scene.add(polish.mesh);
+    this.oceanPolish = polish;
+  }
+
+  private disposeOceanPolish(): void {
+    if (this.oceanPolish) {
+      this.scene.remove(this.oceanPolish.mesh);
+      this.oceanPolish.dispose();
+      this.oceanPolish = null;
+    }
+  }
+
+  /**
+   * Hostile craft mid-channel / tropical dock for pirate showcase combat.
+   * Marks distant dock_boat / upgraded_raft as enemy AI.
+   */
+  private seedEnemyWatercraft(): void {
+    this.enemyBoats = [];
+    if (!this.boats.length) return;
+    const name = this.worldDisplayName || "";
+    const map = this.scene_?.map;
+    const want =
+      /pirate|coast|ocean|island/i.test(name) ||
+      (map?.water && (map.water.w ?? 0) * (map.water.l ?? 0) >= 2000);
+    if (!want) return;
+    const spawn = this.scene_?.spawn;
+    const sx = spawn?.x ?? this.genCHUNK / 2;
+    const sz = spawn?.z ?? this.genCHUNK / 2;
+    let n = 0;
+    for (const b of this.boats) {
+      const key = String(b.userData?.propKey ?? "");
+      if (key === "home_raft" || key === "rowboat") continue;
+      const d = Math.hypot(b.position.x - sx, b.position.z - sz);
+      // Far from home spawn = hostile flotilla
+      if (d < 55) continue;
+      if (key !== "dock_boat" && key !== "upgraded_raft" && key !== "boat")
+        continue;
+      b.userData.enemyCraft = true;
+      // tint hull slightly red for readability
+      b.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (mat && "color" in mat && (mat as THREE.MeshStandardMaterial).color) {
+            (mat as THREE.MeshStandardMaterial).color.offsetHSL(0, 0.15, -0.05);
+          }
+        }
+      });
+      const id = `enemy_boat_${n++}`;
+      this.enemyBoats.push(createEnemyBoatState(b, key, id));
+      // ensure deck cannon
+      if (!this.cannons.some((c) => c.boat === b)) {
+        void this.attachCannonToBoat(b, this.modelsToken.id);
+      }
+      if (n >= 2) break;
+    }
+  }
+
+  private updateEnemyWatercraft(dt: number, now: number): void {
+    if (!this.enemyBoats.length || this.mode !== "play") return;
+    const gy = this.surfaceY(
+      Math.floor(this.playPos.x),
+      Math.floor(this.playPos.z),
+    );
+    const playerOnWater =
+      this.cfg.showWater && gy < this.waterLevel && !!this.mountedBoat;
+    const isWaterAt = (x: number, z: number) => {
+      if (x < 0 || z < 0 || x >= this.genCHUNK || z >= this.genCHUNK)
+        return false;
+      return this.surfaceY(x, z) < this.waterLevel;
+    };
+    for (const eb of this.enemyBoats) {
+      if (eb.hp <= 0) continue;
+      const fire = stepEnemyBoat(eb, {
+        dt,
+        now,
+        playerX: this.playPos.x,
+        playerZ: this.playPos.z,
+        playerOnWater,
+        waterLevel: this.waterLevel,
+        isWaterAt,
+        chunkSize: this.genCHUNK,
+      });
+      if (fire) {
+        this.spawnCannonProjectile(
+          fire.ox,
+          fire.oy,
+          fire.oz,
+          fire.dx,
+          fire.dy,
+          fire.dz,
+          fire.dmg,
+        );
+        // damage player if close hit path is handled by projectiles vs body
+      }
     }
   }
 
@@ -5924,6 +6072,11 @@ export class VoxelEngine {
     this.scene_ = scene;
     this.undoStack = [];
     this.redoStack = [];
+  }
+
+  /** Map / world display name (drives ocean polish + enemy flotilla heuristics). */
+  setWorldDisplayName(name: string) {
+    this.worldDisplayName = name || "";
   }
 
   /** Replace the scene and rebuild the world (import / load). */
@@ -9885,6 +10038,9 @@ export class VoxelEngine {
       if (this.held("sink")) this.dismountBoat();
       else this.updateBoat(dt, now);
       this.updateCannons(dt);
+      this.updateEnemyWatercraft(dt, now);
+      this.cannonVfx?.update(dt);
+      this.oceanPolish?.update(dt);
       this.tickWorkbenchJobs(now);
       return;
     }
@@ -10161,6 +10317,9 @@ export class VoxelEngine {
     this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateCannons(dt);
+    this.updateEnemyWatercraft(dt, now);
+    this.cannonVfx?.update(dt);
+    this.oceanPolish?.update(dt);
     this.updateBoltDrops(dt);
     this.updateBlockItemDrops(dt);
     this.updateMagic(dt);
@@ -10377,13 +10536,8 @@ export class VoxelEngine {
     if (entry.cd > 0) return;
     entry.cd = CANNON_CD;
     entry.recoilT = 0.28;
-    if (!this.projGeo) this.projGeo = new THREE.SphereGeometry(0.16, 8, 8);
-    const ballMat = new THREE.MeshStandardMaterial({
-      color: 0x2a2a30,
-      metalness: 0.7,
-      roughness: 0.45,
-    });
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), ballMat);
+    this.ensureCannonVfx();
+    const mesh = createCannonballMesh();
     const muzzle = new THREE.Vector3();
     entry.holder.getWorldPosition(muzzle);
     muzzle.y += 0.55;
@@ -10401,14 +10555,14 @@ export class VoxelEngine {
       dir.normalize();
     }
     mesh.position.copy(muzzle).addScaledVector(dir, 0.9);
-    mesh.renderOrder = 998;
     this.scene.add(mesh);
+    this.cannonVfx?.spawnMuzzle(mesh.position.clone());
     this.projectiles.push({
       mesh,
       vel: dir.multiplyScalar(CANNON_PROJ_SPEED),
       life: 3.2,
       dmg: CANNON_DMG,
-      kind: "bolt",
+      kind: "cannon",
       aoe: 2.4,
     });
     this.wakeFoes(muzzle.x, muzzle.z, 22);
@@ -10424,6 +10578,36 @@ export class VoxelEngine {
         dz: dir.z,
       });
     this.updatePrompt();
+  }
+
+  private ensureCannonVfx(): void {
+    if (!this.cannonVfx) this.cannonVfx = new CannonVfxSystem(this.scene);
+  }
+
+  /** Spawn a cannonball from world origin+dir (player or enemy craft). */
+  private spawnCannonProjectile(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    dmg: number,
+  ): void {
+    this.ensureCannonVfx();
+    const mesh = createCannonballMesh();
+    const dir = new THREE.Vector3(dx, dy, dz).normalize();
+    mesh.position.set(ox, oy, oz);
+    this.scene.add(mesh);
+    this.cannonVfx?.spawnMuzzle(mesh.position.clone());
+    this.projectiles.push({
+      mesh,
+      vel: dir.multiplyScalar(CANNON_PROJ_SPEED),
+      life: 3.2,
+      dmg,
+      kind: "cannon",
+      aoe: 2.2,
+    });
   }
 
   private updateCannons(dt: number) {
@@ -10641,11 +10825,12 @@ export class VoxelEngine {
     const boat = this.mountedBoat;
     if (!boat) return;
     const key = String(boat.userData?.propKey ?? "");
-    const tier = getRaftTier(key);
-    const turn = tier?.turnRate ?? 1.4;
-    const accel = tier?.accel ?? 6;
-    const maxSpd = tier?.maxSpeed ?? 6;
-    const sitY = tier?.sitY ?? 0.55;
+    // shipCatalog bridge: raft tier × fleet class speed
+    const stats = resolveWatercraftStats(key);
+    const turn = stats.turnRate;
+    const accel = stats.accel;
+    const maxSpd = stats.maxSpeed;
+    const sitY = stats.sitY;
     if (this.held("moveLeft")) this.boatHeading += turn * dt;
     if (this.held("moveRight")) this.boatHeading -= turn * dt;
     if (this.held("moveForward")) this.boatSpeed += accel * dt;
@@ -10723,6 +10908,9 @@ export class VoxelEngine {
     this.updateConsume(dt);
     this.updateTraps(dt);
     this.updateCannons(dt);
+    this.updateEnemyWatercraft(dt, now);
+    this.cannonVfx?.update(dt);
+    this.oceanPolish?.update(dt);
     this.updateBoltDrops(dt);
     this.updateBlockItemDrops(dt);
     this.updateMagic(dt);
@@ -13891,6 +14079,11 @@ export class VoxelEngine {
           p.mesh.quaternion.setFromUnitVectors(UP_AXIS, next);
         }
       }
+      // cannonballs: mild gravity + smoke trail
+      if (p.kind === "cannon") {
+        p.vel.y -= 6.5 * dt;
+        this.cannonVfx?.maybeTrail(p.mesh.position, dt);
+      }
       p.mesh.position.addScaledVector(p.vel, dt);
       p.life -= dt;
       let hit = false;
@@ -13972,9 +14165,48 @@ export class VoxelEngine {
       if (!hit) {
         const px = Math.round(p.mesh.position.x);
         const pz = Math.round(p.mesh.position.z);
-        if (p.mesh.position.y <= this.surfaceY(px, pz) + 0.1) hit = true;
-        else if (this.solidAtCell(px, Math.round(p.mesh.position.y), pz))
+        // water hit for cannonballs
+        if (
+          p.kind === "cannon" &&
+          p.mesh.position.y <= this.waterLevel + 0.15 &&
+          this.surfaceY(px, pz) < this.waterLevel
+        ) {
           hit = true;
+          this.cannonVfx?.spawnSplash(p.mesh.position, this.waterLevel);
+        } else if (p.mesh.position.y <= this.surfaceY(px, pz) + 0.1) {
+          hit = true;
+          if (p.kind === "cannon") this.cannonVfx?.spawnImpact(p.mesh.position);
+        } else if (this.solidAtCell(px, Math.round(p.mesh.position.y), pz)) {
+          hit = true;
+          if (p.kind === "cannon") this.cannonVfx?.spawnImpact(p.mesh.position);
+        }
+        // cannon vs enemy watercraft hull
+        if (!hit && p.kind === "cannon") {
+          for (const eb of this.enemyBoats) {
+            if (eb.hp <= 0 || !eb.holder.visible) continue;
+            const dx = eb.holder.position.x - p.mesh.position.x;
+            const dy = eb.holder.position.y + 0.6 - p.mesh.position.y;
+            const dz = eb.holder.position.z - p.mesh.position.z;
+            if (dx * dx + dy * dy + dz * dz < 2.8 * 2.8) {
+              hit = true;
+              const sunk = damageEnemyBoat(eb, p.dmg);
+              this.cannonVfx?.spawnImpact(p.mesh.position);
+              if (sunk) this.onPrompt?.("Enemy craft sunk!");
+              break;
+            }
+          }
+        }
+        // enemy cannonballs can hit the player / mounted craft
+        if (!hit && p.kind === "cannon" && this.mode === "play" && !this.playDead) {
+          const dx = this.playPos.x - p.mesh.position.x;
+          const dy = this.playPos.y + 1.0 - p.mesh.position.y;
+          const dz = this.playPos.z - p.mesh.position.z;
+          if (dx * dx + dy * dy + dz * dz < 1.6 * 1.6) {
+            hit = true;
+            this.damagePlayer(p.dmg);
+            this.cannonVfx?.spawnImpact(p.mesh.position);
+          }
+        }
       }
       if (hit || p.life <= 0) {
         if (hit && p.kind === "fire") {
@@ -13985,6 +14217,9 @@ export class VoxelEngine {
           // direct-hit-only throwables just spend themselves on impact
           if (p.aoe && p.aoe > 0)
             this.explodeSpell(p.mesh.position, p.dmg, p.aoe, "bomb");
+        } else if (hit && p.kind === "cannon") {
+          if (p.aoe && p.aoe > 0)
+            this.explodeSpell(p.mesh.position, p.dmg * 0.45, p.aoe);
         } else if (hit && (p.kind === "bolt" || p.kind === "arrow")) {
           // a bolt/arrow that struck terrain or a foe can be recovered; one that
           // simply timed out mid-air (over water/lava/a void) is lost.
