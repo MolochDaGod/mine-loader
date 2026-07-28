@@ -72,6 +72,19 @@ cat:<slug>     e.g. cat:plasma-core-block
 
 Engine maps `cat:*` → Codex atlas tile. Terrain primitives stay bare ids (`stone`, `dirt`, …).
 
+### Minecraft clone patterns (fleet)
+
+Upstream tutorial clone: https://github.com/dgreenheck/minecraft-threejs-clone  
+
+| Concern | Module |
+|---------|--------|
+| Block / biome / FPS / flow map | `artifacts/voxelcraft/src/lib/mcClonePatterns.ts` |
+| Doc | `docs/FLEET_MINECRAFT_PATTERNS.md` |
+| FPS view-model + FOV | `VoxelEngine` + `MC_FP_VIEW` |
+| Craft (clone TODO) | `gridCraft.ts` + `recipes.ts` + `CraftingBench` |
+
+Production does **not** fork the clone SPA — patterns land in voxelcraft + Codex.
+
 ### Seed / chunk contract
 
 | Constant | Value |

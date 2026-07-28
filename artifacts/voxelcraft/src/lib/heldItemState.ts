@@ -94,18 +94,23 @@ export const PLACEABLE_BLOCK_TYPES: Record<string, string> = {
   grass: "grass",
   dirt: "dirt",
   stone: "stone",
+  cobblestone: "stone",
   sand: "sand",
   oak_log: "log",
   log: "log",
   pinelog: "pinelog",
   snow: "snow",
   deep: "deep",
+  cactus: "cactus",
   water_bucket: "water",
   lava_bucket: "lava",
   torch: "torch",
   brick: "brick",
   planks: "planks",
   glass: "glass",
+  // Codex ore nodes (place cat: when available; inventory material is for craft)
+  coal: "stone",
+  raw_iron: "stone",
 };
 
 /** True when this inventory id can be placed as a world block. */

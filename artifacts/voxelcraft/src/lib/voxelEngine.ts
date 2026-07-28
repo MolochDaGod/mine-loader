@@ -73,8 +73,10 @@ import type { FleetCharacter } from "./fleetCharacters";
 import {
   resolvePlayerAvatar,
   defaultHeldForStyle,
+  guestExplorerCharacter,
   type PlayerAvatarPlan,
 } from "./playerAvatarResolve";
+import { resolvePlayerLocomotion } from "./playerLocomotion";
 import { foeBrainFromLoadout, foeClipPack } from "./foeBrains";
 import {
   skillBySlot,
@@ -117,6 +119,7 @@ import {
   type TriggerObject,
   type Vec3,
 } from "./editorTypes";
+import { WorldPhysics, wantPhysicsDebug } from "./physics";
 import {
   resolveDungeon,
   dungeonColumn,
@@ -235,11 +238,14 @@ import {
   NOISE_REF,
   chunksAlong,
 } from "./chunkWorld";
+import { MC_FP_VIEW } from "./mcClonePatterns";
 
-/* ---- first-person play-mode player capsule ---- */
-const PLAYER_R = 0.3;
-const PLAYER_H = 1.7;
-const PLAYER_EYE = 1.5;
+/* ---- first-person play-mode player capsule ----
+ * Tuned from dgreenheck/minecraft-threejs-clone Player (height 1.75, r 0.5)
+ * + Grudge SI human yardstick — see mcClonePatterns.MC_FP_VIEW. */
+const PLAYER_R = MC_FP_VIEW.radiusM;
+const PLAYER_H = MC_FP_VIEW.heightM;
+const PLAYER_EYE = MC_FP_VIEW.heightM * 0.88;
 
 /* ---- souls-style melee combat tuning (Play mode) ---- */
 const STAMINA_MAX = 100;
@@ -256,11 +262,12 @@ const ATTACK_REACH = 3.0; // melee range (world units)
 // awareness) would aggro and strike the player UP THROUGH the floor from deep
 // below, draining health for no visible reason.
 const FOE_VERT_RANGE = 5;
-const MINE_REACH = 5.0; // how far a mining-tool swing can break a block
+const MINE_REACH = MC_FP_VIEW.blockReach; // MC clone ray=3; production dig reach
 const ATTACK_ARC = 0.45; // dot() threshold — how wide the swing cone is
 /* ---- third-person camera + ranged aiming (Play mode) ---- */
 const CAM_SHOULDER = 0.7; // lateral over-the-shoulder camera offset (third-person)
-const BASE_FOV = 58; // default play camera FOV
+const BASE_FOV = MC_FP_VIEW.fovThird; // third-person / default
+const FPS_FOV = MC_FP_VIEW.fov; // first-person (clone 70° → 72°)
 const ADS_FOV = 38; // zoomed FOV while aiming a ranged shot
 // Underground realm: the world extends below y=0 into a cave/lava/dungeon band.
 const WORLD_FLOOR = -52; // solid bedrock bottom (never carved away)
@@ -1604,6 +1611,13 @@ export class VoxelEngine {
   private authoredGroup: THREE.Group | null = null; // authored props + npcs
   private gizmoGroup: THREE.Group | null = null; // colliders / triggers / paths
   private selectionBox: THREE.Object3D | null = null;
+  /**
+   * Rapier world physics (authored cuboids + ground plane + debug helper).
+   * Locomotion still uses solidAtCell + AABB colliders; Rapier is world SSOT
+   * for sim / debug / future dynamic props.
+   */
+  private worldPhysics: WorldPhysics | null = null;
+  private worldPhysicsInit: Promise<void> | null = null;
 
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
@@ -2247,6 +2261,9 @@ export class VoxelEngine {
     this.gizmoGroup = new THREE.Group();
     this.gizmoGroup.visible = false;
     this.scene.add(this.gizmoGroup);
+
+    // Rapier world physics (async WASM) — authored colliders + helper wires
+    this.worldPhysicsInit = this.initWorldPhysics();
 
     this.attachControls();
     window.addEventListener("keydown", this.onKeyDown);
@@ -5866,6 +5883,9 @@ export class VoxelEngine {
     // Harvest debris (instanced + sphere colliders / ground substeps)
     this.updateHarvestDebris(dt);
 
+    // Rapier world step + RapierHelper (60Hz fixed)
+    this.worldPhysics?.update(dt);
+
     if (this.cfg.cloudSpeed > 0 && this.cloudGroup.children.length > 0) {
       const WORLD = CHUNK_SIZES[this.cfg.chunkIdx];
       this.cloudOffset += this.cfg.cloudSpeed * dt * 6;
@@ -7018,6 +7038,7 @@ export class VoxelEngine {
     };
     this.scene_.colliders.push(obj);
     this.buildGizmoFor(obj);
+    this.syncWorldPhysicsColliders();
     this.commitScene();
     this.selectObject(obj.id);
   }
@@ -7251,6 +7272,51 @@ export class VoxelEngine {
   private async applyScene() {
     this.rebuildGizmos();
     await this.respawnAuthored();
+    this.syncWorldPhysicsColliders();
+  }
+
+  private async initWorldPhysics(): Promise<void> {
+    try {
+      this.worldPhysics = await WorldPhysics.create({
+        gravity: -30,
+        groundY: 0,
+      });
+      const show =
+        wantPhysicsDebug() || this.mode === "editor";
+      this.worldPhysics.attachHelper(this.scene, show);
+      this.syncWorldPhysicsColliders();
+      console.log(
+        `[VoxelEngine] Rapier WorldPhysics ready (helper=${show ? "on" : "off"}; ?physicsDebug=1)`,
+      );
+    } catch (err) {
+      console.warn("[VoxelEngine] Rapier WorldPhysics failed", err);
+      this.worldPhysics = null;
+    }
+  }
+
+  private syncWorldPhysicsColliders(): void {
+    if (!this.worldPhysics || !this.scene_) return;
+    this.worldPhysics.syncAuthoredColliders(this.scene_.colliders);
+    // In editor always show helper wires for colliders
+    if (this.mode === "editor") {
+      this.worldPhysics.setHelperVisible(true);
+    } else {
+      this.worldPhysics.setHelperVisible(wantPhysicsDebug());
+    }
+  }
+
+  /** Public: toggle Rapier debug wires (also persists grudge_physics_debug) */
+  setPhysicsDebug(visible: boolean): void {
+    try {
+      localStorage.setItem("grudge_physics_debug", visible ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    this.worldPhysics?.setHelperVisible(visible);
+  }
+
+  getWorldPhysics(): WorldPhysics | null {
+    return this.worldPhysics;
   }
 
   private async respawnAuthored() {
@@ -7370,6 +7436,7 @@ export class VoxelEngine {
     if (this.selectedId === id) this.selectedId = null;
     if (this.activePathId === id) this.activePathId = null;
     this.rebuildGizmos();
+    this.syncWorldPhysicsColliders();
     void this.respawnAuthored();
     if (this.onSelect) this.onSelect(null);
     this.commitScene();
@@ -7433,6 +7500,9 @@ export class VoxelEngine {
     }
     this.mode = mode;
     if (this.gizmoGroup) this.gizmoGroup.visible = mode === "editor";
+    this.worldPhysics?.setHelperVisible(
+      mode === "editor" || wantPhysicsDebug(),
+    );
     this.refreshSelectionBox();
     if (this.onModeChange) this.onModeChange(mode);
   }
@@ -7504,11 +7574,13 @@ export class VoxelEngine {
   /**
    * Bind the active Builder / Foundry character (4-slot roster).
    * Rebuilds third-person avatar from grudge6 CDN or voxel TVS catalog.
+   * null / missing → default Explorer (box_hero + full loco/combat clips).
    */
   setFleetPlayer(ch: FleetCharacter | null | undefined) {
-    // null → guest Explorer (animated box_hero); never leave play body-less
-    this.fleetPlayer = ch ?? null;
-    this.avatarPlan = resolvePlayerAvatar(ch ?? null);
+    // Always materialize a playable identity — never leave play body-less
+    const resolved = ch ?? guestExplorerCharacter();
+    this.fleetPlayer = resolved;
+    this.avatarPlan = resolvePlayerAvatar(resolved);
     this.beamColor = beamColorForCharacter({
       classId: this.avatarPlan.classId,
       raceId: this.avatarPlan.raceId,
@@ -7517,6 +7589,24 @@ export class VoxelEngine {
     if (this.mode === "play") {
       this.clearPlayerAvatar();
       void this.buildPlayerAvatar();
+    }
+  }
+
+  /**
+   * Ensure fleet identity exists before avatar build / enterPlay.
+   * Guests and empty slots get default Explorer with full anim systems.
+   */
+  private ensurePlayIdentity(): void {
+    if (!this.fleetPlayer) {
+      this.fleetPlayer = guestExplorerCharacter();
+    }
+    if (!this.avatarPlan) {
+      this.avatarPlan = resolvePlayerAvatar(this.fleetPlayer);
+      this.beamColor = beamColorForCharacter({
+        classId: this.avatarPlan.classId,
+        raceId: this.avatarPlan.raceId,
+        role: this.avatarPlan.vfxRole,
+      });
     }
   }
 
@@ -7536,6 +7626,7 @@ export class VoxelEngine {
    */
   private async buildPlayerAvatar() {
     const token = ++this.playerToken;
+    this.ensurePlayIdentity();
     let plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
     this.avatarPlan = plan;
     if (!this.entityGroup) return;
@@ -7957,7 +8048,7 @@ export class VoxelEngine {
   }
 
   /** Drive the visible player avatar each play frame: follow the player position,
-   *  face the look direction, and pick a locomotion base (Idle/Walk/Run/Swim).
+   *  face the look/move direction, and drive locomotion via playerLocomotion SSOT.
    *  Attack/Hit/Death one-shots are fired from the combat methods.
    *  Position/facing always run — even when clips failed to load (static mesh). */
   private updatePlayerAvatar(dt: number) {
@@ -7977,7 +8068,7 @@ export class VoxelEngine {
     // direction so strafing/backpedaling no longer look like moonwalking. Turn
     // is smoothed so quick direction flips don't snap.
     let hx: number, hz: number;
-    if (this.lockTarget || this.adsActive || speed < 0.5) {
+    if (this.lockTarget || this.adsActive || this.focusStrafe || speed < 0.5) {
       hx = -Math.sin(this.playYaw);
       hz = -Math.cos(this.playYaw);
     } else {
@@ -7991,34 +8082,23 @@ export class VoxelEngine {
       Math.min(1, dt * 12),
     );
     if (anim) {
+      // One-shots (attack/jump/hit) own the mixer while busy; loco only fills base
       if (!anim.busy && !this.playDead) {
-        let nominal = 5; // clip's nominal ground speed (units/sec)
-        if (this.playInWater) {
-          anim.setBase(["Swim", "Walk", "Idle"]);
-          nominal = 4;
-        } else if (this.heldRanged) {
-          if (this.adsActive || this.lockTarget) {
-            anim.setBase(["BowAim", "RifleIdle", "Idle"]);
-            nominal = 5;
-          } else if (sp2 > 0.6) {
-            anim.setBase(["RifleRun", "Run", "Walk"]);
-            nominal = sp2 > 45 ? 9 : 5;
-          } else {
-            anim.setBase(["RifleIdle", "BowAim", "Idle"]);
-            nominal = 5;
-          }
-        } else if (sp2 > 45) {
-          anim.setBase(["Run", "SwordRun", "Walk"]);
-          nominal = 9;
-        } else if (sp2 > 0.6) {
-          anim.setBase(["Walk", "Run"]);
-          nominal = 5;
-        } else {
-          anim.setBase("Idle");
-        }
-        anim.setBaseTimeScale(
-          speed > 0.5 ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.8) : 1,
-        );
+        const loco = resolvePlayerLocomotion({
+          speed,
+          speedSq: sp2,
+          onGround: this.playOnGround,
+          inWater: this.playInWater,
+          dead: this.playDead,
+          dodging: this.playDodgeT > 0,
+          climbing: this.climbLatchT > 0,
+          velY: this.playVel.y,
+          aiming: !!(this.adsActive || this.lockTarget || this.focusStrafe),
+          ranged: !!this.heldRanged,
+          sprinting: this.held("sprint"),
+        });
+        anim.setBase(loco.baseClips);
+        anim.setBaseTimeScale(loco.timeScale);
       }
       anim.update(dt);
     }
@@ -9988,8 +10068,9 @@ export class VoxelEngine {
       this.camera.position.copy(eye);
       this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
     }
-    // ranged aim (ADS) zooms the FOV in/out smoothly
-    const targetFov = this.adsActive ? ADS_FOV : BASE_FOV;
+    // ranged aim (ADS) zooms; FPS uses wider FOV (MC clone ~70°) than third-person
+    const baseFov = this.camView === "first" ? FPS_FOV : BASE_FOV;
+    const targetFov = this.adsActive ? ADS_FOV : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 10);
       this.camera.updateProjectionMatrix();
@@ -10002,32 +10083,35 @@ export class VoxelEngine {
     // animate the first-person hand + tool view-model (lower-right of view):
     // equip dip on item change, walk bob, idle breathing sway, attack swing,
     // parry guard, and crossbow recoil all compose on the same heldHolder.
+    // Rest pose / FOV / swing amp from MC_FP_VIEW (minecraft-threejs-clone hybrid).
     if (this.heldHolder && this.camView === "first") {
       // equip dip: the hand drops out of view and rises with the new item
       if (this.heldEquipT > 0)
         this.heldEquipT = Math.max(0, this.heldEquipT - dt);
       const equip =
         this.heldEquipT > 0 ? this.heldEquipT / EQUIP_DUR : 0; // 1->0
-      // rest pose
-      const baseRX = THREE.MathUtils.degToRad(8);
-      const baseRY = THREE.MathUtils.degToRad(-28);
-      const baseRZ = THREE.MathUtils.degToRad(28);
-      const baseX = 0.32;
-      const baseY = -0.28;
-      const baseZ = -0.6;
+      // rest pose — MC clone tool.container + combat readability
+      const baseRX = MC_FP_VIEW.restRotation.x;
+      const baseRY = MC_FP_VIEW.restRotation.y;
+      const baseRZ = MC_FP_VIEW.restRotation.z;
+      const baseX = MC_FP_VIEW.restPosition.x;
+      const baseY = MC_FP_VIEW.restPosition.y;
+      const baseZ = MC_FP_VIEW.restPosition.z;
+      const swingAmp = MC_FP_VIEW.swingAmp;
+      const bobAmp = MC_FP_VIEW.bobAmp;
       if (this.playAttackT > 0) {
-        // overhead chop: 0->1 progress drives a quick down-and-up arc
+        // overhead chop: 0->1 progress drives a quick down-and-up arc (clone sin swing)
         const prog = 1 - this.playAttackT / ATTACK_DUR;
         const swing = Math.sin(Math.min(1, prog) * Math.PI); // 0..1..0
         this.heldHolder.rotation.set(
-          baseRX + swing * 1.5,
-          baseRY - swing * 0.5,
+          baseRX + swing * swingAmp,
+          baseRY - swing * 0.55,
           baseRZ,
         );
         this.heldHolder.position.set(
-          baseX - swing * 0.18,
-          baseY + swing * 0.1 - equip * 0.45,
-          baseZ,
+          baseX - swing * 0.2,
+          baseY + swing * 0.12 - equip * 0.45,
+          baseZ + swing * 0.04,
         );
       } else {
         // parry raises the guard; otherwise idle/walk bob + breathing sway
@@ -10037,8 +10121,8 @@ export class VoxelEngine {
         const moving = guard === 0 && this.playOnGround && sp2 > 0.5;
         // walk bob accelerates with speed; idle uses a slow breathing clock
         this.heldBob += dt * (moving ? 9 : 2.2);
-        const bobY = moving ? Math.sin(this.heldBob) * 0.015 : 0;
-        const bobX = moving ? Math.cos(this.heldBob * 0.5) * 0.01 : 0;
+        const bobY = moving ? Math.sin(this.heldBob) * bobAmp : 0;
+        const bobX = moving ? Math.cos(this.heldBob * 0.5) * (bobAmp * 0.65) : 0;
         // gentle idle breathing when standing still and not guarding
         const idle = !moving && guard === 0 ? 1 : 0;
         const breatheY = idle ? Math.sin(this.heldBob) * 0.006 : 0;
@@ -10864,6 +10948,8 @@ export class VoxelEngine {
 
   /** Avatar + foes + allies after enterPlay (async authored combat bodies). */
   private async bootstrapPlayCombat() {
+    // Selected 4-slot hero or default Explorer — always a wired controller body
+    this.ensurePlayIdentity();
     await this.buildPlayerAvatar();
     // Default held weapon from style when React hasn't equipped yet
     if (!this.heldKey && this.avatarPlan) {
@@ -15463,6 +15549,8 @@ export class VoxelEngine {
 
   dispose() {
     this.disposed = true;
+    this.worldPhysics?.dispose(this.scene);
+    this.worldPhysics = null;
     this.disposeGrassField();
     cancelAnimationFrame(this.rafId);
     this.canvas.removeEventListener("webglcontextlost", this.onWebGLContextLost);

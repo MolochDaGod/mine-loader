@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useGame } from "@/hooks/useGame";
 import { useModelIcon } from "@/lib/modelIcon";
 import type { InventoryItem } from "@/lib/gameTypes";
-import { RPG3, RPG_RES, type PlayHudMode } from "@/lib/rpgGameUi";
+import { RPG1, RPG3, RPG_RES, type PlayHudMode } from "@/lib/rpgGameUi";
 import {
   HARVEST_ABILITY_META,
   classSkillSlots,
@@ -19,6 +19,14 @@ import {
   guestExplorerCharacter,
   GUEST_EXPLORER_ID,
 } from "@/lib/fleetCharacters";
+import {
+  formatItemInfo,
+  formatSkillInfo,
+  hotbarBind,
+  skillBind,
+  type ItemInfo,
+} from "@/lib/itemInfo";
+import { HudTip } from "@/components/ui/HudTip";
 import "./play-hud.css";
 
 function SlotFace({
@@ -27,47 +35,70 @@ function SlotFace({
   active,
   index,
   onClick,
-  title,
+  tip,
+  bind,
   className = "",
+  placement = "top",
 }: {
   item?: InventoryItem;
   frame: string;
   active?: boolean;
   index?: number;
   onClick?: () => void;
-  title?: string;
+  /** Rich tip; defaults from item */
+  tip?: ItemInfo;
+  /** Extra keybind badge (e.g. F / R) */
+  bind?: string;
   className?: string;
+  placement?: "top" | "bottom" | "left" | "right";
 }) {
   const live = item && isRealItem(item) ? item : undefined;
   const icon = useModelIcon(live?.model);
+  const info =
+    tip ??
+    formatItemInfo(live, {
+      slotLabel: typeof index === "number" ? `Slot ${index + 1}` : "Empty",
+      bind: bind ?? (typeof index === "number" ? hotbarBind(index) : undefined),
+    });
+  const keyBadge =
+    bind ?? (typeof index === "number" && index < 9 ? hotbarBind(index) : undefined);
+
   return (
-    <button
-      type="button"
-      title={title ?? live?.name}
-      onClick={onClick}
-      className={`ph-slot ${active ? "ph-slot--active" : ""} ${className}`}
-      style={{ backgroundImage: `url(${frame})` }}
-    >
-      {typeof index === "number" && (
-        <span className="ph-slot__idx">{index + 1}</span>
-      )}
-      {live &&
-        (icon ? (
-          <img src={icon} alt="" className="icon" draggable={false} />
-        ) : (
-          <span className="emoji">{live.emoji}</span>
-        ))}
-      {live && live.count > 1 && (
-        <span className="ph-slot__count">{live.count}</span>
-      )}
-    </button>
+    <HudTip info={info} placement={placement}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={`ph-slot ${active ? "ph-slot--active" : ""} ${className}`}
+        style={{ backgroundImage: `url(${frame})` }}
+        aria-label={info.title}
+      >
+        {typeof index === "number" && index < 9 && !bind && (
+          <span className="ph-slot__idx">{index + 1}</span>
+        )}
+        {keyBadge && typeof index !== "number" && (
+          <span className="ph-slot__bind">{keyBadge}</span>
+        )}
+        {bind && typeof index === "number" && (
+          <span className="ph-slot__bind">{bind}</span>
+        )}
+        {live &&
+          (icon ? (
+            <img src={icon} alt="" className="icon" draggable={false} />
+          ) : (
+            <span className="emoji">{live.emoji}</span>
+          ))}
+        {live && live.count > 1 && (
+          <span className="ph-slot__count">{live.count}</span>
+        )}
+      </button>
+    </HudTip>
   );
 }
 
 /**
  * Production play HUD from craftpix-896711 part_3.psd:
  * - harvest/build: MOBA rack (avatar, 6 tools, gold, professions) + skill cluster
- * - combat: 12-slot AB3 bar, XP under, HP/mana wings, class L + consumables R
+ * - combat: unit frame, 12-slot AB3 bar, XP under, HP/mana wings, class L + pots R
  */
 export function PlayModeHud({
   combat,
@@ -93,7 +124,6 @@ export function PlayModeHud({
     if (combat?.hudMode && combat.hudMode !== hudMode) {
       setHudMode(combat.hudMode);
     }
-    // Only react to engine snapshot; local toggle still drives setMode
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [combat?.hudMode]);
 
@@ -105,7 +135,6 @@ export function PlayModeHud({
   const tools = useMemo(() => harvestToolRack(inventory), [inventory]);
   const pots = useMemo(() => consumableSlots(inventory, 3), [inventory]);
   const gold = useMemo(() => goldAmount(inventory), [inventory]);
-  // Profession ranks live in Main Panel (I) — not on the harvest HUD plate.
   const combatSlots = useMemo(() => combatBarSlots(inventory), [inventory]);
   const classSlots = useMemo(() => classSkillSlots(inventory), [inventory]);
   const equipTool = inventory[heldSlot];
@@ -138,11 +167,14 @@ export function PlayModeHud({
 
   const equipToolFromRack = (it: InventoryItem) => {
     if (!isRealItem(it)) return;
-    // Prefer an existing hotbar index for this tool; else slot 0 via inventory swap
     const idx = inventory.findIndex((x) => x.id === it.id);
     if (idx >= 0 && idx < 9) setHeldSlot(idx);
     else setHeldSlot(0);
   };
+
+  const raceClass = [avatarPlan.raceId, avatarPlan.classId]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="ph-root">
@@ -159,30 +191,66 @@ export function PlayModeHud({
           type="button"
           className={hudMode === "combat" ? "active" : ""}
           onClick={() => setMode("combat")}
-          title="RMB: aim / ADS · combat skills"
+          title="RMB: aim / ADS · combat skills 1–5 · F class · R ult"
         >
           Combat
         </button>
       </div>
 
+      {/* Shared unit frame — player identity + HP (all play modes) */}
+      <div className="ph-unit-frame" title={`${hero.name} · Lv ${player.level}`}>
+        <div
+          className="ph-unit-frame__art"
+          style={{ backgroundImage: `url(${RPG1.ufFrame})` }}
+        >
+          <div
+            className="ph-unit-frame__avatar"
+            style={{ backgroundImage: `url(${RPG1.ufAvatar})` }}
+          >
+            {avatarPlan.pipeline === "box_hero" ? "🧭" : "⚔️"}
+          </div>
+          <div className="ph-unit-frame__meta">
+            <div className="ph-unit-frame__name">{hero.name || player.name}</div>
+            <div className="ph-unit-frame__sub">
+              Lv {player.level}
+              {raceClass ? ` · ${raceClass}` : ""}
+            </div>
+            <div className="ph-unit-frame__bar">
+              <div
+                className="ph-unit-frame__bar-fill"
+                style={{
+                  width: `${hpPct}%`,
+                  backgroundImage: `url(${RPG1.ufFillGreen})`,
+                  backgroundColor: "#3a8",
+                }}
+              />
+              <div className="ph-unit-frame__bar-label">
+                {Math.round(player.health)}/{player.maxHealth}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {hudMode === "harvest" ? (
         <>
-          {/* LEFT: action bar — large equipped tool + abilities + pots + HP/STA
-              (swapped: was right; tool sits in oversized first slot) */}
           <div className="ph-harvest-bar">
             <div
               className="ph-harvest-bar__frame"
               style={{ backgroundImage: `url(${RPG3.mabFrame})` }}
             >
               <div className="ph-harvest-bar__skills">
-                {/* Equipped tool — larger slot aligned to art frame */}
                 <SlotFace
                   item={equipTool}
                   frame={RPG3.mabSlot}
                   active
-                  index={0}
+                  index={heldSlot < 9 ? heldSlot : 0}
                   className="ph-slot--tool"
-                  title={equipTool?.name ?? "Equipped tool (large slot)"}
+                  tip={formatItemInfo(equipTool, {
+                    slotLabel: "Equipped tool",
+                    bind: hotbarBind(heldSlot),
+                  })}
+                  placement="top"
                 />
                 {HARVEST_ABILITY_META.map((a, i) => {
                   const isAuto = a.id === "ability_auto";
@@ -192,7 +260,23 @@ export function PlayModeHud({
                       frame={RPG3.mabSlot}
                       index={i + 1}
                       active={isAuto && autoHarvest}
-                      title={`${a.name}: ${a.blurb}`}
+                      tip={{
+                        title: a.name,
+                        lines: [
+                          { text: a.blurb, tone: "muted" },
+                          ...(isAuto
+                            ? [
+                                {
+                                  text: autoHarvest ? "On" : "Off",
+                                  tone: autoHarvest
+                                    ? ("good" as const)
+                                    : ("muted" as const),
+                                },
+                              ]
+                            : []),
+                        ],
+                        plain: `${a.name}\n${a.blurb}`,
+                      }}
                       onClick={() => {
                         if (isAuto) setAutoHarvest((v) => !v);
                       }}
@@ -213,7 +297,7 @@ export function PlayModeHud({
                     item={c}
                     frame={RPG3.ab2SlotSm}
                     className="ph-slot--sm"
-                    title={isRealItem(c) ? c.name : "Consumable"}
+                    tip={formatItemInfo(c, { slotLabel: "Consumable" })}
                   />
                 ))}
               </div>
@@ -248,7 +332,6 @@ export function PlayModeHud({
             </div>
           </div>
 
-          {/* RIGHT: avatar + 6 tool rack + gold (professions moved to Main Panel · I) */}
           <div className="ph-harvest-rack">
             <div
               className="ph-harvest-rack__frame"
@@ -281,9 +364,10 @@ export function PlayModeHud({
                     frame={RPG3.mabSlot}
                     active={isRealItem(t) && equipTool?.id === t.id}
                     onClick={() => equipToolFromRack(t)}
-                    title={
-                      isRealItem(t) ? t.name : `Tool slot ${i + 1}`
-                    }
+                    tip={formatItemInfo(t, {
+                      slotLabel: `Tool ${i + 1}`,
+                    })}
+                    placement="left"
                   />
                 ))}
               </div>
@@ -292,8 +376,10 @@ export function PlayModeHud({
                 <span>{gold}</span>
               </div>
               <div className="ph-harvest-rack__profs ph-harvest-rack__profs--hint">
-                <span title="Open with I">
-                  <em style={{ fontStyle: "normal", opacity: 0.75 }}>Mine · Wood · Farm · Build</em>
+                <span title="Open Main Panel (I)">
+                  <em style={{ fontStyle: "normal", opacity: 0.75 }}>
+                    Mine · Wood · Farm · Build
+                  </em>
                   <b>I panel</b>
                 </span>
               </div>
@@ -302,39 +388,64 @@ export function PlayModeHud({
         </>
       ) : (
         <>
-          {/* Top-left class skills */}
-          <div className="ph-combat-top-left" title="Class / weapon skills">
-            {classSlots.map((s, i) => (
-              <SlotFace
-                key={`cls${i}`}
-                item={s}
-                frame={RPG3.ab3Slot}
-                onClick={() => {
-                  if (!isRealItem(s)) return;
-                  const idx = inventory.findIndex((x) => x.id === s.id);
-                  if (idx >= 0 && idx < 9) setHeldSlot(idx);
-                }}
-              />
-            ))}
+          <div className="ph-combat-top-left">
+            <span className="ph-strip-label">Class · F / R</span>
+            {classSlots.map((s, i) => {
+              const skill = skillKit.find(
+                (k) =>
+                  (i === 0 && k.slot === "class") ||
+                  (i === 1 && k.slot === "ultimate"),
+              );
+              const bind = i === 0 ? "F" : i === 1 ? "R" : undefined;
+              const tip = skill
+                ? formatSkillInfo(skill, { bind: skillBind(skill.slot) })
+                : formatItemInfo(s, { slotLabel: "Class skill", bind });
+              return (
+                <SlotFace
+                  key={`cls${i}`}
+                  item={
+                    isRealItem(s)
+                      ? s
+                      : skill
+                        ? {
+                            id: skill.id,
+                            name: skill.name,
+                            emoji: skill.emoji,
+                            count: 1,
+                          }
+                        : s
+                  }
+                  frame={RPG3.ab3Slot}
+                  bind={bind}
+                  tip={tip}
+                  onClick={() => {
+                    if (!isRealItem(s)) return;
+                    const idx = inventory.findIndex((x) => x.id === s.id);
+                    if (idx >= 0 && idx < 9) setHeldSlot(idx);
+                  }}
+                />
+              );
+            })}
           </div>
 
-          {/* Top-right consumables + gold */}
           <div className="ph-combat-top-right">
+            <span className="ph-strip-label" style={{ left: "auto", right: "0.5rem" }}>
+              Use · Gold
+            </span>
             {pots.map((c, i) => (
               <SlotFace
                 key={`cp${i}`}
                 item={c}
                 frame={RPG3.ab2SlotSm}
-                title={isRealItem(c) ? c.name : "Use / swap item"}
+                tip={formatItemInfo(c, { slotLabel: "Use item" })}
               />
             ))}
-            <div className="gold">
+            <div className="gold" title="Gold">
               <img src={RPG_RES.coin || RPG3.coin} alt="" />
               {gold}
             </div>
           </div>
 
-          {/* Bottom AB3: 12 slots, HP/MP wings, XP */}
           <div className="ph-combat-bar">
             <div
               className="ph-combat-bar__frame"
@@ -358,7 +469,12 @@ export function PlayModeHud({
               />
               <div
                 className="ph-combat-bar__stat-label"
-                style={{ left: "28.5%", width: "16.5%", top: "10%", height: "42%" }}
+                style={{
+                  left: "29%",
+                  width: "16%",
+                  top: "10%",
+                  height: "40%",
+                }}
               >
                 <span>{Math.round(player.health)}</span>
                 <span style={{ fontSize: 8, opacity: 0.85 }}>
@@ -368,11 +484,11 @@ export function PlayModeHud({
               <div
                 className="ph-combat-bar__stat-label"
                 style={{
-                  right: "28.5%",
+                  right: "29%",
                   left: "auto",
-                  width: "16.5%",
+                  width: "16%",
                   top: "10%",
-                  height: "42%",
+                  height: "40%",
                 }}
               >
                 <span>{Math.round(mana)}</span>
@@ -383,7 +499,6 @@ export function PlayModeHud({
 
               <div className="ph-combat-bar__slots">
                 {combatSlots.map((s, i) => {
-                  // Overlay skill kit emoji on empty first-5 combat slots
                   const skill = i < 5 ? skillKit[i] : null;
                   const face =
                     isRealItem(s)
@@ -396,6 +511,14 @@ export function PlayModeHud({
                             count: 1,
                           }
                         : s;
+                  const tip = skill
+                    ? formatSkillInfo(skill, {
+                        bind: skillBind(skill.slot),
+                      })
+                    : formatItemInfo(s, {
+                        slotLabel: i < 9 ? `Hotbar ${i + 1}` : "Utility",
+                        bind: i < 9 ? hotbarBind(i) : undefined,
+                      });
                   return (
                     <SlotFace
                       key={`cb${i}`}
@@ -404,13 +527,8 @@ export function PlayModeHud({
                       index={i < 9 ? i : undefined}
                       active={i === heldSlot}
                       className={i >= 9 ? "ph-slot--wing" : ""}
-                      title={
-                        skill
-                          ? `${skill.name}: ${skill.blurb}`
-                          : isRealItem(s)
-                            ? s.name
-                            : undefined
-                      }
+                      tip={tip}
+                      placement="top"
                       onClick={() => {
                         if (i < 9) setHeldSlot(i);
                       }}

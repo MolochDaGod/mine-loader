@@ -501,13 +501,21 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     (username: string, guest: boolean, initialWorld?: WorldFile) => {
+      // Guests always play as default Explorer (full mesh + loco + combat clips)
+      if (guest) {
+        setSelectedCharacterId("guest_explorer");
+      }
       const acct: AccountState = {
         username,
         guest,
         saveKey: username.toLowerCase(),
+        characterId: guest
+          ? "guest_explorer"
+          : getSelectedCharacterId() || undefined,
       };
       saveAccount(acct);
       setAccount(acct);
+      setFleetCharacters([]);
       const existing = loadSaveByKey(saveIdOf(acct));
       const next = existing ?? newGameSave(username);
       next.player.name = username;

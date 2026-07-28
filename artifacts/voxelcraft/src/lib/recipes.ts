@@ -100,6 +100,51 @@ function crossbowRecipe(): Recipe {
   };
 }
 
+/** minecraft-threejs-clone ore loop → book recipes (smelt / fuel lore). */
+function resourceLoopRecipes(): Recipe[] {
+  return [
+    {
+      id: "craft_smelt_raw_iron",
+      category: "tool",
+      output: {
+        id: "iron_ingot",
+        name: "Iron Ingot",
+        emoji: "⚙️",
+        count: 1,
+        kind: "material",
+      },
+      ingredients: [ing("raw_iron", 1), ing("coal", 1)],
+      blurb: "Smelt raw iron with coal (clone ore → metal).",
+    },
+    {
+      id: "craft_torch_coal",
+      category: "tool",
+      output: {
+        id: "torch",
+        name: "Torch",
+        emoji: "🔦",
+        count: 4,
+        kind: "material",
+      },
+      ingredients: [ing("coal", 1), ing("stick", 1)],
+      blurb: "Coal + stick · 4 torches",
+    },
+    {
+      id: "craft_planks_from_log",
+      category: "tool",
+      output: {
+        id: "planks",
+        name: "Planks",
+        emoji: "🪵",
+        count: 4,
+        kind: "material",
+      },
+      ingredients: [ing("oak_log", 1)],
+      blurb: "One log → four planks",
+    },
+  ];
+}
+
 function weaponRecipes(): Recipe[] {
   const out: Recipe[] = [crossbowRecipe()];
   for (const type of WEAPON_TYPES) {
@@ -480,6 +525,7 @@ export const RECIPES: Recipe[] = [
   ...armorRecipes(),
   ...trapRecipes(),
   ...toolRecipes(),
+  ...resourceLoopRecipes(),
 ];
 
 /** Recipes for a single bench category. */

@@ -642,12 +642,27 @@ export default function Game() {
     }
   };
 
+  /** Selected 4-slot hero or default Explorer → engine play body + loco mixer. */
+  const pushPlayCharacter = () => {
+    const eng = canvasRef.current?.engine;
+    if (!eng?.setFleetPlayer) return;
+    const active = pickActiveCharacter(
+      fleetCharacters ?? [],
+      account?.characterId,
+      account?.username || "Explorer",
+    );
+    eng.setFleetPlayer(active ?? guestExplorerCharacter(account?.username));
+  };
+
   const switchMode = (next: EngineMode) => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
     // entering Play heals to full at the player's current max health; resync the
     // health-mirror ref so the first combat snapshot isn't skipped by a stale value
     if (next === "play") {
+      // Bind selected / default Explorer *before* enterPlay so bootstrap
+      // never races an empty fleetPlayer (all #/play game modes).
+      pushPlayCharacter();
       eng.setCombatMaxHealth(player.maxHealth);
       lastHealthRef.current = player.maxHealth;
       // draw the crossbow/bow from the player's real bolt+arrow stock; the
@@ -741,14 +756,8 @@ export default function Game() {
   // Fleet 4-slot / guest Explorer → third-person avatar + beam palette.
   // Always push a character (never null) so play/maps/boss/rooms spawn a body.
   useEffect(() => {
-    const eng = canvasRef.current?.engine;
-    if (!eng) return;
-    const active = pickActiveCharacter(
-      fleetCharacters ?? [],
-      account?.characterId,
-      account?.username || "Explorer",
-    );
-    eng.setFleetPlayer?.(active ?? guestExplorerCharacter(account?.username));
+    pushPlayCharacter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, fleetCharacters, account?.characterId, account?.username]);
 
   // A crafted trap was placed in the world — consume one from the inventory.
@@ -801,6 +810,8 @@ export default function Game() {
         }
         eng.setTimeOfDay(file.world.tod);
         if (opts?.enterPlay && eng.mode !== "play") {
+          // Selected explorer (or default) before combat bootstrap
+          pushPlayCharacter();
           eng.setMode("play");
         }
       })
@@ -1095,6 +1106,9 @@ export default function Game() {
         }
         onReady={() => {
           setLoading(false);
+          // Seed selected / default Explorer as soon as the engine exists so
+          // the first Play entry (any map/boss/room) already has identity.
+          pushPlayCharacter();
           // Auto-join the world chosen in the lobby (public or a private/friend
           // world) once the local engine is ready — the server welcome then
           // adopts the authoritative world on top. Guests have no currentWorld.

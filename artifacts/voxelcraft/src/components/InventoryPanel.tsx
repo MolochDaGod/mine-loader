@@ -14,25 +14,35 @@ import {
 import { useModelIcon } from "@/lib/modelIcon";
 import type { InventoryItem } from "@/lib/gameTypes";
 import { MmoButton, MmoSlot, MmoTheme } from "@/components/mmo/MmoChrome";
+import { formatItemInfo, formatRecipeNeed, hotbarBind } from "@/lib/itemInfo";
+import { GameIcon } from "@/components/GameIcon";
 import "@/components/mmo/mmo-ui.css";
+import "@/components/play/play-hud.css";
 
 function Slot({
   item,
   active,
   onClick,
+  index,
 }: {
   item?: InventoryItem;
   active?: boolean;
   onClick?: () => void;
+  index?: number;
 }) {
   const live = item && !isEmptySlot(item) ? item : undefined;
   const icon = useModelIcon(live?.model);
+  const tip = formatItemInfo(live, {
+    slotLabel: typeof index === "number" ? `Hotbar ${index + 1}` : "Bag",
+    bind: typeof index === "number" ? hotbarBind(index) : undefined,
+  });
   return (
     <MmoSlot
       inventory
       active={active}
       count={live?.count}
-      title={live?.name}
+      title={tip.plain}
+      index={index}
       onClick={onClick}
     >
       {live &&
@@ -40,13 +50,60 @@ function Slot({
           <img
             src={icon}
             alt=""
-            className="h-[75%] w-[75%] object-contain"
+            className="h-[75%] w-[75%] object-contain drop-shadow"
             draggable={false}
           />
         ) : (
-          <span className="text-xl leading-none">{live.emoji}</span>
+          <span className="text-xl leading-none drop-shadow">{live.emoji}</span>
         ))}
     </MmoSlot>
+  );
+}
+
+/** Selected-item inspect strip under backpack / hotbar. */
+function ItemInspect({ item }: { item?: InventoryItem }) {
+  if (!item || isEmptySlot(item)) {
+    return (
+      <div className="rounded-md border border-amber-900/30 bg-black/30 px-2.5 py-2 font-mono text-[10px] text-muted-foreground">
+        Select a bag or hotbar item for stats, damage, and use hints.
+      </div>
+    );
+  }
+  const info = formatItemInfo(item);
+  return (
+    <div className="rounded-md border border-amber-700/40 bg-gradient-to-b from-amber-950/40 to-black/40 px-2.5 py-2">
+      <div className="flex items-start gap-2">
+        <span className="text-2xl leading-none drop-shadow">{item.emoji}</span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-xs font-black text-amber-100">
+            {info.title}
+          </div>
+          <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px]">
+            {info.lines.map((l, i) => (
+              <span
+                key={i}
+                className={
+                  l.tone === "good"
+                    ? "text-emerald-300"
+                    : l.tone === "bad"
+                      ? "text-red-300"
+                      : l.tone === "warn"
+                        ? "text-amber-300"
+                        : "text-muted-foreground"
+                }
+              >
+                {l.label ? `${l.label} ${l.text}` : l.text}
+              </span>
+            ))}
+          </div>
+        </div>
+        {item.count > 1 && (
+          <span className="font-mono text-xs font-black tabular-nums text-amber-200/80">
+            ×{item.count}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -114,6 +171,7 @@ export function InventoryPanel() {
 
   // Brief "+N ➳" flash after a successful craft for satisfying feedback.
   const [flash, setFlash] = useState(0);
+  const [inspect, setInspect] = useState<InventoryItem | undefined>(undefined);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -199,10 +257,16 @@ export function InventoryPanel() {
         </p>
       </section>
 
-      {/* Crafting bench */}
+      {/* Crafting bench — bolt recipe (full grid/book → forge E) */}
       <section>
-        <h3 className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-amber-200/80">
-          <span>⚒️</span> Crafting
+        <h3 className="mb-2 flex items-center justify-between font-mono text-xs font-bold uppercase tracking-wider text-amber-200/80">
+          <span className="flex items-center gap-1.5">
+            <GameIcon name="build" size={14} fallback="⚒️" />
+            Quick craft
+          </span>
+          <span className="text-[9px] font-bold normal-case tracking-normal text-muted-foreground">
+            Full book · forge E
+          </span>
         </h3>
         <div className="relative overflow-hidden rounded-md border border-amber-900/40 bg-black/40 p-3 shadow-inner">
           {/* success flash */}
@@ -217,27 +281,35 @@ export function InventoryPanel() {
 
           <div className="flex items-center justify-center gap-2">
             <div className="flex items-center gap-1.5">
-              {BOLT_RECIPE.map((r, i) => (
-                <div key={r.id} className="flex items-center gap-1.5">
-                  {i > 0 && (
-                    <span className="font-mono text-sm font-black text-muted-foreground">
-                      +
-                    </span>
-                  )}
-                  <Ingredient
-                    emoji={r.emoji}
-                    name={r.name}
-                    need={r.count}
-                    have={countItem(inventory, r.id)}
-                  />
-                </div>
-              ))}
+              {BOLT_RECIPE.map((r, i) => {
+                const have = countItem(inventory, r.id);
+                const tip = formatRecipeNeed(r.name, have, r.count);
+                return (
+                  <div key={r.id} className="flex items-center gap-1.5">
+                    {i > 0 && (
+                      <span className="font-mono text-sm font-black text-muted-foreground">
+                        +
+                      </span>
+                    )}
+                    <Ingredient
+                      emoji={r.emoji}
+                      name={r.name}
+                      need={r.count}
+                      have={have}
+                    />
+                    <span className="sr-only">{tip.plain}</span>
+                  </div>
+                );
+              })}
             </div>
 
             <span className="px-0.5 font-mono text-lg font-black text-accent">→</span>
 
             {/* output */}
-            <div className="flex flex-col items-center gap-0.5 rounded-md border-2 border-accent/50 bg-accent/10 px-2 py-1.5">
+            <div
+              className="flex flex-col items-center gap-0.5 rounded-md border-2 border-accent/50 bg-accent/10 px-2 py-1.5"
+              title={`Crossbow bolts ×${BOLT_CRAFT_YIELD}`}
+            >
               <span className="text-2xl leading-none">➳</span>
               <span className="font-mono text-[10px] font-black tabular-nums text-accent">
                 ×{BOLT_CRAFT_YIELD}
@@ -285,14 +357,28 @@ export function InventoryPanel() {
         </div>
       </section>
 
+      {/* Inspect — stats for last clicked bag/hotbar item */}
+      <section>
+        <h3 className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <GameIcon name="inventory" size={12} fallback="📦" />
+          Item info
+        </h3>
+        <ItemInspect item={inspect ?? inventory[heldSlot]} />
+      </section>
+
       {/* Backpack */}
       <section>
-        <h3 className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground">
+        <h3 className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <GameIcon name="loot" size={14} fallback="🎒" />
           Backpack
         </h3>
-        <div className="grid grid-cols-9 gap-1">
+        <div className="grid grid-cols-9 gap-1.5">
           {rest.map((item) => (
-            <Slot key={item.id} item={item} />
+            <Slot
+              key={item.id}
+              item={item}
+              onClick={() => setInspect(item)}
+            />
           ))}
           {Array.from({ length: emptyMain }).map((_, i) => (
             <Slot key={`e${i}`} />
@@ -302,16 +388,21 @@ export function InventoryPanel() {
 
       {/* Hotbar */}
       <section>
-        <h3 className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-accent">
-          Hotbar
+        <h3 className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-accent">
+          <GameIcon name="action-bar" size={14} fallback="⌨️" />
+          Hotbar · 1–9
         </h3>
-        <div className="grid grid-cols-9 gap-1">
+        <div className="grid grid-cols-9 gap-1.5">
           {hotbar.map((item, i) => (
             <Slot
               key={`hb${i}`}
               item={item}
+              index={i}
               active={i === heldSlot}
-              onClick={() => setHeldSlot(i)}
+              onClick={() => {
+                setHeldSlot(i);
+                if (item && !isEmptySlot(item)) setInspect(item);
+              }}
             />
           ))}
         </div>

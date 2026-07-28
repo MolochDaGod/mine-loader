@@ -323,6 +323,12 @@ export const MATERIALS: Record<string, { name: string; emoji: string }> = {
   torch: { name: "Torch", emoji: "🔦" },
   planks: { name: "Planks", emoji: "🪵" },
   glass: { name: "Glass", emoji: "⬜" },
+  // minecraft-threejs-clone resource loop → Codex materials
+  coal: { name: "Coal", emoji: "⬛" },
+  raw_iron: { name: "Raw Iron", emoji: "🟧" },
+  cactus: { name: "Cactus", emoji: "🌵" },
+  snow: { name: "Snow", emoji: "❄️" },
+  cobblestone: { name: "Cobblestone", emoji: "🪨" },
 };
 
 /** Build a material InventoryItem stack (kind "material"). */
@@ -565,22 +571,36 @@ export interface BlockDrop {
 export const BLOCK_DROPS: Record<string, BlockDrop[]> = {
   // Soft terrain — shovel harvest returns the block itself for re-place.
   dirt: [{ id: "dirt", chance: 1, min: 1, max: 1 }],
-  grass: [{ id: "dirt", chance: 1, min: 1, max: 1 }],
-  snow: [{ id: "dirt", chance: 0.85, min: 1, max: 1 }],
-  stone: [{ id: "stone", chance: 1, min: 1, max: 1 }],
+  grass: [
+    { id: "dirt", chance: 1, min: 1, max: 1 },
+    { id: "grass_block", chance: 0.12, min: 1, max: 1 },
+  ],
+  snow: [
+    { id: "snow", chance: 0.9, min: 1, max: 1 },
+    { id: "dirt", chance: 0.35, min: 1, max: 1 },
+  ],
+  // Surface stone + rare ores (clone WorldChunk resource noise)
+  stone: [
+    { id: "cobblestone", chance: 1, min: 1, max: 1 },
+    { id: "coal", chance: 0.1, min: 1, max: 2 },
+    { id: "raw_iron", chance: 0.05, min: 1, max: 1 },
+  ],
   deep: [
     { id: "stone", chance: 1, min: 1, max: 1 },
-    { id: "iron_ingot", chance: 0.22, min: 1, max: 2 },
+    { id: "coal", chance: 0.28, min: 1, max: 3 },
+    { id: "raw_iron", chance: 0.2, min: 1, max: 2 },
+    { id: "iron_ingot", chance: 0.06, min: 1, max: 1 },
     { id: "gold_ingot", chance: 0.08, min: 1, max: 1 },
     { id: "diamond", chance: 0.03, min: 1, max: 1 },
   ],
   log: [{ id: "oak_log", chance: 1, min: 1, max: 2 }],
   pinelog: [{ id: "oak_log", chance: 1, min: 1, max: 2 }],
   sand: [{ id: "sand", chance: 1, min: 1, max: 1 }],
+  cactus: [{ id: "cactus", chance: 1, min: 1, max: 2 }],
   // Decorative / player-placed
   torch: [{ id: "torch", chance: 1, min: 1, max: 1 }],
   brick: [{ id: "stone", chance: 1, min: 1, max: 1 }],
-  planks: [{ id: "oak_log", chance: 1, min: 1, max: 1 }],
+  planks: [{ id: "planks", chance: 1, min: 1, max: 1 }],
   glass: [], // breaks
 };
 

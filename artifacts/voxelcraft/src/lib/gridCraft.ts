@@ -70,6 +70,9 @@ const FLINT = "flint";
 const FEATHER = "feather";
 const STRING = "string";
 const LEATHER = "leather";
+const COAL = "coal";
+const RAW_IRON = "raw_iron";
+const COBBLE = "cobblestone";
 const _ = null;
 
 /* ---------- the catalog ---------- */
@@ -83,10 +86,44 @@ export const GRID_RECIPES: GridRecipe[] = [
     hint: "Two logs, stacked.",
   },
   {
+    id: "planks",
+    output: matOut("planks", 4),
+    pattern: [[LOG]],
+    hint: "One log → four planks (MC-style).",
+  },
+  {
     id: "torches",
     output: { id: "torch", name: "Torch", emoji: "🔦", count: 4, kind: "material" },
     pattern: [[FLINT], [STK]],
     hint: "A spark over a handle lights the dark.",
+  },
+  {
+    id: "torches_coal",
+    output: { id: "torch", name: "Torch", emoji: "🔦", count: 4, kind: "material" },
+    pattern: [[COAL], [STK]],
+    hint: "Coal on a stick (clone resource loop).",
+  },
+  {
+    id: "smelt_iron_grid",
+    output: matOut(IRON, 1),
+    pattern: [[RAW_IRON], [COAL]],
+    hint: "Raw iron over coal — forge heat in the grid.",
+  },
+  {
+    id: "furnace_stone",
+    output: {
+      id: "furnace",
+      name: "Stone Furnace",
+      emoji: "🔥",
+      count: 1,
+      kind: "material",
+    },
+    pattern: [
+      [COBBLE, COBBLE, COBBLE],
+      [COBBLE, _, COBBLE],
+      [COBBLE, COBBLE, COBBLE],
+    ],
+    hint: "Ring of cobble for a furnace (craft stations).",
   },
   {
     id: "bolts",
