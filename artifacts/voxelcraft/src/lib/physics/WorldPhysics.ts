@@ -11,6 +11,7 @@
  *   - Impulse joints (doors, wheels, ragdolls, ropes) via jointPresets
  *   - Scene queries (rays, shape casts, points, filters) via sceneQueryPresets
  *   - Advanced collision: EventQueue, contact/intersection graphs, physics hooks
+ *   - Serialization: takeSnapshot / restoreSnapshot (+ fleet envelope)
  *
  * Docs:
  *   https://rapier.rs/docs/user_guides/javascript/rigid_bodies
@@ -19,6 +20,7 @@
  *   https://rapier.rs/docs/user_guides/javascript/joint_constraints
  *   https://rapier.rs/docs/user_guides/javascript/scene_queries
  *   https://rapier.rs/docs/user_guides/javascript/advanced_collision_detection_js
+ *   https://rapier.rs/docs/user_guides/javascript/serialization
  *   https://rapier.rs/docs/user_guides/javascript/character_controller
  *   https://rapier.rs/docs/user_guides/javascript/common_mistakes
  *   https://rapier.rs/docs/user_guides/javascript/determinism
@@ -69,6 +71,11 @@ import {
   type SceneQueryFilter,
 } from "./sceneQueryPresets";
 import { type PhysicsHooksLike } from "./advancedCollisionPresets";
+import {
+  packFleetSnapshot,
+  type FleetPhysicsSnapshotMeta,
+  type FleetPhysicsSnapshotV1,
+} from "./serializationPresets";
 
 /** Result of a fleet ray cast (first hit). */
 export type RayHitResult = {
@@ -1234,6 +1241,79 @@ export class WorldPhysics {
       { role: "ground_probe", maxToi: fromY + 50 },
     );
     return hit ? hit.point.y : null;
+  }
+
+  // ── Serialization (https://rapier.rs/docs/user_guides/javascript/serialization)
+
+  /**
+   * Binary snapshot of the complete Rapier world (`world.takeSnapshot()`).
+   * Save to disk/network; restore with restoreSnapshot.
+   * Does NOT include Three.js, CCT handles, or fleet id maps.
+   */
+  takeSnapshot(): Uint8Array {
+    return this.world.takeSnapshot();
+  }
+
+  /**
+   * Fleet envelope: Rapier bytes + meta (nextDyn, gravity, tags).
+   * Use fleetSnapshotToJson for JSON/base64 saves.
+   */
+  takeFleetSnapshot(
+    meta?: FleetPhysicsSnapshotMeta,
+  ): FleetPhysicsSnapshotV1 {
+    return packFleetSnapshot(this.takeSnapshot(), {
+      nextDyn: this.nextDyn,
+      gravityY: this.world.gravity?.y ?? PHYSICS_GRAVITY_Y,
+      fixedDt: this.fixedStep,
+      ...meta,
+    });
+  }
+
+  /**
+   * Replace this.world with World.restoreSnapshot(data).
+   *
+   * HARD:
+   * - Same Rapier version as when snapshot was taken
+   * - Old world is free()'d
+   * - Clears authored / player CCT / joint maps (handles invalid)
+   * - EventQueue listeners kept; re-create CCT + syncAuthoredColliders after
+   * - PhysicsHooks kept and re-used on next step
+   */
+  restoreSnapshot(data: Uint8Array): void {
+    const restored = RAPIER.World.restoreSnapshot(data);
+    const old = this.world;
+
+    // Dispose CCT on the *old* world before free (handles still valid)
+    for (const id of [...this.players.keys()]) {
+      try {
+        this.removePlayerController(id);
+      } catch {
+        this.players.delete(id);
+      }
+    }
+    // Joint / authored maps only hold handles into old world — drop without
+    // removeJoint (would call into old world after we swap; free cleans WASM).
+    this.authored.clear();
+    this.joints.clear();
+    this.groundBody = null;
+
+    this.world = restored;
+    try {
+      old.free();
+    } catch {
+      // already freed / wasm edge
+    }
+  }
+
+  /**
+   * Restore from fleet envelope (binary rapier field).
+   * Applies nextDyn from meta when present.
+   */
+  restoreFleetSnapshot(snap: FleetPhysicsSnapshotV1): void {
+    this.restoreSnapshot(snap.rapier);
+    if (snap.meta?.nextDyn != null) {
+      this.nextDyn = snap.meta.nextDyn;
+    }
   }
 
   /**

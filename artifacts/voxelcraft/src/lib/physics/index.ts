@@ -115,3 +115,21 @@ export {
   type CollisionEventKind,
   type PhysicsHooksLike,
 } from "./advancedCollisionPresets";
+export {
+  SNAPSHOT_PRESETS,
+  SNAPSHOT_USE,
+  SNAPSHOT_INCLUDES,
+  SNAPSHOT_EXCLUDES,
+  SERIALIZATION_RULES,
+  FLEET_SNAPSHOT_VERSION,
+  SnapshotRingBuffer,
+  packFleetSnapshot,
+  fleetSnapshotToJson,
+  fleetSnapshotFromJson,
+  bytesToBase64,
+  base64ToBytes,
+  type FleetSnapshotRole,
+  type FleetPhysicsSnapshotV1,
+  type FleetPhysicsSnapshotJsonV1,
+  type FleetPhysicsSnapshotMeta,
+} from "./serializationPresets";
