@@ -10,6 +10,7 @@
  *   - Collider materials / sensors / groups via colliderPresets
  *   - Impulse joints (doors, wheels, ragdolls, ropes) via jointPresets
  *   - Scene queries (rays, shape casts, points, filters) via sceneQueryPresets
+ *   - Advanced collision: EventQueue, contact/intersection graphs, physics hooks
  *
  * Docs:
  *   https://rapier.rs/docs/user_guides/javascript/rigid_bodies
@@ -17,6 +18,7 @@
  *   https://rapier.rs/docs/user_guides/javascript/joints
  *   https://rapier.rs/docs/user_guides/javascript/joint_constraints
  *   https://rapier.rs/docs/user_guides/javascript/scene_queries
+ *   https://rapier.rs/docs/user_guides/javascript/advanced_collision_detection_js
  *   https://rapier.rs/docs/user_guides/javascript/character_controller
  *   https://rapier.rs/docs/user_guides/javascript/common_mistakes
  *   https://rapier.rs/docs/user_guides/javascript/determinism
@@ -66,6 +68,7 @@ import {
   type FleetSceneQueryRole,
   type SceneQueryFilter,
 } from "./sceneQueryPresets";
+import { type PhysicsHooksLike } from "./advancedCollisionPresets";
 
 /** Result of a fleet ray cast (first hit). */
 export type RayHitResult = {
@@ -80,6 +83,27 @@ export type SceneQueryOpts = SceneQueryFilter & {
   solid?: boolean;
   maxToi?: number;
 };
+
+/** Collision enter/exit from EventQueue.drainCollisionEvents. */
+export type CollisionEvent = {
+  handle1: number;
+  handle2: number;
+  /** true = started intersecting, false = stopped */
+  started: boolean;
+};
+
+/** Contact force event snapshot (copy out of TempContactForceEvent). */
+export type ContactForceEvent = {
+  handle1: number;
+  handle2: number;
+  totalForce: THREE.Vector3;
+  totalForceMagnitude: number;
+  maxForceDirection: THREE.Vector3;
+  maxForceMagnitude: number;
+};
+
+export type CollisionEventListener = (e: CollisionEvent) => void;
+export type ContactForceEventListener = (e: ContactForceEvent) => void;
 
 /** Rapier ActiveEvents / ActiveCollisionTypes bits used by material apply. */
 function rapierColliderBits() {
@@ -101,6 +125,11 @@ export interface WorldPhysicsConfig {
   gravity?: number;
   /** Infinite ground plane at this Y (default 0). Null = no plane. */
   groundY?: number | null;
+  /**
+   * Create EventQueue immediately (autoDrain=true).
+   * Also auto-created when onCollision / onContactForce is first used.
+   */
+  enableEventQueue?: boolean;
 }
 
 type AuthoredBody = {
@@ -122,6 +151,14 @@ export class WorldPhysics {
   private players = new Map<string, PlayerControllerHandle>();
   /** Impulse joints (doors, wheels, ropes…) — create order for determinism. */
   private joints = new Map<string, TrackedJoint>();
+  /**
+   * Event queue for collision / contact-force events.
+   * autoDrain=true (required — see advanced_collision_detection_js).
+   */
+  private eventQueue: RAPIER.EventQueue | null = null;
+  private physicsHooks: RAPIER.PhysicsHooks | null = null;
+  private collisionListeners: CollisionEventListener[] = [];
+  private contactForceListeners: ContactForceEventListener[] = [];
 
   private constructor(world: RAPIER.World) {
     this.world = world;
@@ -136,7 +173,180 @@ export class WorldPhysics {
     if (config.groundY !== null) {
       phys.setGroundPlane(config.groundY ?? 0);
     }
+    if (config.enableEventQueue) {
+      phys.ensureEventQueue();
+    }
     return phys;
+  }
+
+  // ── Advanced collision (events / graphs / hooks) ───────────────────────
+
+  /**
+   * Ensure EventQueue exists (autoDrain=true).
+   * Call free via dispose().
+   */
+  ensureEventQueue(): RAPIER.EventQueue {
+    if (!this.eventQueue) {
+      this.eventQueue = new RAPIER.EventQueue(true);
+    }
+    return this.eventQueue;
+  }
+
+  /**
+   * Subscribe to collision enter/exit. Auto-enables EventQueue.
+   * Colliders need ActiveEvents.COLLISION_EVENTS on ≥1 of the pair
+   * (sensor presets already set this via applyColliderMaterial).
+   * @returns unsubscribe
+   */
+  onCollision(listener: CollisionEventListener): () => void {
+    this.ensureEventQueue();
+    this.collisionListeners.push(listener);
+    return () => {
+      this.collisionListeners = this.collisionListeners.filter((l) => l !== listener);
+    };
+  }
+
+  /**
+   * Subscribe to contact force events (after solver).
+   * Enable CONTACT_FORCE_EVENTS + threshold on colliders via enableContactForceEvents.
+   * @returns unsubscribe
+   */
+  onContactForce(listener: ContactForceEventListener): () => void {
+    this.ensureEventQueue();
+    this.contactForceListeners.push(listener);
+    return () => {
+      this.contactForceListeners = this.contactForceListeners.filter(
+        (l) => l !== listener,
+      );
+    };
+  }
+
+  /**
+   * Enable COLLISION_EVENTS on a collider (sensor enter/exit, solid first contact).
+   * Merges with existing active events bits.
+   */
+  enableCollisionEvents(collider: RAPIER.Collider): void {
+    const cur = collider.activeEvents?.() ?? 0;
+    collider.setActiveEvents(
+      (cur | RAPIER.ActiveEvents.COLLISION_EVENTS) as RAPIER.ActiveEvents,
+    );
+  }
+
+  /**
+   * Enable CONTACT_FORCE_EVENTS + magnitude threshold on a collider.
+   * @param threshold Sum of contact force magnitudes required to fire (fleet units).
+   */
+  enableContactForceEvents(collider: RAPIER.Collider, threshold = 50): void {
+    const cur = collider.activeEvents?.() ?? 0;
+    collider.setActiveEvents(
+      (cur |
+        RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS |
+        RAPIER.ActiveEvents.COLLISION_EVENTS) as RAPIER.ActiveEvents,
+    );
+    collider.setContactForceEventThreshold(threshold);
+  }
+
+  /**
+   * Enable FILTER_CONTACT_PAIRS ActiveHooks so PhysicsHooks.filterContactPair runs.
+   */
+  enableContactPairFilter(collider: RAPIER.Collider): void {
+    const cur = collider.activeHooks?.() ?? 0;
+    collider.setActiveHooks(
+      (cur | RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS) as RAPIER.ActiveHooks,
+    );
+  }
+
+  /**
+   * Enable FILTER_INTERSECTION_PAIRS for sensor pair filtering hooks.
+   */
+  enableIntersectionPairFilter(collider: RAPIER.Collider): void {
+    const cur = collider.activeHooks?.() ?? 0;
+    collider.setActiveHooks(
+      (cur | RAPIER.ActiveHooks.FILTER_INTERSECTION_PAIRS) as RAPIER.ActiveHooks,
+    );
+  }
+
+  /**
+   * Install PhysicsHooks for custom contact / intersection filtering.
+   * Prefer groups first; hooks when groups are not flexible enough.
+   * Passed to world.step each fixed tick when EventQueue is active.
+   */
+  setPhysicsHooks(hooks: RAPIER.PhysicsHooks | PhysicsHooksLike | null): void {
+    this.physicsHooks = hooks as RAPIER.PhysicsHooks | null;
+    if (hooks) this.ensureEventQueue();
+  }
+
+  /** Contact graph: each solid potentially in contact with `collider`. */
+  forEachContactPair(
+    collider: RAPIER.Collider,
+    fn: (other: RAPIER.Collider) => void,
+  ): void {
+    this.world.contactPairsWith(collider, fn);
+  }
+
+  /**
+   * Contact manifolds between two solids (geometric + solver contacts).
+   * Geometric in local-space; solver contacts world-space.
+   */
+  forEachContactManifold(
+    collider1: RAPIER.Collider,
+    collider2: RAPIER.Collider,
+    fn: (manifold: RAPIER.TempContactManifold, flipped: boolean) => void,
+  ): void {
+    this.world.contactPair(collider1, collider2, fn);
+  }
+
+  /** Intersection graph: colliders intersecting a sensor (or paired with one). */
+  forEachIntersectionPair(
+    collider: RAPIER.Collider,
+    fn: (other: RAPIER.Collider) => void,
+  ): void {
+    this.world.intersectionPairsWith(collider, fn);
+  }
+
+  /** True if pair intersects and ≥1 is a sensor. */
+  isIntersecting(a: RAPIER.Collider, b: RAPIER.Collider): boolean {
+    return this.world.intersectionPair(a, b);
+  }
+
+  private drainEvents(): void {
+    const q = this.eventQueue;
+    if (!q) return;
+    if (this.collisionListeners.length > 0) {
+      q.drainCollisionEvents((handle1, handle2, started) => {
+        const e: CollisionEvent = { handle1, handle2, started };
+        for (const l of this.collisionListeners) l(e);
+      });
+    } else {
+      // Still drain if autoDrain false path — with autoDrain true buffer is cleared next step
+      q.drainCollisionEvents(() => {});
+    }
+    if (this.contactForceListeners.length > 0) {
+      q.drainContactForceEvents((event) => {
+        const tf = event.totalForce();
+        const md = event.maxForceDirection();
+        const e: ContactForceEvent = {
+          handle1: event.collider1(),
+          handle2: event.collider2(),
+          totalForce: new THREE.Vector3(tf.x, tf.y, tf.z),
+          totalForceMagnitude: event.totalForceMagnitude(),
+          maxForceDirection: new THREE.Vector3(md.x, md.y, md.z),
+          maxForceMagnitude: event.maxForceMagnitude(),
+        };
+        for (const l of this.contactForceListeners) l(e);
+      });
+    } else {
+      q.drainContactForceEvents(() => {});
+    }
+  }
+
+  private stepWorld(): void {
+    if (this.eventQueue) {
+      this.world.step(this.eventQueue, this.physicsHooks ?? undefined);
+      this.drainEvents();
+    } else {
+      this.world.step();
+    }
   }
 
   /** Attach debug helper to a Three.js scene */
@@ -1029,13 +1239,14 @@ export class WorldPhysics {
   /**
    * Fixed-step world advance (1/60).
    * Determinism: always the same step size; do not use variable frame dt alone.
+   * When EventQueue is enabled, steps with queue + optional PhysicsHooks and drains events.
    */
   update(dt: number): void {
     this.accumulated += dt;
     // Cap spiral-of-death if tab was backgrounded
     let guard = 0;
     while (this.accumulated >= this.fixedStep && guard++ < 8) {
-      this.world.step();
+      this.stepWorld();
       this.accumulated -= this.fixedStep;
     }
     if (this.accumulated > this.fixedStep * 2) {
@@ -1077,6 +1288,13 @@ export class WorldPhysics {
     if (this.groundBody) {
       this.world.removeRigidBody(this.groundBody);
       this.groundBody = null;
+    }
+    this.collisionListeners = [];
+    this.contactForceListeners = [];
+    this.physicsHooks = null;
+    if (this.eventQueue) {
+      this.eventQueue.free();
+      this.eventQueue = null;
     }
     this.world.free();
   }

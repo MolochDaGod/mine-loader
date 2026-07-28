@@ -2,7 +2,7 @@
 
 **Official:** https://rapier.rs/docs/user_guides/javascript/scene_queries
 
-Also: [colliders](./RAPIER_COLLIDERS.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [rigid-bodies](./RAPIER_RIGID_BODIES.md) · [world physics](./RAPIER_WORLD_PHYSICS.md)
+Also: [colliders](./RAPIER_COLLIDERS.md) · [advanced collision](./RAPIER_ADVANCED_COLLISION.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [rigid-bodies](./RAPIER_RIGID_BODIES.md) · [world physics](./RAPIER_WORLD_PHYSICS.md)
 
 ## Code
 

@@ -3,6 +3,10 @@ export {
   type WorldPhysicsConfig,
   type RayHitResult,
   type SceneQueryOpts,
+  type CollisionEvent,
+  type ContactForceEvent,
+  type CollisionEventListener,
+  type ContactForceEventListener,
 } from "./WorldPhysics";
 export { RapierHelper, wantPhysicsDebug } from "./RapierHelper";
 export {
@@ -92,3 +96,22 @@ export {
   type SceneQueryFilter,
   type SceneQueryFilterPreset,
 } from "./sceneQueryPresets";
+export {
+  ACTIVE_EVENTS,
+  ACTIVE_HOOKS,
+  SOLVER_FLAGS,
+  COLLISION_EVENT_PRESETS,
+  COLLISION_EVENT_USE,
+  COLLISION_EVENT_KINDS,
+  COLLISION_PIPELINE,
+  CONTACT_VS_INTERSECTION,
+  EVENT_QUEUE_POLICY,
+  ADVANCED_COLLISION_RULES,
+  activeEventsForRole,
+  activeHooksForRole,
+  createBodyPairSkipContactHooks,
+  createIntersectionFilterHooks,
+  type FleetCollisionEventRole,
+  type CollisionEventKind,
+  type PhysicsHooksLike,
+} from "./advancedCollisionPresets";

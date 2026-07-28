@@ -2,7 +2,7 @@
 
 **Official:** https://rapier.rs/docs/user_guides/javascript/colliders
 
-Also: [rigid-bodies](./RAPIER_RIGID_BODIES.md) · [joints](./RAPIER_JOINTS.md) · [scene queries](./RAPIER_SCENE_QUERIES.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [world physics](./RAPIER_WORLD_PHYSICS.md) · [common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes)
+Also: [rigid-bodies](./RAPIER_RIGID_BODIES.md) · [joints](./RAPIER_JOINTS.md) · [scene queries](./RAPIER_SCENE_QUERIES.md) · [advanced collision](./RAPIER_ADVANCED_COLLISION.md) · [character controller](./RAPIER_CHARACTER_CONTROLLER.md) · [world physics](./RAPIER_WORLD_PHYSICS.md) · [common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes)
 
 ## Code
 
