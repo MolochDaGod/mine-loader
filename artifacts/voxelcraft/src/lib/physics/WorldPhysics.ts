@@ -7,8 +7,11 @@
  *   - Kinematic Character Controller (Rapier CCT) for players
  *   - Optional ground plane under spawn
  *   - RapierHelper debug wires (editor / ?physicsDebug=1)
+ *   - Collider materials / sensors / groups via colliderPresets
  *
  * Docs:
+ *   https://rapier.rs/docs/user_guides/javascript/rigid_bodies
+ *   https://rapier.rs/docs/user_guides/javascript/colliders
  *   https://rapier.rs/docs/user_guides/javascript/character_controller
  *   https://rapier.rs/docs/user_guides/javascript/common_mistakes
  *   https://rapier.rs/docs/user_guides/javascript/determinism
@@ -34,6 +37,24 @@ import {
   type PlayerControllerHandle,
   type MovePlayerResult,
 } from "./RapierCharacterController";
+import {
+  RIGID_BODY_PRESETS,
+  type FleetRigidBodyRole,
+} from "./rigidBodyPresets";
+import {
+  applyColliderMaterial,
+  type FleetColliderRole,
+} from "./colliderPresets";
+
+/** Rapier ActiveEvents / ActiveCollisionTypes bits used by material apply. */
+function rapierColliderBits() {
+  return {
+    collisionEvents: RAPIER.ActiveEvents.COLLISION_EVENTS,
+    kinematicFixed:
+      RAPIER.ActiveCollisionTypes.DEFAULT |
+      RAPIER.ActiveCollisionTypes.KINEMATIC_FIXED,
+  };
+}
 
 export interface WorldPhysicsConfig {
   gravity?: number;
@@ -98,13 +119,15 @@ export class WorldPhysics {
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(0, y, 0),
     );
-    // Thin cuboid as ground slab
-    this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(halfExtent, 0.25, halfExtent)
-        .setFriction(1.0)
-        .setRestitution(0),
-      body,
+    // Thin cuboid as ground slab — fleet ground material + collision groups
+    const desc = applyColliderMaterial(
+      RAPIER.ColliderDesc.cuboid(halfExtent, 0.25, halfExtent),
+      "ground",
+      rapierColliderBits(),
     );
+    // Slightly grippier than default ground for spawn pad
+    desc.setFriction(1.0);
+    this.world.createCollider(desc, body);
     this.groundBody = body;
   }
 
@@ -126,23 +149,22 @@ export class WorldPhysics {
       const hy = Math.max(0.05, c.size.y / 2);
       const hz = Math.max(0.05, c.size.z / 2);
       const existing = this.authored.get(c.id);
+      const makeDesc = () =>
+        applyColliderMaterial(
+          RAPIER.ColliderDesc.cuboid(hx, hy, hz),
+          "wall",
+          rapierColliderBits(),
+        );
       if (existing) {
         existing.rigidBody.setTranslation({ x: c.pos.x, y: c.pos.y, z: c.pos.z }, true);
         // Rebuild collider if size changed (simple always-rebuild path)
         this.world.removeCollider(existing.collider, true);
-        const col = this.world.createCollider(
-          RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.8).setRestitution(0),
-          existing.rigidBody,
-        );
-        existing.collider = col;
+        existing.collider = this.world.createCollider(makeDesc(), existing.rigidBody);
       } else {
         const rb = this.world.createRigidBody(
           RAPIER.RigidBodyDesc.fixed().setTranslation(c.pos.x, c.pos.y, c.pos.z),
         );
-        const col = this.world.createCollider(
-          RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.8).setRestitution(0),
-          rb,
-        );
+        const col = this.world.createCollider(makeDesc(), rb);
         this.authored.set(c.id, { id: c.id, rigidBody: rb, collider: col });
       }
     }
@@ -151,33 +173,178 @@ export class WorldPhysics {
   /**
    * Dynamic ball (debris / thrown) — returns body id.
    * MUST setDensity > 0 (common mistake: zero mass → forces ignored).
+   * Use role dynamic_projectile for CCD (fast cannonballs).
+   * Collider material: wood_prop | metal_projectile from rigid-body role.
    */
   addDynamicBall(
     radius: number,
     position: THREE.Vector3,
     velocity?: THREE.Vector3,
+    role: Extract<FleetRigidBodyRole, "dynamic_prop" | "dynamic_projectile"> = "dynamic_prop",
   ): string {
+    const p = RIGID_BODY_PRESETS[role];
+    const matRole: FleetColliderRole =
+      role === "dynamic_projectile" ? "metal_projectile" : "wood_prop";
     const id = `dyn_ball_${this.nextDyn++}`;
-    const rb = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic()
-        .setTranslation(position.x, position.y, position.z)
-        .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
-        .setLinearDamping(0.2),
-    );
-    // density 1.2 → non-zero mass so gravity / impulses work
+    const desc = RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(position.x, position.y, position.z)
+      .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
+      .setLinearDamping(p.linearDamping)
+      .setAngularDamping(p.angularDamping)
+      .setGravityScale(p.gravityScale)
+      .setCanSleep(p.canSleep)
+      .setCcdEnabled(p.ccd);
+    const rb = this.world.createRigidBody(desc);
     this.world.createCollider(
-      RAPIER.ColliderDesc.ball(radius)
-        .setFriction(0.5)
-        .setRestitution(0.25)
-        .setDensity(1.2),
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.ball(radius),
+        matRole,
+        rapierColliderBits(),
+      ),
       rb,
     );
     return id;
   }
 
   /**
+   * Fixed cuboid (static) — ground pads / props.
+   * Fixed bodies ignore forces and do not collide with other fixed by default.
+   */
+  addFixedCuboid(
+    halfExtents: THREE.Vector3,
+    position: THREE.Vector3,
+    material: Extract<FleetColliderRole, "ground" | "wall" | "ice" | "bouncy"> = "ground",
+  ): string {
+    const id = `fixed_${this.nextDyn++}`;
+    const rb = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(position.x, position.y, position.z),
+    );
+    this.world.createCollider(
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z),
+        material,
+        rapierColliderBits(),
+      ),
+      rb,
+    );
+    return id;
+  }
+
+  /**
+   * Sensor cuboid — intersection events only (no contact forces).
+   * Parent fixed body. Enable world event handlers for enter/exit gameplay.
+   * material: sensor_trigger (zones) | hitbox_sensor (damage).
+   */
+  addSensorCuboid(
+    halfExtents: THREE.Vector3,
+    position: THREE.Vector3,
+    material: Extract<FleetColliderRole, "sensor_trigger" | "hitbox_sensor"> = "sensor_trigger",
+  ): { id: string; collider: RAPIER.Collider; rigidBody: RAPIER.RigidBody } {
+    const id = `sensor_${this.nextDyn++}`;
+    const rb = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(position.x, position.y, position.z),
+    );
+    const collider = this.world.createCollider(
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z),
+        material,
+        rapierColliderBits(),
+      ),
+      rb,
+    );
+    return { id, collider, rigidBody: rb };
+  }
+
+  /**
+   * Sensor ball (loot pickup radius, AoE). Same rules as addSensorCuboid.
+   */
+  addSensorBall(
+    radius: number,
+    position: THREE.Vector3,
+    material: Extract<FleetColliderRole, "sensor_trigger" | "hitbox_sensor"> = "sensor_trigger",
+  ): { id: string; collider: RAPIER.Collider; rigidBody: RAPIER.RigidBody } {
+    const id = `sensor_ball_${this.nextDyn++}`;
+    const rb = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(position.x, position.y, position.z),
+    );
+    const collider = this.world.createCollider(
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.ball(radius),
+        material,
+        rapierColliderBits(),
+      ),
+      rb,
+    );
+    return { id, collider, rigidBody: rb };
+  }
+
+  /**
+   * Kinematic position-based platform (elevator / moving dock).
+   * Drive each step with setPlatformNextTranslation — do NOT setTranslation
+   * (teleport) or dynamics won't get realistic contact velocities.
+   */
+  addKinematicPlatform(
+    halfExtents: THREE.Vector3,
+    position: THREE.Vector3,
+  ): { id: string; rigidBody: RAPIER.RigidBody } {
+    const id = `kplat_${this.nextDyn++}`;
+    const rb = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
+        position.x,
+        position.y,
+        position.z,
+      ),
+    );
+    this.world.createCollider(
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z),
+        "platform",
+        rapierColliderBits(),
+      ),
+      rb,
+    );
+    return { id, rigidBody: rb };
+  }
+
+  /** Schedule next kinematic position (platforms). Applied on next world.step(). */
+  setPlatformNextTranslation(
+    rigidBody: RAPIER.RigidBody,
+    position: THREE.Vector3,
+  ): void {
+    rigidBody.setNextKinematicTranslation({
+      x: position.x,
+      y: position.y,
+      z: position.z,
+    });
+  }
+
+  /**
+   * Impulse on a dynamic body (wake-up true — user action).
+   * No-op if body missing or zero mass.
+   */
+  applyImpulse(
+    rigidBody: RAPIER.RigidBody,
+    impulse: THREE.Vector3,
+    point?: THREE.Vector3,
+  ): void {
+    if (point) {
+      rigidBody.applyImpulseAtPoint(
+        { x: impulse.x, y: impulse.y, z: impulse.z },
+        { x: point.x, y: point.y, z: point.z },
+        true,
+      );
+    } else {
+      rigidBody.applyImpulse(
+        { x: impulse.x, y: impulse.y, z: impulse.z },
+        true,
+      );
+    }
+  }
+
+  /**
    * Capsule for characters (kinematic position-based).
    * Prefer createPlayerController for full CCT (slopes/stairs/snap).
+   * Uses player_capsule material (friction 0, groups, kinematic-fixed types).
    */
   addKinematicCapsule(
     halfHeight: number,
@@ -192,10 +359,11 @@ export class WorldPhysics {
       ),
     );
     this.world.createCollider(
-      RAPIER.ColliderDesc.capsule(halfHeight, radius)
-        .setFriction(0)
-        .setRestitution(0)
-        .setDensity(1),
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.capsule(halfHeight, radius),
+        "player_capsule",
+        rapierColliderBits(),
+      ),
       rb,
     );
     return rb;
