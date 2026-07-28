@@ -9,12 +9,14 @@
  *   - RapierHelper debug wires (editor / ?physicsDebug=1)
  *   - Collider materials / sensors / groups via colliderPresets
  *   - Impulse joints (doors, wheels, ragdolls, ropes) via jointPresets
+ *   - Scene queries (rays, shape casts, points, filters) via sceneQueryPresets
  *
  * Docs:
  *   https://rapier.rs/docs/user_guides/javascript/rigid_bodies
  *   https://rapier.rs/docs/user_guides/javascript/colliders
  *   https://rapier.rs/docs/user_guides/javascript/joints
  *   https://rapier.rs/docs/user_guides/javascript/joint_constraints
+ *   https://rapier.rs/docs/user_guides/javascript/scene_queries
  *   https://rapier.rs/docs/user_guides/javascript/character_controller
  *   https://rapier.rs/docs/user_guides/javascript/common_mistakes
  *   https://rapier.rs/docs/user_guides/javascript/determinism
@@ -58,6 +60,26 @@ import {
   type JointAssemblyStrategy,
   type SelectJointApproachInput,
 } from "./jointPresets";
+import {
+  expandQueryFilter,
+  sceneQueryFromRole,
+  type FleetSceneQueryRole,
+  type SceneQueryFilter,
+} from "./sceneQueryPresets";
+
+/** Result of a fleet ray cast (first hit). */
+export type RayHitResult = {
+  point: THREE.Vector3;
+  toi: number;
+  normal?: THREE.Vector3;
+  collider: RAPIER.Collider | null;
+};
+
+export type SceneQueryOpts = SceneQueryFilter & {
+  role?: FleetSceneQueryRole;
+  solid?: boolean;
+  maxToi?: number;
+};
 
 /** Rapier ActiveEvents / ActiveCollisionTypes bits used by material apply. */
 function rapierColliderBits() {
@@ -671,29 +693,335 @@ export class WorldPhysics {
     return this.joints.size;
   }
 
+  // ── Scene queries (https://rapier.rs/docs/user_guides/javascript/scene_queries)
+
+  /** Resolve role preset + overrides into solid/maxToi/filter. */
+  private resolveSceneQuery(opts: SceneQueryOpts = {}): {
+    solid: boolean;
+    maxToi: number;
+    filter: SceneQueryFilter;
+  } {
+    if (opts.role) {
+      const q = sceneQueryFromRole(opts.role, opts);
+      return { solid: q.solid, maxToi: q.maxToi, filter: q.filter };
+    }
+    return {
+      solid: opts.solid ?? true,
+      maxToi: opts.maxToi ?? 100,
+      filter: {
+        flags: opts.flags,
+        groups: opts.groups,
+        excludeCollider: opts.excludeCollider,
+        excludeRigidBody: opts.excludeRigidBody,
+        predicate: opts.predicate,
+      },
+    };
+  }
+
+  private applyFilterArgs(filter: SceneQueryFilter): [
+    RAPIER.QueryFilterFlags | undefined,
+    number | undefined,
+    RAPIER.Collider | undefined,
+    RAPIER.RigidBody | undefined,
+    ((c: RAPIER.Collider) => boolean) | undefined,
+  ] {
+    const [flags, groups, exCol, exRb, pred] = expandQueryFilter(filter);
+    return [
+      flags as RAPIER.QueryFilterFlags | undefined,
+      groups,
+      exCol as RAPIER.Collider | undefined,
+      exRb as RAPIER.RigidBody | undefined,
+      pred as ((c: RAPIER.Collider) => boolean) | undefined,
+    ];
+  }
+
+  /**
+   * First ray hit. Third arg may be maxToi number (legacy) or SceneQueryOpts.
+   * Prefer opts.role = "aim_bullet" | "ground_probe" | …
+   */
   castRay(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
-    maxToi = 100,
-  ): { point: THREE.Vector3; toi: number } | null {
+    maxToiOrOpts: number | SceneQueryOpts = 100,
+  ): RayHitResult | null {
+    const opts: SceneQueryOpts =
+      typeof maxToiOrOpts === "number"
+        ? { maxToi: maxToiOrOpts }
+        : maxToiOrOpts;
+    const { solid, maxToi, filter } = this.resolveSceneQuery(opts);
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
     const ray = new RAPIER.Ray(
       { x: origin.x, y: origin.y, z: origin.z },
       { x: dir.x, y: dir.y, z: dir.z },
     );
-    const hit = this.world.castRay(ray, maxToi, true);
+    const hit = this.world.castRay(
+      ray,
+      maxToi,
+      solid,
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
     if (!hit) return null;
     const p = ray.pointAt(hit.timeOfImpact);
     return {
       point: new THREE.Vector3(p.x, p.y, p.z),
       toi: hit.timeOfImpact,
+      collider: hit.collider ?? null,
     };
   }
 
+  /** First ray hit + surface normal (decals, reflect). */
+  castRayAndGetNormal(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    opts: SceneQueryOpts = {},
+  ): RayHitResult | null {
+    const { solid, maxToi, filter } = this.resolveSceneQuery(opts);
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    const ray = new RAPIER.Ray(
+      { x: origin.x, y: origin.y, z: origin.z },
+      { x: dir.x, y: dir.y, z: dir.z },
+    );
+    const hit = this.world.castRayAndGetNormal(
+      ray,
+      maxToi,
+      solid,
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+    if (!hit) return null;
+    const p = ray.pointAt(hit.timeOfImpact);
+    const n = hit.normal;
+    return {
+      point: new THREE.Vector3(p.x, p.y, p.z),
+      toi: hit.timeOfImpact,
+      normal: n ? new THREE.Vector3(n.x, n.y, n.z) : undefined,
+      collider: hit.collider ?? null,
+    };
+  }
+
+  /**
+   * All ray hits. onHit return false to stop early.
+   * Official: intersectionsWithRay callback.
+   */
+  castRayAll(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    opts: SceneQueryOpts & {
+      onHit: (hit: RayHitResult) => boolean;
+    },
+  ): void {
+    const { solid, maxToi, filter } = this.resolveSceneQuery(opts);
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    const ray = new RAPIER.Ray(
+      { x: origin.x, y: origin.y, z: origin.z },
+      { x: dir.x, y: dir.y, z: dir.z },
+    );
+    this.world.intersectionsWithRay(
+      ray,
+      maxToi,
+      solid,
+      (intersect) => {
+        const p = ray.pointAt(intersect.timeOfImpact);
+        const n = intersect.normal;
+        return opts.onHit({
+          point: new THREE.Vector3(p.x, p.y, p.z),
+          toi: intersect.timeOfImpact,
+          normal: n ? new THREE.Vector3(n.x, n.y, n.z) : undefined,
+          collider: intersect.collider ?? null,
+        });
+      },
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+  }
+
+  /**
+   * Sweep a cuboid (shape cast). More expensive than ray — CCT/dash/bumper.
+   * shapeVel = travel direction * speed scale (toi scales with this vector).
+   */
+  castShapeCuboid(
+    halfExtents: THREE.Vector3,
+    position: THREE.Vector3,
+    velocity: THREE.Vector3,
+    opts: SceneQueryOpts & {
+      rotation?: { w: number; x: number; y: number; z: number };
+      targetDistance?: number;
+      stopAtPenetration?: boolean;
+    } = {},
+  ): {
+    toi: number;
+    collider: RAPIER.Collider | null;
+  } | null {
+    const { maxToi, filter } = this.resolveSceneQuery({
+      role: opts.role ?? "player_cct_probe",
+      ...opts,
+    });
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    const shape = new RAPIER.Cuboid(halfExtents.x, halfExtents.y, halfExtents.z);
+    const rot = opts.rotation ?? { w: 1, x: 0, y: 0, z: 0 };
+    const hit = this.world.castShape(
+      { x: position.x, y: position.y, z: position.z },
+      rot,
+      { x: velocity.x, y: velocity.y, z: velocity.z },
+      shape,
+      opts.targetDistance ?? 0,
+      maxToi,
+      opts.stopAtPenetration ?? true,
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+    if (!hit) return null;
+    // Rapier JS uses snake_case time_of_impact on ShapeCastHit
+    return {
+      toi: hit.time_of_impact,
+      collider: hit.collider ?? null,
+    };
+  }
+
+  /** Closest point on any collider (+ isInside when solid). */
+  projectPoint(
+    point: THREE.Vector3,
+    opts: SceneQueryOpts = {},
+  ): {
+    point: THREE.Vector3;
+    isInside: boolean;
+    collider: RAPIER.Collider | null;
+  } | null {
+    const { solid, filter } = this.resolveSceneQuery(opts);
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    const proj = this.world.projectPoint(
+      { x: point.x, y: point.y, z: point.z },
+      solid,
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+    if (!proj) return null;
+    return {
+      point: new THREE.Vector3(proj.point.x, proj.point.y, proj.point.z),
+      isInside: proj.isInside,
+      collider: proj.collider ?? null,
+    };
+  }
+
+  /** Every collider containing the point (zones / water). */
+  intersectionsWithPoint(
+    point: THREE.Vector3,
+    opts: SceneQueryOpts & { onHit: (collider: RAPIER.Collider) => boolean },
+  ): void {
+    const { filter } = this.resolveSceneQuery(opts);
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    this.world.intersectionsWithPoint(
+      { x: point.x, y: point.y, z: point.z },
+      (col) => opts.onHit(col),
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+  }
+
+  /** True if any collider (after filters) contains the point. */
+  pointInsideAny(point: THREE.Vector3, opts: SceneQueryOpts = {}): boolean {
+    let found = false;
+    this.intersectionsWithPoint(point, {
+      ...opts,
+      onHit: () => {
+        found = true;
+        return false; // stop
+      },
+    });
+    return found;
+  }
+
+  /** Exact ball overlaps (AoE / harvest). Callback return false to stop. */
+  intersectionsWithBall(
+    center: THREE.Vector3,
+    radius: number,
+    opts: SceneQueryOpts & { onHit: (collider: RAPIER.Collider) => boolean },
+  ): void {
+    const { filter } = this.resolveSceneQuery({
+      role: opts.role ?? "aoe_damage",
+      ...opts,
+    });
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    const shape = new RAPIER.Ball(radius);
+    this.world.intersectionsWithShape(
+      { x: center.x, y: center.y, z: center.z },
+      { w: 1, x: 0, y: 0, z: 0 },
+      shape,
+      (col) => opts.onHit(col),
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+  }
+
+  /** Exact cuboid overlaps. */
+  intersectionsWithCuboid(
+    halfExtents: THREE.Vector3,
+    position: THREE.Vector3,
+    opts: SceneQueryOpts & {
+      onHit: (collider: RAPIER.Collider) => boolean;
+      rotation?: { w: number; x: number; y: number; z: number };
+    },
+  ): void {
+    const { filter } = this.resolveSceneQuery(opts);
+    const [flags, groups, exCol, exRb, pred] = this.applyFilterArgs(filter);
+    const shape = new RAPIER.Cuboid(halfExtents.x, halfExtents.y, halfExtents.z);
+    this.world.intersectionsWithShape(
+      { x: position.x, y: position.y, z: position.z },
+      opts.rotation ?? { w: 1, x: 0, y: 0, z: 0 },
+      shape,
+      (col) => opts.onHit(col),
+      flags,
+      groups,
+      exCol,
+      exRb,
+      pred,
+    );
+  }
+
+  /**
+   * Broad-phase AABB candidates only (not exact shape tests).
+   * Official: collidersWithAabbIntersectingAabb.
+   */
+  collidersWithAabb(
+    center: THREE.Vector3,
+    halfExtents: THREE.Vector3,
+    onHit: (collider: RAPIER.Collider) => boolean,
+  ): void {
+    this.world.collidersWithAabbIntersectingAabb(
+      { x: center.x, y: center.y, z: center.z },
+      { x: halfExtents.x, y: halfExtents.y, z: halfExtents.z },
+      (col) => onHit(col),
+    );
+  }
+
+  /** Downward ground probe (ground_probe preset). */
   groundCheck(x: number, z: number, fromY = 400): number | null {
     const hit = this.castRay(
       new THREE.Vector3(x, fromY, z),
       new THREE.Vector3(0, -1, 0),
-      fromY + 50,
+      { role: "ground_probe", maxToi: fromY + 50 },
     );
     return hit ? hit.point.y : null;
   }

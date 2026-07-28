@@ -1,4 +1,9 @@
-export { WorldPhysics, type WorldPhysicsConfig } from "./WorldPhysics";
+export {
+  WorldPhysics,
+  type WorldPhysicsConfig,
+  type RayHitResult,
+  type SceneQueryOpts,
+} from "./WorldPhysics";
 export { RapierHelper, wantPhysicsDebug } from "./RapierHelper";
 export {
   HUMAN_CCT,
@@ -72,3 +77,18 @@ export {
   type SelectJointApproachInput,
   type AssemblyPatternInfo,
 } from "./jointPresets";
+export {
+  SCENE_QUERY_PRESETS,
+  SCENE_QUERY_USE,
+  SCENE_QUERY_RULES,
+  SCENE_QUERY_KINDS,
+  SCENE_QUERY_SOLID,
+  QUERY_FILTER_FLAGS,
+  sceneQueryFromRole,
+  expandQueryFilter,
+  rayPointAt,
+  type FleetSceneQueryRole,
+  type SceneQueryKind,
+  type SceneQueryFilter,
+  type SceneQueryFilterPreset,
+} from "./sceneQueryPresets";

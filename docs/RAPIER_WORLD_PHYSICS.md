@@ -15,6 +15,7 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 - [Colliders](https://rapier.rs/docs/user_guides/javascript/colliders) — shapes, sensors, density, groups ([fleet map](./RAPIER_COLLIDERS.md))
 - [Joints](https://rapier.rs/docs/user_guides/javascript/joints) — fixed / spherical / revolute / prismatic / motors ([fleet map](./RAPIER_JOINTS.md))
 - [Joint constraints](https://rapier.rs/docs/user_guides/javascript/joint_constraints) — impulse vs multibody / loop-closing ([fleet map](./RAPIER_JOINT_CONSTRAINTS.md))
+- [Scene queries](https://rapier.rs/docs/user_guides/javascript/scene_queries) — rays, shape casts, points, filters ([fleet map](./RAPIER_SCENE_QUERIES.md))
 - [Character controller](https://rapier.rs/docs/user_guides/javascript/character_controller)
 - [Common mistakes](https://rapier.rs/docs/user_guides/javascript/common_mistakes) (SI units, mass/density, no pixel physics)
 - [Determinism](https://rapier.rs/docs/user_guides/javascript/determinism) (fixed step, same create order, no Math.sin seeds)
@@ -29,6 +30,7 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 | Rigid-body presets | `…/rigidBodyPresets.ts` |
 | Collider presets | `…/colliderPresets.ts` (sensors, groups, materials) |
 | Joint presets | `…/jointPresets.ts` (hinges, slides, ragdoll, rope) |
+| Scene query presets | `…/sceneQueryPresets.ts` (rays, filters, AoE) |
 | RapierHelper | `artifacts/voxelcraft/src/lib/physics/RapierHelper.ts` |
 | Wired in | `voxelEngine.ts` — init, step, applyScene sync, dispose |
 
