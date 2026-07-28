@@ -67,6 +67,8 @@ Run against Railway service **mine-loader-api** (injects `DATABASE_URL`):
 ```bash
 cd F:\GitHub\Mine-Loader
 railway link   # if needed — project mine-loader, env production
+# Prefer public proxy when running from laptop (internal host is not reachable):
+# DATABASE_URL=$DATABASE_PUBLIC_URL node scripts/migrate-railway.mjs
 railway run node scripts/migrate-railway.mjs
 ```
 

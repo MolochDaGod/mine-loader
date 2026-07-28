@@ -12,6 +12,7 @@ export interface AuthedPlayer {
   grudgeId: string | null;
   username: string | null;
   displayName: string;
+  activeCharacterId: string | null;
 }
 
 declare global {
@@ -24,13 +25,19 @@ declare global {
 }
 
 /** Upsert the verified Grudge identity into our `players` table. */
-async function upsertPlayer(user: GrudgeUser): Promise<AuthedPlayer> {
+async function upsertPlayer(
+  user: GrudgeUser,
+  activeCharacterId?: string | null,
+): Promise<AuthedPlayer> {
   const displayName = user.displayName ?? user.username ?? user.id;
+  const now = new Date();
   const values = {
     id: user.id,
     grudgeId: user.grudgeId ?? null,
     username: user.username ?? null,
     displayName,
+    activeCharacterId: activeCharacterId ?? null,
+    lastSeenAt: now,
   };
   await db
     .insert(playersTable)
@@ -41,10 +48,20 @@ async function upsertPlayer(user: GrudgeUser): Promise<AuthedPlayer> {
         grudgeId: values.grudgeId,
         username: values.username,
         displayName: values.displayName,
-        updatedAt: new Date(),
+        lastSeenAt: now,
+        updatedAt: now,
+        ...(activeCharacterId
+          ? { activeCharacterId }
+          : {}),
       },
     });
-  return values;
+  return {
+    id: values.id,
+    grudgeId: values.grudgeId,
+    username: values.username,
+    displayName: values.displayName,
+    activeCharacterId: values.activeCharacterId,
+  };
 }
 
 /**
@@ -72,7 +89,13 @@ export async function requireAuth(
   }
 
   try {
-    req.player = await upsertPlayer(user);
+    // Optional Builder hero UUID from client handoff headers (Bearer still SSOT for identity)
+    const charHeader = req.headers["x-character-id"] ?? req.headers["x-active-character-id"];
+    const activeCharacterId =
+      typeof charHeader === "string" && charHeader.trim()
+        ? charHeader.trim()
+        : null;
+    req.player = await upsertPlayer(user, activeCharacterId);
   } catch (err) {
     req.log.error({ err }, "Failed to upsert player profile");
     res.status(500).json({ error: "Could not load player profile" });

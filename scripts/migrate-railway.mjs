@@ -1,6 +1,12 @@
 /**
- * One-shot schema bootstrap for Mine-Loader Railway Postgres.
- * Usage: DATABASE_URL=postgres://... node scripts/migrate-railway.mjs
+ * One-shot schema bootstrap for Mine-Loader Railway Postgres (production).
+ *
+ * Usage:
+ *   DATABASE_URL=postgres://... node scripts/migrate-railway.mjs
+ *   railway run node scripts/migrate-railway.mjs   # linked project
+ *
+ * Identity / characters stay on Builder Postgres (grudge-api-production).
+ * This DB owns: blocks, players cache, shared/persistent worlds, edits, progress.
  */
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -10,20 +16,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const require = createRequire(path.join(root, "package.json"));
 
-// pnpm nests packages under .pnpm; resolve from workspace root.
 let pg;
 try {
   pg = require("pg");
 } catch {
   pg = require(
-    path.join(
-      root,
-      "node_modules",
-      ".pnpm",
-      "pg@8.22.0",
-      "node_modules",
-      "pg",
-    ),
+    path.join(root, "node_modules", ".pnpm", "pg@8.22.0", "node_modules", "pg"),
   );
 }
 
@@ -34,15 +32,25 @@ if (!url) {
 }
 
 const sql = `
+-- ═══ Core identity cache (Grudge user id = PK; NOT character SSOT) ═══
 CREATE TABLE IF NOT EXISTS players (
   id text PRIMARY KEY,
   grudge_id text,
   username text,
   display_name text NOT NULL,
+  active_character_id text,
+  last_seen_at timestamp,
   created_at timestamp NOT NULL DEFAULT now(),
   updated_at timestamp NOT NULL DEFAULT now()
 );
 
+ALTER TABLE players ADD COLUMN IF NOT EXISTS active_character_id text;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS last_seen_at timestamp;
+
+CREATE INDEX IF NOT EXISTS players_grudge_id_idx ON players (grudge_id);
+CREATE INDEX IF NOT EXISTS players_last_seen_idx ON players (last_seen_at);
+
+-- ═══ Share-code snapshots ═══
 CREATE TABLE IF NOT EXISTS shared_worlds (
   code text PRIMARY KEY,
   name text NOT NULL,
@@ -50,6 +58,7 @@ CREATE TABLE IF NOT EXISTS shared_worlds (
   created_at timestamp NOT NULL DEFAULT now()
 );
 
+-- ═══ Live persistent worlds (lobby / WS authority) ═══
 CREATE TABLE IF NOT EXISTS persistent_worlds (
   id text PRIMARY KEY,
   name text NOT NULL,
@@ -64,6 +73,9 @@ CREATE TABLE IF NOT EXISTS persistent_worlds (
   updated_at timestamp NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS persistent_worlds_owner_idx ON persistent_worlds (owner_id);
+CREATE INDEX IF NOT EXISTS persistent_worlds_public_idx ON persistent_worlds (is_public);
+
 CREATE TABLE IF NOT EXISTS world_block_edits (
   world_id text NOT NULL,
   x integer NOT NULL,
@@ -73,6 +85,8 @@ CREATE TABLE IF NOT EXISTS world_block_edits (
   updated_at timestamp NOT NULL DEFAULT now(),
   PRIMARY KEY (world_id, x, y, z)
 );
+
+CREATE INDEX IF NOT EXISTS world_block_edits_world_idx ON world_block_edits (world_id);
 
 CREATE TABLE IF NOT EXISTS player_world_progress (
   player_id text NOT NULL,
@@ -87,6 +101,8 @@ CREATE TABLE IF NOT EXISTS player_world_progress (
   PRIMARY KEY (player_id, world_id)
 );
 
+CREATE INDEX IF NOT EXISTS player_world_progress_world_idx ON player_world_progress (world_id);
+
 CREATE TABLE IF NOT EXISTS world_members (
   world_id text NOT NULL,
   player_id text NOT NULL,
@@ -95,6 +111,9 @@ CREATE TABLE IF NOT EXISTS world_members (
   PRIMARY KEY (world_id, player_id)
 );
 
+CREATE INDEX IF NOT EXISTS world_members_player_idx ON world_members (player_id);
+
+-- ═══ Codex block catalog ═══
 CREATE TABLE IF NOT EXISTS blocks (
   id uuid PRIMARY KEY,
   slug text NOT NULL UNIQUE,
@@ -125,22 +144,54 @@ CREATE TABLE IF NOT EXISTS blocks (
 CREATE INDEX IF NOT EXISTS blocks_category_idx ON blocks (category);
 CREATE INDEX IF NOT EXISTS blocks_role_idx ON blocks (role);
 CREATE INDEX IF NOT EXISTS blocks_rarity_idx ON blocks (rarity);
+
+-- ═══ Public default world (server-owned lobby room) ═══
+INSERT INTO persistent_worlds (id, name, seed, chunk_idx, tod, scene, owner_id, is_public, invite_code)
+VALUES (
+  'main',
+  'Public Realms',
+  42,
+  5,
+  0.35,
+  '{"version":1,"props":[],"npcs":[],"spawn":{"x":0,"y":80,"z":0}}'::jsonb,
+  NULL,
+  true,
+  NULL
+)
+ON CONFLICT (id) DO NOTHING;
 `;
 
 const client = new pg.Client({
   connectionString: url,
-  ssl: { rejectUnauthorized: false },
+  ssl: process.env.DATABASE_SSL === "disable" ? false : { rejectUnauthorized: false },
 });
 await client.connect();
 try {
   await client.query(sql);
-  console.log("schema ok");
-  const r = await client.query(
+  console.log("schema ok (production migrate)");
+
+  const tables = await client.query(
     `SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1`,
   );
   console.log(
     "tables:",
-    r.rows.map((x) => x.table_name).join(", "),
+    tables.rows.map((x) => x.table_name).join(", "),
+  );
+
+  const cols = await client.query(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_schema='public' AND table_name='players' ORDER BY ordinal_position`,
+  );
+  console.log(
+    "players columns:",
+    cols.rows.map((x) => x.column_name).join(", "),
+  );
+
+  const blocks = await client.query(`SELECT count(*)::int AS n FROM blocks`);
+  const worlds = await client.query(`SELECT count(*)::int AS n FROM persistent_worlds`);
+  const players = await client.query(`SELECT count(*)::int AS n FROM players`);
+  console.log(
+    `counts: blocks=${blocks.rows[0].n} persistent_worlds=${worlds.rows[0].n} players=${players.rows[0].n}`,
   );
 } finally {
   await client.end();
