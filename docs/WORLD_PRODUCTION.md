@@ -54,6 +54,15 @@ Single-replica rule: in-memory world authority + periodic flush. Multi-replica s
 3. Handoff query: `sso_token`, `characterId`, `open=1`, `from=gameopen`.  
 4. Peer `eq` equipment blob is optional visual only (bounded server-side).
 
+### Complete scaled shells (world fleet)
+
+1. `pnpm deploy:world-fleet` — bake, completeness stamp, R2, CDN check.  
+2. Set Railway `WORLD_FLEET_VERSION` to stamp version; redeploy SPA.  
+3. Clients auto-sync epoch from `/api/ssot` + `world_deploy_stamp.json` and bust mesh caches.  
+4. Manual: Settings → **Clear asset cache**, or `?clearCache=1`.  
+
+Details: [WORLD_CACHE_AND_DEPLOY.md](./WORLD_CACHE_AND_DEPLOY.md).
+
 ---
 
 ## Interchange from Open `/voxel`

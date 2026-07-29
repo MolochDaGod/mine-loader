@@ -2,6 +2,7 @@
 
 **GitHub SSOT:** https://github.com/MolochDaGod/mine-loader  
 **World production / Open promote:** [WORLD_PRODUCTION.md](./WORLD_PRODUCTION.md)  
+**Cache + complete scaled worlds:** [WORLD_CACHE_AND_DEPLOY.md](./WORLD_CACHE_AND_DEPLOY.md)  
 **Open contract:** gameopen `docs/MINE_LOADER_SSOT.md`
 
 Canonical self-host still works via Docker Compose — see [SELF_HOSTING.md](../SELF_HOSTING.md).  

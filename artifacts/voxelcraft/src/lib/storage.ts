@@ -50,6 +50,26 @@ export function clearAccount() {
   localStorage.removeItem(ACCOUNT_KEY);
 }
 
+/** Remove all device solo saves (not roster / auth). */
+export function clearAllDeviceSaves(): number {
+  let n = 0;
+  try {
+    const doomed: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SAVE_PREFIX)) doomed.push(k);
+    }
+    for (const k of doomed) {
+      localStorage.removeItem(k);
+      n++;
+    }
+    localStorage.removeItem(CURRENT_WORLD_KEY);
+  } catch {
+    /* private mode */
+  }
+  return n;
+}
+
 function saveKey(username: string) {
   return SAVE_PREFIX + username.toLowerCase();
 }

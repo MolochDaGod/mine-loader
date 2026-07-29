@@ -346,4 +346,15 @@ console.log(
     2,
   ),
 );
+
+// Completeness + SI scale deploy stamp (used by cache bust + production gate)
+const stampScript = path.join(__dirname, "write_world_deploy_stamp.mjs");
+const stampRun = spawnSync(process.execPath, [stampScript], {
+  cwd: ROOT,
+  stdio: "inherit",
+});
+if (stampRun.status !== 0) {
+  console.warn("write_world_deploy_stamp exited", stampRun.status);
+}
+
 console.log("\nworld fleet bake complete.");

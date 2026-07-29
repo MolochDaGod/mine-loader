@@ -119,5 +119,28 @@
       "id": "instance_raft_encounter",
       "path": "islands/instances/instance_raft_encounter.glb"
     }
-  ]
+  ],
+  "deployVersion": "2026-07-29.0f4faabc56",
+  "contentHash": "0f4faabc56494fdf58722ae9",
+  "completeness": {
+    "ok": true,
+    "home": 5,
+    "homeRequired": 5,
+    "sectors": 9,
+    "sectorsRequired": 9,
+    "lobby": 2,
+    "lobbyRequired": 2,
+    "events": 4,
+    "eventsRequired": 4,
+    "instances": 2,
+    "instancesRequired": 2,
+    "missing": []
+  },
+  "scale": {
+    "unit": "m",
+    "humanHeightM": 1.8,
+    "placement": "computePlacementScale",
+    "note": "Shell GLBs are SI metres at bake; runtime fits catalog targetHeight without unitFix decade clamp."
+  },
+  "stampAt": "2026-07-29T08:42:40.630Z"
 }

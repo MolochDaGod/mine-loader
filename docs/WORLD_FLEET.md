@@ -19,6 +19,18 @@ This runs:
 
 Optional: `FLEET_SRC_DIR=C:\path\to\glbs pnpm process-world-fleet`
 
+## Production deploy (complete + SI scale + cache)
+
+Prefer the orchestrator (bake → completeness stamp → R2 → CDN verify):
+
+```bash
+# from Mine-Loader repo root
+pnpm deploy:world-fleet
+pnpm verify:world-fleet:live
+```
+
+See **[WORLD_CACHE_AND_DEPLOY.md](./WORLD_CACHE_AND_DEPLOY.md)** for cache clearing (Settings / `?clearCache=1`), SSOT `version.worldFleet`, and fleet-wide bust rules.
+
 ## Layout under `public/assets/islands/`
 
 | Path | Role |

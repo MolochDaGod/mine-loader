@@ -91,8 +91,58 @@ router.get("/ssot", (_req, res) => {
     version: {
       api: "0.1.0",
       assetCatalog: ASSET_CATALOG_VERSION,
+      /**
+       * World-fleet deploy epoch. Bumped when shells are re-baked/uploaded.
+       * Clients store this as grudge_fleet_deploy_epoch and append ?v= to asset URLs.
+       * Prefer stamp file when present; env WORLD_FLEET_VERSION overrides both.
+       */
+      worldFleet:
+        process.env.WORLD_FLEET_VERSION?.trim() ||
+        process.env.WORLD_DEPLOY_EPOCH?.trim() ||
+        "2026-07-29",
       node: "24",
       three: "0.184.x",
+    },
+    cache: {
+      /** HTML entry must revalidate so hashed JS always refreshes. */
+      spaHtml: "max-age=0, must-revalidate",
+      /** Island shells change in-place on CDN — short TTL + client ?v= epoch. */
+      worldShells: "max-age=300, stale-while-revalidate=86400",
+      /** Hashed Vite chunks under /assets/* — immutable. */
+      hashedBundles: "max-age=31536000, immutable",
+      client: {
+        clearQuery: "?clearCache=1 (runtime+roster) | ?clearCache=all (+device saves)",
+        settings: "Settings → Cache & worlds",
+        storageKeys: [
+          "grudge_fleet_deploy_epoch",
+          "grudge_realms_fleet_roster_v2",
+          "voxelrealms.save.*",
+        ],
+        stampPath: "/assets/islands/world_deploy_stamp.json",
+      },
+      note:
+        "Sibling games (Open, VoxGrudge) should read version.worldFleet + version.assetCatalog from this SSOT and bust CDN model URLs when the epoch changes.",
+    },
+    worlds: {
+      role: "authoritative_voxel_shells_and_seeds",
+      scale: {
+        unit: "m",
+        humanHeightM: 1.8,
+        placement: "computePlacementScale (targetHeight / measured AABB; displayOnly packs by max axis)",
+        never: "hero height-fit for islands/buildings; unitFix decade clamp",
+      },
+      fleet: {
+        home: ["pirate_test_island", "tropical_practice_island", "home_raft", "dock_boat", "upgraded_raft"],
+        sectorsRequired: 9,
+        lobby: ["lobby_hub", "lobby_docks"],
+        events: ["event_beach_skirmish", "event_sky_fort", "reward_tropical_rich", "sink_salvage_isle"],
+        instances: ["instance_dungeon_isle", "instance_raft_encounter"],
+        cdnPrefix: "models/islands/world-fleet",
+        stamp: "/assets/islands/world_deploy_stamp.json",
+        manifest: "/assets/islands/world_fleet_manifest.json",
+        deploy: "pnpm deploy:world-fleet (process → stamp → upload R2 → verify CDN)",
+      },
+      completeness: "All home + 9 sectors + lobby + events + instances must bake ok before production promote.",
     },
     hosts: {
       edge: EDGE_PUBLIC,

@@ -60,6 +60,16 @@ See `docs/CONTENT_SSOT.md`.
 | **Fix in git** | `0ca6245` + later — `computePlacementScale` |
 | **Unblock** | Successful Vercel production build from `main` (install uses `--no-frozen-lockfile`; project node **24.x**) |
 
+## Cache + world fleet (2026-07-29)
+
+| | |
+|--|--|
+| **Client** | `fleetCache.ts` — Settings clear, `?clearCache=1\|all`, boot SSOT/stamp epoch |
+| **CDN bust** | `?v=<deployEpoch>` on model URLs via `withAssetCacheBust` |
+| **Stamp** | `/assets/islands/world_deploy_stamp.json` (completeness + SI 1.8 m) |
+| **Deploy** | `pnpm deploy:world-fleet` → bake → stamp → R2 → CDN HEAD |
+| **Docs** | [WORLD_CACHE_AND_DEPLOY.md](./WORLD_CACHE_AND_DEPLOY.md) |
+
 ## How to re-verify after SPA ships
 
 1. Network tab: JS hash ≠ `index-B2r_ZmJ_.js`

@@ -64,8 +64,51 @@ interface Template {
 const templateCache = new Map<string, Promise<Template | null>>();
 const textureCache = new Map<string, THREE.Texture>();
 
+/**
+ * CDN / asset URL cache-bust epoch (world fleet deploy stamp or asset catalog).
+ * Appended as `?v=` so re-uploaded same-path GLBs are not stuck in browser/CDN.
+ */
+let assetCacheEpoch = "";
+
+export function setAssetCacheEpoch(epoch: string): void {
+  assetCacheEpoch = (epoch || "").trim();
+}
+
+export function getAssetCacheEpoch(): string {
+  return assetCacheEpoch;
+}
+
+/** Append deploy epoch query when set (idempotent if already present). */
+export function withAssetCacheBust(url: string): string {
+  if (!assetCacheEpoch || !url) return url;
+  if (/[?&]v=/.test(url)) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}v=${encodeURIComponent(assetCacheEpoch)}`;
+}
+
+/**
+ * Drop in-memory model templates + palette textures so the next load re-fetches
+ * (uses current assetCacheEpoch for CDN URLs). Does not touch localStorage.
+ */
+export function clearModelTemplateCache(): void {
+  templateCache.clear();
+  for (const tex of textureCache.values()) {
+    try {
+      tex.dispose();
+    } catch {
+      /* ignore */
+    }
+  }
+  textureCache.clear();
+  try {
+    THREE.Cache.clear();
+  } catch {
+    /* older three / no Cache */
+  }
+}
+
 function loadPaletteTexture(dir: string, file: string): THREE.Texture {
-  const url = `${ASSET_BASE}${dir}/${file}`;
+  const url = withAssetCacheBust(`${ASSET_BASE}${dir}/${file}`);
   let tex = textureCache.get(url);
   if (!tex) {
     tex = getTextureLoader().load(url);
@@ -149,13 +192,15 @@ async function loadGltfWithFallback(
 ): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }> {
   const loader = getGltfLoader();
   // Prefer local SPA assets; CDN is fallback for shells/landmarks with cdnKey.
+  // Epoch query busts stale browser cache after world-fleet redeploy.
+  const localFile = withAssetCacheBust(file);
   try {
     loader.setPath(localDir);
-    const gltf = await loader.loadAsync(file);
+    const gltf = await loader.loadAsync(localFile);
     return { scene: gltf.scene, animations: gltf.animations ?? [] };
   } catch (localErr) {
     if (!cdnUrl) throw localErr;
-    const gltf = await loader.loadAsync(cdnUrl);
+    const gltf = await loader.loadAsync(withAssetCacheBust(cdnUrl));
     return { scene: gltf.scene, animations: gltf.animations ?? [] };
   }
 }
@@ -189,7 +234,7 @@ async function loadRaw(
     const loader = new FBXLoader(getLoadingManager());
     loader.setPath(localDir);
     loader.setResourcePath(localDir);
-    const obj = await loader.loadAsync(localFile);
+    const obj = await loader.loadAsync(withAssetCacheBust(localFile));
     return { obj, animations: [] };
   }
   // OBJ + sibling MTL
@@ -198,7 +243,7 @@ async function loadRaw(
   mtlLoader.setPath(localDir);
   let materials: MTLLoader.MaterialCreator | null = null;
   try {
-    materials = await mtlLoader.loadAsync(mtlName);
+    materials = await mtlLoader.loadAsync(withAssetCacheBust(mtlName));
     materials.preload();
   } catch {
     materials = null;
@@ -206,7 +251,7 @@ async function loadRaw(
   const objLoader = new OBJLoader(getLoadingManager());
   objLoader.setPath(localDir);
   if (materials) objLoader.setMaterials(materials);
-  const obj = await objLoader.loadAsync(localFile);
+  const obj = await objLoader.loadAsync(withAssetCacheBust(localFile));
   return { obj, animations: [] };
 }
 

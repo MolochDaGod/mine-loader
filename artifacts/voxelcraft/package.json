@@ -13,6 +13,8 @@
     "process-island-fleet": "node scripts/process_island_fleet.mjs",
     "process-world-fleet": "node scripts/process_world_fleet.mjs",
     "process-all-islands": "node scripts/process_world_fleet.mjs",
+    "stamp-world-fleet": "node scripts/write_world_deploy_stamp.mjs",
+    "stamp-world-fleet:strict": "node scripts/write_world_deploy_stamp.mjs --strict",
     "upload-world-fleet": "node scripts/upload_world_fleet_r2.mjs",
     "upload-world-fleet:dry": "node scripts/upload_world_fleet_r2.mjs --dry-run"
   },

@@ -134,11 +134,14 @@ for (const f of files) {
   console.log(`  ${r2Key} (${(fs.statSync(dest).size / 1024 / 1024).toFixed(2)} MB)`);
 }
 
-// Also stage manifest json under models for completeness
-const manSrc = path.join(ISLANDS, "world_fleet_manifest.json");
-if (fs.existsSync(manSrc)) {
-  const dest = path.join(stageModels, "world_fleet_manifest.json");
-  fs.copyFileSync(manSrc, dest);
+// Also stage manifest + deploy stamp under models for completeness / cache bust
+for (const name of ["world_fleet_manifest.json", "world_deploy_stamp.json"]) {
+  const manSrc = path.join(ISLANDS, name);
+  if (fs.existsSync(manSrc)) {
+    const dest = path.join(stageModels, name);
+    fs.copyFileSync(manSrc, dest);
+    console.log(`  staged ${name}`);
+  }
 }
 
 if (SEED_ONLY) {
