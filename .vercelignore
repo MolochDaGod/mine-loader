@@ -2,6 +2,7 @@
 attached_assets
 artifacts/api-server
 artifacts/mockup-sandbox
+artifacts/voxel-studio
 artifacts/api-server/dist
 **/*.tsbuildinfo
 **/.tsbuildinfo
@@ -15,5 +16,17 @@ docker-compose.yml
 railway.toml
 replit.md
 replit.nix
+# Large island shells live on R2 CDN (models/islands/world-fleet/**) — stamp/manifest stay.
+artifacts/voxelcraft/public/assets/islands/**/*.glb
+artifacts/voxelcraft/public/assets/models
 # node_modules reinstalled on Vercel
 **/node_modules
+.history
+.vscode
+lib/**/dist
+lib/integrations-anthropic-ai
+lib/ai-prompts
+lib/arsenal
+lib/items
+lib/net-protocol
+scripts/audit-unused-content*
