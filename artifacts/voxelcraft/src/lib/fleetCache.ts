@@ -221,6 +221,17 @@ export async function bootstrapFleetCache(): Promise<{
         : "",
     );
     const flag = q.get("clearCache") || hashQ.get("clearCache");
+    // Open handoff can pass fleetEpoch when it detected a new deploy stamp.
+    const handoffEpoch = (q.get("fleetEpoch") || hashQ.get("fleetEpoch") || "").trim();
+    if (handoffEpoch && handoffEpoch !== getStoredDeployEpoch()) {
+      clearFleetCaches({
+        runtime: true,
+        roster: false,
+        deviceSaves: false,
+        epoch: handoffEpoch,
+      });
+      queryClear = true;
+    }
     if (flag === "1" || flag === "true" || flag === "runtime") {
       clearFleetCaches({ runtime: true, roster: true, deviceSaves: false });
       queryClear = true;
