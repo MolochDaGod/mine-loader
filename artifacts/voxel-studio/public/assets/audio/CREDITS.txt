@@ -1,0 +1,11 @@
+Sound effects in this folder are from the "RTS and FPS Sound Effects Asset Pack"
+by Mattis Flettner (mattflat).
+
+Author:  Mattis Flettner / mattflat
+Source:  https://mattflat.itch.io/
+License: Creative Commons Attribution-NoDerivatives 3.0 (CC BY-ND 3.0)
+         https://creativecommons.org/licenses/by-nd/3.0/
+
+ATTRIBUTION IS REQUIRED. The CC BY-ND license also forbids distributing modified
+versions of these sounds, so every WAV in assets/audio/sfx/ is used UNMODIFIED
+(no re-encoding to mp3/ogg, no trimming, no effects). Do not alter these files.

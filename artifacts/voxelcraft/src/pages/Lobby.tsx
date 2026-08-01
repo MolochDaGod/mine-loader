@@ -24,6 +24,12 @@ import type { WorldFile } from "@/lib/worldShare";
 import { DungeonMinimap } from "@/components/DungeonMinimap";
 import RealmBackground from "@/components/RealmBackground";
 import grudgeLogo from "@/assets/grudge-logo.png";
+import {
+  fourSlotRoster,
+  GUEST_EXPLORER_ID,
+  guestExplorerCharacter,
+} from "@/lib/fleetCharacters";
+import { resolvePlayerAvatar } from "@/lib/playerAvatarResolve";
 
 /** Build a shareable invite URL (hash route) for a code. */
 function inviteUrl(code: string): string {
@@ -263,11 +269,24 @@ export default function Lobby() {
         </button>
       </div>
 
-      {/* Active character — used for every map / boss / room / join */}
+      {/* Game loop strip */}
+      <div className="mb-3 rounded-lg border border-accent/25 bg-card/60 px-3 py-2">
+        <p className="font-mono text-[10px] uppercase tracking-widest text-accent">
+          Game flow
+        </p>
+        <ol className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
+          <li className="text-foreground">1. Pick hero (4-slot)</li>
+          <li>2. Choose unique map shell</li>
+          <li>3. Play · harvest · craft · fight</li>
+          <li>4. Pathfind NPCs · foe brains attack</li>
+        </ol>
+      </div>
+
+      {/* Active character — 4-slot clear load into every map */}
       <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2.5">
-        <div className="mb-1.5 flex items-center justify-between gap-2">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] uppercase tracking-widest text-amber-200/80">
-            Active character
+            Active character → avatar in play
           </span>
           <div className="flex items-center gap-2">
             {signedIn && (
@@ -284,41 +303,102 @@ export default function Lobby() {
               onClick={() => navigate("/characters")}
               className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300 hover:underline"
             >
-              4-slot page →
+              Full 4-slot →
             </button>
           </div>
         </div>
-        <select
-          className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
-          value={
+        {(() => {
+          const slots = fourSlotRoster(fleetCharacters);
+          const activeId =
             account?.characterId ||
             fleetCharacters[0]?.id ||
-            "guest_explorer"
-          }
-          onChange={(e) => selectFleetCharacter(e.target.value || "guest_explorer")}
-        >
-          <option value="guest_explorer">
-            Explorer (guest default · full anims)
-          </option>
-          {fleetCharacters.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-              {c.raceId ? ` · ${c.raceId}` : ""}
-              {typeof c.level === "number" ? ` · L${c.level}` : ""}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
-          Last selection follows you into maps, boss tests, builds &amp; rooms.{" "}
-          <a
-            href="https://threejs-rapier-react-three-controll.vercel.app/avatar"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent underline"
-          >
-            Avatar editor
-          </a>
-        </p>
+            GUEST_EXPLORER_ID;
+          const guest = guestExplorerCharacter();
+          const active =
+            activeId === GUEST_EXPLORER_ID
+              ? guest
+              : fleetCharacters.find((c) => c.id === activeId) || guest;
+          const plan = resolvePlayerAvatar(active);
+          return (
+            <>
+              <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => selectFleetCharacter(GUEST_EXPLORER_ID)}
+                  className={`rounded-md border px-2 py-2 text-left transition ${
+                    activeId === GUEST_EXPLORER_ID
+                      ? "border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/40"
+                      : "border-card-border bg-card/40 hover:border-accent/40"
+                  }`}
+                >
+                  <span className="block font-mono text-[10px] text-muted-foreground">
+                    Slot · guest
+                  </span>
+                  <span className="block truncate font-mono text-xs font-bold text-foreground">
+                    Explorer
+                  </span>
+                  <span className="block font-mono text-[9px] text-accent">
+                    box_hero · full anims
+                  </span>
+                </button>
+                {slots.map((ch, i) => {
+                  if (!ch) {
+                    return (
+                      <button
+                        key={`empty-${i}`}
+                        type="button"
+                        onClick={() => navigate("/characters")}
+                        className="rounded-md border border-dashed border-card-border/60 bg-card/20 px-2 py-2 text-left"
+                      >
+                        <span className="block font-mono text-[10px] text-muted-foreground">
+                          Slot {i + 1}
+                        </span>
+                        <span className="block font-mono text-xs text-muted-foreground">
+                          Empty · create
+                        </span>
+                      </button>
+                    );
+                  }
+                  const p = resolvePlayerAvatar(ch);
+                  const on = activeId === ch.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => selectFleetCharacter(ch.id)}
+                      className={`rounded-md border px-2 py-2 text-left transition ${
+                        on
+                          ? "border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/40"
+                          : "border-card-border bg-card/40 hover:border-accent/40"
+                      }`}
+                    >
+                      <span className="block font-mono text-[10px] text-muted-foreground">
+                        Slot {typeof ch.slotIndex === "number" ? ch.slotIndex + 1 : i + 1}
+                      </span>
+                      <span className="block truncate font-mono text-xs font-bold text-foreground">
+                        {ch.name}
+                      </span>
+                      <span className="block truncate font-mono text-[9px] text-accent">
+                        {p.pipeline} · {p.catalogKey}
+                        {ch.raceId ? ` · ${ch.raceId}` : ""}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="font-mono text-[10px] text-muted-foreground">
+                Playing as{" "}
+                <strong className="text-foreground">{active.name}</strong>
+                {" · "}
+                mesh <code className="text-accent">{plan.catalogKey}</code>
+                {" · "}
+                {plan.pipeline}
+                {" · "}
+                weapon {plan.weaponStyle}. Loads into every map, boss, and room.
+              </p>
+            </>
+          );
+        })()}
       </div>
 
       {signedIn && worldsQuery.isLoading && (
@@ -605,7 +685,7 @@ function MapRow({
           )}
           {kit === "island" && (
             <span className="rounded bg-violet-400/15 px-1.5 py-0.5 font-mono text-[9px] uppercase text-violet-300">
-              harvest kit
+              unique shell
             </span>
           )}
         </div>

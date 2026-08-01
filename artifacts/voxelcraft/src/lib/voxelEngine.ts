@@ -3378,23 +3378,34 @@ export class VoxelEngine {
             col.push(y, tid("water"));
           heights[idx] = poolFloorTop; // top SOLID drives swim detection
         } else {
-          for (let y = oreTop + 1; y <= G - 4; y++) col.push(y, tid("stone"));
-          for (let y = Math.max(oreTop + 1, G - 3); y <= G - 1; y++)
-            col.push(y, tid("dirt"));
-          col.push(G, tid(floorBlock));
+          // Seed-unique micro-relief so every arena pad is not a flat clone
+          const n =
+            Math.sin(x * 0.31 + seed * 0.001) *
+              Math.cos(z * 0.27 - seed * 0.0007) *
+              1.4 +
+            Math.sin((x + z) * 0.11 + seed) * 0.6;
+          const relief = Math.max(0, Math.min(3, Math.floor(n + 1.2)));
+          const top = G + relief;
+          for (let y = oreTop + 1; y <= top - 4; y++) col.push(y, tid("stone"));
+          for (let y = Math.max(oreTop + 1, top - 3); y <= top - 1; y++)
+            col.push(y, tid(floorBlock === "sand" ? "sand" : "dirt"));
+          col.push(top, tid(floorBlock));
           let pTop = 0;
           for (const p of pillars)
             if (x >= p.x0 && x < p.x1 && z >= p.z0 && z < p.z1)
               pTop = Math.max(pTop, p.top);
-          if (pTop > G) {
-            for (let y = G + 1; y <= pTop; y++) col.push(y, tid(wallBlock));
+          if (pTop > top) {
+            for (let y = top + 1; y <= pTop; y++) col.push(y, tid(wallBlock));
             heights[idx] = pTop;
           } else {
-            heights[idx] = G;
+            heights[idx] = top;
           }
         }
         colMap[idx] = col;
       }
+
+    // Open-arena nav grid so foes pathfind / deploy attacks (not only dungeons)
+    this.navGrid = this.buildArenaNavGrid(CHUNK, T, heights);
 
     // Dense grass shader field for island / meadow arenas
     this.remountGrassField(map, CHUNK, G, seed);
@@ -3414,6 +3425,36 @@ export class VoxelEngine {
       enemies: [] as { x: number; z: number; y: number }[],
       caverns: [] as { x: number; z: number; y: number; dungeon: boolean }[],
     };
+  }
+
+  /**
+   * Open-arena walkable grid: walls impassable, interior cost 1, steep relief
+   * slightly higher. Enables updateFoes A* outside dungeons.
+   */
+  private buildArenaNavGrid(
+    chunk: number,
+    wallT: number,
+    heights: Int32Array,
+  ): NavGrid {
+    const gw = chunk;
+    const gh = chunk;
+    const cost = new Array<number>(gw * gh);
+    for (let z = 0; z < gh; z++) {
+      for (let x = 0; x < gw; x++) {
+        const i = z * gw + x;
+        const wall =
+          x < wallT || x >= gw - wallT || z < wallT || z >= gh - wallT;
+        if (wall) {
+          cost[i] = Infinity;
+          continue;
+        }
+        const h = heights[i] ?? 0;
+        const n = heights[Math.min(gw * gh - 1, i + 1)] ?? h;
+        const steep = Math.abs(h - n) > 2;
+        cost[i] = steep ? 3 : 1;
+      }
+    }
+    return { gw, gh, cost };
   }
 
   /** Mount or clear the dense island grass field based on ArenaSpec. */

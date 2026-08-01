@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -213,12 +214,18 @@ for (const s of SECTORS) {
   sectorResults.push({ ...s, ...r });
 }
 
-// --- 3) Lobby hub ---
+// --- 3) Lobby hub (prefer a DISTINCT source from sector_01 to avoid MD5 twins) ---
 console.log("\n=== lobby ===");
 const lobbyResults = [];
+const lobbyHubSrc = [
+  "lobby_island.glb",
+  "islands_pack.glb",
+  "lowpoly_island.glb",
+  "small_island.glb",
+].map((f) => path.join(DOCS, f)).find((p) => exists(p));
 lobbyResults.push(
   await bakeCopy(
-    path.join(DOCS, "small_island.glb"),
+    lobbyHubSrc || path.join(DOCS, "small_island.glb"),
     path.join(LOBBY_OUT, "lobby_hub_island.glb"),
     "lobby_hub",
     { maxInputBytes: 48 * 1024 * 1024 },
@@ -268,18 +275,27 @@ eventResults.push(
     { maxInputBytes: 48 * 1024 * 1024 },
   ),
 );
-// Reward / sink salvage — tropical re-use + small island
+// Reward / sink — use distinct sources when available (avoid sector MD5 twins)
+const rewardSrc = [
+  "reward_island.glb",
+  "low_poly_tropical_island_pack__free_download.glb",
+].map((f) => path.join(DOCS, f)).find((p) => exists(p));
 eventResults.push(
   await bakeCopy(
-    path.join(DOCS, "low_poly_tropical_island_pack__free_download.glb"),
+    rewardSrc || path.join(DOCS, "low_poly_tropical_island_pack__free_download.glb"),
     path.join(EVENT_OUT, "reward_tropical_rich.glb"),
     "reward_tropical",
     { maxInputBytes: 48 * 1024 * 1024 },
   ),
 );
+const sinkSrc = [
+  "salvage_isle.glb",
+  "the_raft.glb",
+  "castle_town.glb",
+].map((f) => path.join(DOCS, f)).find((p) => exists(p));
 eventResults.push(
   await bakeCopy(
-    path.join(DOCS, "small_island.glb"),
+    sinkSrc || path.join(DOCS, "castle_town.glb"),
     path.join(EVENT_OUT, "sink_salvage_isle.glb"),
     "sink_salvage",
     { maxInputBytes: 48 * 1024 * 1024 },
@@ -355,6 +371,45 @@ const stampRun = spawnSync(process.execPath, [stampScript], {
 });
 if (stampRun.status !== 0) {
   console.warn("write_world_deploy_stamp exited", stampRun.status);
+}
+
+// Fail soft if outputs share MD5 (duplicate maps)
+function md5file(p) {
+  try {
+    return crypto.createHash("md5").update(fs.readFileSync(p)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+const allGlbs = [];
+function walk(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    const st = fs.statSync(p);
+    if (st.isDirectory()) walk(p);
+    else if (name.endsWith(".glb")) allGlbs.push(p);
+  }
+}
+walk(OUT);
+const byHash = new Map();
+for (const p of allGlbs) {
+  const h = md5file(p);
+  if (!h) continue;
+  if (!byHash.has(h)) byHash.set(h, []);
+  byHash.get(h).push(path.relative(OUT, p));
+}
+const dups = [...byHash.entries()].filter(([, list]) => list.length > 1);
+if (dups.length) {
+  console.warn("\n[warn] DUPLICATE shell MD5s (maps will look identical):");
+  for (const [h, list] of dups) {
+    console.warn(" ", h.slice(0, 8), "→", list.join(" | "));
+  }
+  console.warn(
+    "Fix: give each role a unique Documents/*.glb source and re-run process-world-fleet.",
+  );
+} else {
+  console.log("\n[ok] all island shells have unique content hashes");
 }
 
 console.log("\nworld fleet bake complete.");

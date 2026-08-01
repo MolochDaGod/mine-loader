@@ -368,7 +368,7 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-home-reef",
     archetype: "home",
     name: "Home · Reef Watch",
-    blurb: "Secondary home pad / sector-1 reef shell.",
+    blurb: "Secondary home — unique sector_01 reef shell.",
     seed: 424243,
     alwaysInWorld: true,
     shellModel: "sector_01_home_reef",
@@ -379,17 +379,17 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-tropical-alpha",
     archetype: "tropical",
     name: "Tropical · Palm Ring",
-    blurb: "Classic palm coast seed — sail + beach harvest.",
+    blurb: "Unique sector_02 tropical shell — sail + beach harvest.",
     seed: 202406,
     alwaysInWorld: true,
-    shellModel: "tropical_island",
+    shellModel: "sector_02_tropical",
     icon: "🏝️",
   },
   {
     id: "prefab-tropical-beta",
     archetype: "tropical",
     name: "Tropical · Practice Atoll",
-    blurb: "Alternate tropical seed for practice sails.",
+    blurb: "Distinct tropical_practice_island shell for practice sails.",
     seed: 202407,
     alwaysInWorld: false,
     shellModel: "tropical_practice_island",
@@ -400,20 +400,20 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-mountain-spire",
     archetype: "mountain",
     name: "Mountain · Spire Ridge",
-    blurb: "Ore-rich mountain seed with cave shell.",
+    blurb: "Ore-rich pad on sector_05 modular terrain shell.",
     seed: 77002,
     alwaysInWorld: true,
-    shellModel: "mountain_cave",
+    shellModel: "sector_05_terrain",
     icon: "⛰️",
   },
   {
     id: "prefab-mountain-lilies",
     archetype: "mountain",
     name: "Mountain · Lily Slope",
-    blurb: "Scenic mountain pad — lilies + ivy.",
+    blurb: "Scenic pad on sector_03 lowpoly + lilies.",
     seed: 77001,
     alwaysInWorld: false,
-    shellModel: "low_poly_island",
+    shellModel: "sector_03_lowpoly",
     landmarkModel: "asiatic_lily",
     icon: "🪷",
   },
@@ -422,20 +422,20 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-volcanic-ash",
     archetype: "volcanic",
     name: "Volcanic · Ash Crown",
-    blurb: "Volcano pack islands — rare nodes, siege heat.",
+    blurb: "Siege heat on sector_08 skycastle shell.",
     seed: 88002,
     alwaysInWorld: true,
-    shellModel: "chicken_gun_islands",
+    shellModel: "sector_08_skycastle",
     icon: "🌋",
   },
   {
     id: "prefab-volcanic-rim",
     archetype: "volcanic",
     name: "Volcanic · Rim Camp",
-    blurb: "Second volcanic seed for event rotation.",
+    blurb: "Rim camp on sector_09 castle-town shell (distinct seed).",
     seed: 88022,
     alwaysInWorld: false,
-    shellModel: "chicken_gun_islands",
+    shellModel: "sector_09_castle_town",
     icon: "🔥",
   },
   // —— Plains ——
@@ -443,20 +443,20 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-plains-meadow",
     archetype: "plains",
     name: "Plains · Open Meadow",
-    blurb: "Grass settlement seed — farms and redwoods.",
+    blurb: "Grass settlement on sector_03 lowpoly shell.",
     seed: 55010,
     alwaysInWorld: true,
-    shellModel: "low_poly_island",
+    shellModel: "sector_03_lowpoly",
     icon: "🌾",
   },
   {
     id: "prefab-plains-isles",
     archetype: "plains",
     name: "Plains · Pack Isles",
-    blurb: "islands_pack multi-pad plains seed.",
+    blurb: "Multi-pad plains on sector_09 castle-town shell.",
     seed: 55011,
     alwaysInWorld: false,
-    shellModel: "islands_pack",
+    shellModel: "sector_09_castle_town",
     icon: "🟩",
   },
   // —— Boss ——
@@ -464,7 +464,7 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-boss-arena3",
     archetype: "boss",
     name: "Boss · Arena 3",
-    blurb: "Sector-held boss pad — always available for fights.",
+    blurb: "Combat pad — unique arena3 shell + hostiles.",
     seed: 44002,
     alwaysInWorld: true,
     shellModel: "arena3",
@@ -474,10 +474,10 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-boss-hollow-seed",
     archetype: "boss",
     name: "Boss · Hollow Seed",
-    blurb: "Boss archetype seed (arena3 shell) for world map pin.",
+    blurb: "Boss seed on sector_04 docks shell (distinct from arena3).",
     seed: 1337,
     alwaysInWorld: false,
-    shellModel: "arena3",
+    shellModel: "sector_04_docks",
     icon: "☠️",
   },
   // —— Event ——
@@ -485,10 +485,10 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-event-tavern",
     archetype: "event",
     name: "Event · Pirate Tavern",
-    blurb: "Landmark event pad — Shallowstead inn.",
+    blurb: "Shallowstead inn on sector_07 village shell.",
     seed: 88004,
     alwaysInWorld: true,
-    shellModel: "low_poly_island",
+    shellModel: "sector_07_village",
     landmarkModel: "shallowstead_pirate_tavern",
     icon: "🍺",
   },
@@ -496,20 +496,20 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     id: "prefab-event-beach",
     archetype: "event",
     name: "Event · Beach Skirmish",
-    blurb: "Timed beach event shell + rich harvest.",
+    blurb: "Timed beach on sector_06 beach shell.",
     seed: 88001,
     alwaysInWorld: false,
-    shellModel: "event_beach_skirmish",
+    shellModel: "sector_06_beach",
     icon: "⛱️",
   },
   {
     id: "prefab-event-sky",
     archetype: "event",
     name: "Event · Sky Fort",
-    blurb: "Fortress assault event seed.",
+    blurb: "Fortress on sector_08 skycastle (seed 88003 layout).",
     seed: 88003,
     alwaysInWorld: false,
-    shellModel: "event_sky_fort",
+    shellModel: "sector_08_skycastle",
     icon: "🏯",
   },
 ];
@@ -605,26 +605,54 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
   const shell = opts.shellModel ?? kit.shellModel;
   const landmark = opts.landmarkModel ?? kit.landmarkModel;
 
+  // Seed-unique water pool + pillars so prefabs never share one box layout
+  const ww = Math.min(48, Math.floor(size * (0.22 + rng() * 0.2)));
+  const wl = Math.min(40, Math.floor(size * (0.18 + rng() * 0.18)));
   const map: MapSpec = {
     kind: "arena",
     ground: G,
-    wallHeight: opts.archetype === "boss" ? 12 : 8,
-    wallThickness: 2,
+    wallHeight:
+      opts.archetype === "boss" ? 12 : opts.archetype === "volcanic" ? 10 : 6 + Math.floor(rng() * 4),
+    wallThickness: opts.archetype === "boss" ? 3 : 1 + Math.floor(rng() * 2),
     bedrockLayers: 1,
     stoneLayers: opts.archetype === "mountain" || opts.archetype === "volcanic" ? 3 : 2,
     oreLayers: kit.harvestRich ? 1 : 0,
     water: {
-      x: C - 20,
-      z: C - 28,
-      w: Math.min(48, Math.floor(size * 0.35)),
-      l: Math.min(40, Math.floor(size * 0.3)),
-      depth: 16,
+      x: Math.floor(6 + rng() * (size - ww - 12)),
+      z: Math.floor(6 + rng() * (size - wl - 12)),
+      w: ww,
+      l: wl,
+      depth: 12 + Math.floor(rng() * 12),
     },
     floorBlock: kit.floor,
     wallBlock: opts.archetype === "volcanic" ? "stone" : "brickGrey",
     grassField: kit.greenScatter !== false && opts.archetype !== "boss",
-    grassCenter: { x: C - 6, z: C },
-    grassHalfExtents: { x: 16, z: 14 },
+    grassCenter: { x: C - 6 + Math.floor(rng() * 8) - 4, z: C + Math.floor(rng() * 6) - 3 },
+    grassHalfExtents: { x: 12 + Math.floor(rng() * 10), z: 10 + Math.floor(rng() * 10) },
+    pillars:
+      opts.archetype === "boss" || rng() > 0.35
+        ? [
+            {
+              x: C - 8 - Math.floor(rng() * 6),
+              z: C + 4 + Math.floor(rng() * 4),
+              r: 1,
+              height: 3 + Math.floor(rng() * 4),
+            },
+            {
+              x: C + 10 + Math.floor(rng() * 4),
+              z: C - 6 - Math.floor(rng() * 4),
+              r: 1,
+              height: 4 + Math.floor(rng() * 3),
+            },
+          ]
+        : [],
+    minions:
+      opts.archetype === "boss" || opts.archetype === "volcanic"
+        ? [
+            { x: C + 6, z: C + 8, scale: 1 },
+            { x: C - 8, z: C + 10, scale: 1.05 },
+          ]
+        : undefined,
   };
 
   const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
@@ -726,6 +754,33 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
         yaw: rng() * Math.PI * 2,
       }),
     );
+  }
+
+  // Hostile brain NPCs (enemy behavior → updateFoes + A* on arena nav)
+  if (
+    opts.archetype === "boss" ||
+    opts.archetype === "volcanic" ||
+    opts.archetype === "event" ||
+    rng() > 0.55
+  ) {
+    const hostileN =
+      opts.archetype === "boss" ? 3 : opts.archetype === "volcanic" ? 2 : 1;
+    for (let i = 0; i < hostileN; i++) {
+      const ang = rng() * Math.PI * 2;
+      const dist = 10 + rng() * 12;
+      npcs.push(
+        npc(
+          i === 0 ? "villager_knight" : "box_hero",
+          at(C + Math.cos(ang) * dist, C + Math.sin(ang) * dist),
+          {
+            yaw: ang + Math.PI,
+            behavior: opts.archetype === "boss" && i === 0 ? "boss" : "enemy",
+            npcId: opts.archetype === "boss" && i === 0 ? "disc_tyrant" : "bandit",
+            scale: opts.archetype === "boss" && i === 0 ? 2.2 : 1,
+          },
+        ),
+      );
+    }
   }
 
   // Ambient NPCs

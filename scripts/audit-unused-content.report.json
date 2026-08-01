@@ -1,0 +1,395 @@
+{
+  "summary": {
+    "mapTemplatesInLobby": 0,
+    "dungeonTemplates": 0,
+    "islandPrefabs": 15,
+    "deadBuildersInMapTemplates": [
+      "buildDungeonWorldFile"
+    ],
+    "liveBuilders": [
+      "buildWaterTaigaVillageLobby",
+      "buildStarterVillage",
+      "buildHollowArena",
+      "buildDungeonFile",
+      "buildPirateTestIsland",
+      "buildTurtleIslandEvent",
+      "buildFleetShellMap",
+      "buildSurvivalSeed"
+    ],
+    "unusedCharacters": 5,
+    "unusedProps": 112,
+    "unusedAnimals": 9,
+    "unusedCreatures": 17,
+    "unusedTools": 1,
+    "unusedWeapons": 0,
+    "npcChatPersonalities": 5,
+    "npcChatNeverPlaced": 0,
+    "islandHelpersNeverImported": [
+      "getPrefab",
+      "ISLAND_CDN_PREFIX",
+      "buildIslandForEditor"
+    ],
+    "deadSeedExports": 14,
+    "dungeonConstsDead": []
+  },
+  "maps": {
+    "lobbyPickable": [],
+    "dungeonPickable": [],
+    "islandPrefabs": [
+      "prefab-home-pirate",
+      "prefab-home-reef",
+      "prefab-tropical-alpha",
+      "prefab-tropical-beta",
+      "prefab-mountain-spire",
+      "prefab-mountain-lilies",
+      "prefab-volcanic-ash",
+      "prefab-volcanic-rim",
+      "prefab-plains-meadow",
+      "prefab-plains-isles",
+      "prefab-boss-arena3",
+      "prefab-boss-hollow-seed",
+      "prefab-event-tavern",
+      "prefab-event-beach",
+      "prefab-event-sky"
+    ],
+    "neverHardcodedByIdOutsideMapTemplates": [],
+    "note": "Lobby lists MAP_TEMPLATES / DUNGEON_TEMPLATES — maps with 0 hardcoded refs are still playable from the picker."
+  },
+  "builders": {
+    "live": [
+      "buildWaterTaigaVillageLobby",
+      "buildStarterVillage",
+      "buildHollowArena",
+      "buildDungeonFile",
+      "buildPirateTestIsland",
+      "buildTurtleIslandEvent",
+      "buildFleetShellMap",
+      "buildSurvivalSeed"
+    ],
+    "dead": [
+      "buildDungeonWorldFile"
+    ]
+  },
+  "islandHelpers": [
+    {
+      "name": "ISLAND_BIOME_KITS",
+      "refsOutside": 5,
+      "dead": false
+    },
+    {
+      "name": "ISLAND_PREFABS",
+      "refsOutside": 4,
+      "dead": false
+    },
+    {
+      "name": "prefabsByArchetype",
+      "refsOutside": 2,
+      "dead": false
+    },
+    {
+      "name": "alwaysInWorldPrefabs",
+      "refsOutside": 2,
+      "dead": false
+    },
+    {
+      "name": "getPrefab",
+      "refsOutside": 0,
+      "dead": true
+    },
+    {
+      "name": "ISLAND_CDN_PREFIX",
+      "refsOutside": 0,
+      "dead": true
+    },
+    {
+      "name": "fleetCdnKey",
+      "refsOutside": 2,
+      "dead": false
+    },
+    {
+      "name": "buildIslandWorldFile",
+      "refsOutside": 6,
+      "dead": false
+    },
+    {
+      "name": "buildPrefabIsland",
+      "refsOutside": 4,
+      "dead": false
+    },
+    {
+      "name": "buildIslandForEditor",
+      "refsOutside": 0,
+      "dead": true
+    },
+    {
+      "name": "islandContentFingerprint",
+      "refsOutside": 5,
+      "dead": false
+    }
+  ],
+  "npcChat": [
+    {
+      "id": "blacksmith",
+      "placedAsNpcId": 4,
+      "engineRefs": 51,
+      "unused": false
+    },
+    {
+      "id": "witch",
+      "placedAsNpcId": 1,
+      "engineRefs": 24,
+      "unused": false
+    },
+    {
+      "id": "explorer",
+      "placedAsNpcId": 5,
+      "engineRefs": 70,
+      "unused": false
+    },
+    {
+      "id": "librarian",
+      "placedAsNpcId": 2,
+      "engineRefs": 12,
+      "unused": false
+    },
+    {
+      "id": "trader",
+      "placedAsNpcId": 8,
+      "engineRefs": 17,
+      "unused": false
+    }
+  ],
+  "catalogUnused": {
+    "characters": [
+      "race_human",
+      "race_orc",
+      "race_dwarf",
+      "race_undead",
+      "race_barbarian"
+    ],
+    "props": [
+      "leaf_generation",
+      "bridge",
+      "bellow",
+      "blast_furnace_animated",
+      "antique_loom",
+      "dwarven_minecart",
+      "pyramid",
+      "australia_pack",
+      "block_assets",
+      "kit_floor",
+      "kit_wall",
+      "kit_wall_corner",
+      "kit_wall_door",
+      "kit_wall_window",
+      "kit_roof",
+      "blocks_pack_ores",
+      "blocks_collection",
+      "blocks_pack_2",
+      "spear_rack",
+      "hats_pack_4",
+      "hats_pack_5",
+      "village_barrel",
+      "tvs_bush",
+      "tvs_chair",
+      "village_crate",
+      "tvs_fence",
+      "tvs_fence_post",
+      "village_house",
+      "village_inn",
+      "village_lamppost",
+      "village_market_box",
+      "village_shop",
+      "village_stall",
+      "tvs_table",
+      "village_triple_lamppost",
+      "knights_banner",
+      "knights_bridge",
+      "knights_chair",
+      "knights_chest",
+      "castle_gate",
+      "castle_keep",
+      "tvs_keg",
+      "knights_statue",
+      "tvs_stool",
+      "knights_table",
+      "castle_tower_door",
+      "castle_wall",
+      "castle_wall_stairs",
+      "blackberry_bush",
+      "blueberry_bush",
+      "trough_empty",
+      "farm_house",
+      "farm_fence",
+      "farm_fence_post",
+      "trough_food",
+      "hay_bale",
+      "med_plant",
+      "orange_tree",
+      "crop_potato",
+      "crop_pumpkin",
+      "crop_soil",
+      "strawberry_bush",
+      "crop_tomato",
+      "trough_water",
+      "crop_wheat",
+      "farm_windmill",
+      "crop_young",
+      "palace_carriage",
+      "palace_fence",
+      "palace_fence_post",
+      "palace_fountain",
+      "palace",
+      "potted_bush",
+      "potted_tree",
+      "tvs_bush2",
+      "cathedral",
+      "grave_cross",
+      "grave_stone",
+      "cathedral_statue",
+      "magic_stone",
+      "sword_in_stone",
+      "wizard_tower",
+      "ranger_banner",
+      "ranger_campfire",
+      "ranger_chair",
+      "ranger_table",
+      "ranger_tent",
+      "ranger_tower",
+      "ranger_tower_door",
+      "ranger_wall",
+      "castle_wall_ladder",
+      "food_beer",
+      "food_beer_glass",
+      "gem_blue",
+      "food_bread_bun",
+      "food_chicken_leg",
+      "loot_coin",
+      "loot_gold_bar",
+      "food_grapes",
+      "gem_green",
+      "food_pie",
+      "food_pork_chop",
+      "gem_red",
+      "food_sausage",
+      "food_sausage_links",
+      "food_tomatoes",
+      "potion_green",
+      "potion_yellow",
+      "grail",
+      "tome",
+      "knights_arrow",
+      "ranger_arrow"
+    ],
+    "animals": [
+      "saddled_pig",
+      "war_horse",
+      "cow",
+      "bull",
+      "goat",
+      "duck",
+      "mallard",
+      "rooster",
+      "corgi"
+    ],
+    "creatures": [
+      "skeleton_warrior",
+      "skeleton_warrior_alt",
+      "end_enforcer",
+      "iron_golem",
+      "iron_golem_vox",
+      "tusker",
+      "rhinoceros",
+      "werewolf",
+      "drake",
+      "karate_boss",
+      "voxel_lava",
+      "cannon_creature",
+      "indominus_rex",
+      "mutant_zombie",
+      "mutant_drowned",
+      "better_enderman",
+      "upgraded_iron_golem"
+    ],
+    "tools": [
+      "sawed_shotgun"
+    ],
+    "weapons": []
+  },
+  "dungeonPackage": [
+    {
+      "name": "DUNGEON_CHARS",
+      "refs": 51,
+      "onlyDefined": false
+    },
+    {
+      "name": "REFERENCE_DUNGEONS",
+      "refs": 4,
+      "onlyDefined": false
+    }
+  ],
+  "seedExportsUnused": [
+    {
+      "file": "artifacts/voxelcraft/src/lib/islandSeeds.ts",
+      "name": "getPrefab"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/islandSeeds.ts",
+      "name": "buildIslandForEditor"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/islandSeeds.ts",
+      "name": "ISLAND_CDN_PREFIX"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/mapTemplates.ts",
+      "name": "DEFAULT_LOBBY_MAP_ID"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/dragonIslands.ts",
+      "name": "getDragonIslandTheme"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/dragonIslands.ts",
+      "name": "buildMountainBlockEdits"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/fallenKingsHorn.ts",
+      "name": "hornBossDropChance"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/fallenKingsHorn.ts",
+      "name": "FALLEN_KINGS_HORN_MODEL"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/fallenKingsHorn.ts",
+      "name": "FALLEN_KINGS_PROGRESS_KEY"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/fallenKingsHorn.ts",
+      "name": "REALM_BIOMES"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/worldContent.ts",
+      "name": "isArmorTierEnabled"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/worldContent.ts",
+      "name": "isWeaponEnabled"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/storage.ts",
+      "name": "defaultPlayer"
+    },
+    {
+      "file": "artifacts/voxelcraft/src/lib/storage.ts",
+      "name": "defaultWorld"
+    }
+  ],
+  "serverLobbyRoutes": [
+    "GET /lobby/worlds",
+    "POST /lobby/worlds",
+    "POST /lobby/worlds/:id/invite",
+    "POST /lobby/join"
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "id": "chain_lightning",
+  "name": "Chain Lightning",
+  "category": "lightning",
+  "source": "grudgedot-effects-playground",
+  "description": "Branching bolts of electric fury",
+  "colors": {
+    "primary": "#ffff00",
+    "secondary": "#88ccff"
+  },
+  "timing": {
+    "duration": 0.5,
+    "loop": true,
+    "speed": 1
+  },
+  "shader": "lightning",
+  "particles": {
+    "count": 200,
+    "size": 0.1,
+    "opacity": 0.9,
+    "blending": "additive"
+  },
+  "geometry": {
+    "type": "plane",
+    "width": 0.5,
+    "height": 6,
+    "segments": [
+      8,
+      32
+    ],
+    "branches": 3
+  },
+  "bloom": {
+    "strength": 2,
+    "radius": 0.5,
+    "threshold": 0.1
+  },
+  "light": {
+    "color": "#ffff00",
+    "intensity": 5,
+    "distance": 10
+  },
+  "tags": [
+    "lightning",
+    "electric",
+    "chain",
+    "ranged",
+    "spell"
+  ],
+  "grudgeUUID": "GRDG-3DFX-D3CC51ED"
+}

@@ -34,6 +34,13 @@ import {
   listDragonIslandThemes,
   dragonMapTemplateId,
 } from "./dragonIslands";
+import {
+  mapIdentityFor,
+  sectorMapIdentity,
+  SECTOR_SHELL_BY_INDEX,
+  type MapFloor,
+  type MapIdentity,
+} from "./mapIdentity";
 
 /**
  * Pre-made maps + Minecraft-style survival seed worlds. Arena/dungeon templates
@@ -122,7 +129,9 @@ export function mapTemplateGroup(tpl: MapTemplate): MapGroup {
   ) {
     return "home";
   }
-  return "home";
+  if (tpl.id.startsWith("dragon-") || tpl.id.includes("boss")) return "boss";
+  if (tpl.id.startsWith("reward-")) return "reward";
+  return "islands";
 }
 
 let _seq = 0;
@@ -1049,35 +1058,71 @@ function buildFleetShellMap(opts: {
   /** Scatter redwood trees 4–8 m + green plants */
   greenScatter?: boolean;
   beach?: boolean;
+  /** Seed-unique water/relief/hostiles from mapIdentity */
+  identity?: MapIdentity;
 }): WorldFile {
   _seq = 0;
+  const id =
+    opts.identity ??
+    mapIdentityFor(opts.seed, opts.shellModel, {
+      floor: (opts.floor as MapFloor) || undefined,
+      harvestRich: opts.harvestRich,
+      withRaft: opts.withRaft,
+      grass: opts.greenScatter,
+      landmarkModel: opts.landmarkModel,
+    });
   const G = 48;
   const Y = G + 1;
   const C = 64; // 128 arena center
   const map: MapSpec = {
     kind: "arena",
     ground: G,
-    wallHeight: 8,
-    wallThickness: 2,
+    wallHeight: id.wallHeight,
+    wallThickness: id.wallThickness,
     bedrockLayers: 1,
-    stoneLayers: 2,
-    oreLayers: 1,
-    water: { x: 70, z: 40, w: 40, l: 48, depth: 16 },
-    floorBlock: opts.floor ?? "sand",
-    wallBlock: "stone",
-    grassField: true,
-    grassCenter: { x: C - 8, z: C },
-    grassHalfExtents: { x: 18, z: 16 },
+    stoneLayers: 2 + Math.floor((opts.seed % 3)),
+    oreLayers: id.harvestRich ? 1 : 0,
+    water: id.waterOffset,
+    floorBlock: opts.floor ?? id.floor,
+    wallBlock: id.wall,
+    grassField: id.grass,
+    grassCenter: {
+      x: C - 8 + (opts.seed % 7) - 3,
+      z: C + (opts.seed % 5) - 2,
+    },
+    grassHalfExtents: {
+      x: 14 + (opts.seed % 8),
+      z: 12 + (opts.seed % 6),
+    },
+    // Seed-unique cover pillars so layouts aren't one flat box
+    pillars: [
+      {
+        x: C - 10 - (opts.seed % 4),
+        z: C + 6 + (opts.seed % 3),
+        r: 1,
+        height: 3 + (opts.seed % 3),
+      },
+      {
+        x: C + 12 + (opts.seed % 3),
+        z: C - 8,
+        r: 1,
+        height: 4 + (opts.seed % 2),
+      },
+    ],
   };
   const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
   const WY = G - 1;
 
-  const palms = [
-    [C - 20, C - 14],
-    [C + 8, C - 18],
-    [C - 16, C + 16],
-    [C + 12, C + 14],
-  ] as const;
+  // Seed-rotated palm ring so sectors don't share prop layouts
+  const palmBase = (opts.seed * 17) % 360;
+  const palms = [0, 90, 180, 270].map((deg, i) => {
+    const rad = ((palmBase + deg) * Math.PI) / 180;
+    const dist = 16 + (i % 2) * 4 + (opts.seed % 3);
+    return [
+      Math.round(C + Math.cos(rad) * dist),
+      Math.round(C + Math.sin(rad) * dist),
+    ] as const;
+  });
   // Sector / event / lobby shell harvest seeds from stylised + woods packs
   const rocks: {
     x: number;
@@ -1177,15 +1222,65 @@ function buildFleetShellMap(opts: {
     );
   }
 
+  // Friendly vendors + optional hostiles (pathfind + attack in Play)
+  const npcs: NpcObject[] = [
+    npc("crusader", at(C - 12, C - 4), {
+      yaw: Math.PI,
+      behavior: "patrol",
+      patrolRadius: 5,
+      patrolSpeed: 1.2,
+    }),
+    npc("box_hero", at(C - 10, C - 6), {
+      npcId: "trader",
+      yaw: 0,
+      behavior: "idle",
+    }),
+  ];
+  const hostileModels = ["box_hero", "villager_knight", "villager_archer"];
+  for (let h = 0; h < id.hostiles; h++) {
+    const ang = (h / Math.max(1, id.hostiles)) * Math.PI * 2 + opts.seed * 0.01;
+    const dist = 14 + h * 3;
+    npcs.push(
+      npc(
+        hostileModels[h % hostileModels.length]!,
+        at(C + Math.cos(ang) * dist, C + Math.sin(ang) * dist),
+        {
+          yaw: ang + Math.PI,
+          behavior: "enemy",
+          npcId: h === 0 ? "shell_warden" : "bandit",
+          scale: 1 + h * 0.05,
+        },
+      ),
+    );
+  }
+
+  // Pathfinding demo routes (dock ↔ plaza) for allies/path movers
+  const paths: PathObject[] = [
+    {
+      id: nextId("path"),
+      kind: "path",
+      loop: true,
+      speed: 1.4,
+      waypoints: [
+        { x: C - 14, y: Y, z: C - 8 },
+        { x: C - 8, y: Y, z: C },
+        { x: C + 10, y: Y, z: C + 10 },
+        {
+          x: id.waterOffset.x + id.waterOffset.w / 2,
+          y: Y,
+          z: id.waterOffset.z + 2,
+        },
+      ],
+    },
+  ];
+
   const scene: SceneDoc = {
     ...emptyScene(),
     map,
     props,
     harvestables,
-    npcs: [
-      npc("crusader", at(C - 12, C - 4), { yaw: Math.PI }),
-      npc("box_hero", at(C - 10, C - 6), { npcId: "trader", yaw: 0 }),
-    ],
+    npcs,
+    paths,
     spawn: { x: C - 14, y: Y, z: C - 8 },
   };
 
@@ -1194,18 +1289,18 @@ function buildFleetShellMap(opts: {
     version: 1,
     name: opts.name,
     createdAt: Date.now(),
-    world: { seed: opts.seed, chunkIdx: 4, tod: 11 },
+    world: { seed: opts.seed, chunkIdx: 4, tod: id.tod },
     scene,
   };
 }
 
 function sectorTemplate(
   index: number,
-  modelKey: string,
+  _legacyModelKey: string,
   name: string,
   blurbExtra: string,
-  harvestRich = false,
-  extra?: {
+  _harvestRich = false,
+  _extra?: {
     landmarkModel?: string;
     floor?: string;
     beach?: boolean;
@@ -1213,10 +1308,12 @@ function sectorTemplate(
   },
 ): MapTemplate {
   const seed = 50000 + index * 97;
+  const identity = sectorMapIdentity(index);
+  const shell = SECTOR_SHELL_BY_INDEX[index] ?? identity.shellModel;
   return {
     id: `sector-${String(index).padStart(2, "0")}`,
     name: `Sector ${index} · ${name}`,
-    blurb: `${blurbExtra} Fleet shell \`${modelKey}\`.`,
+    blurb: `${blurbExtra} Unique fleet shell \`${shell}\` · seed ${seed}.`,
     size: "Sector · 128",
     group: "sector",
     icon: "🌊",
@@ -1225,14 +1322,15 @@ function sectorTemplate(
     build: () =>
       buildFleetShellMap({
         name: `Sector ${index} · ${name}`,
-        shellModel: modelKey,
+        shellModel: shell,
         seed,
-        harvestRich,
-        withRaft: index <= 4,
-        landmarkModel: extra?.landmarkModel,
-        floor: extra?.floor,
-        beach: extra?.beach,
-        greenScatter: extra?.greenScatter ?? true,
+        harvestRich: identity.harvestRich,
+        withRaft: identity.withRaft,
+        landmarkModel: identity.landmarkModel,
+        floor: identity.floor,
+        beach: identity.floor === "sand",
+        greenScatter: identity.grass,
+        identity,
       }),
   };
 }
@@ -1452,7 +1550,7 @@ export const MAP_TEMPLATES: MapTemplate[] = [
   {
     id: "lobby-hub",
     name: "Lobby Hub",
-    blurb: "Pre-game lobby island + docks — fleet character showcase pad.",
+    blurb: "Pre-game lobby island + docks — unique `lobby_hub_island` shell + character pad.",
     size: "Lobby · 128",
     group: "home",
     icon: "🏛️",
@@ -1465,89 +1563,28 @@ export const MAP_TEMPLATES: MapTemplate[] = [
         seed: 11001,
         floor: "grass",
         withRaft: true,
+        identity: mapIdentityFor(11001, "lobby_hub_island", {
+          floor: "grass",
+          withRaft: true,
+          hostiles: 0,
+          grass: true,
+        }),
       }),
   },
-  // Improved shells: tropical_island / low_poly / islands_pack / chicken_gun / tavern
-  sectorTemplate(
-    1,
-    "islands_pack",
-    "Home Reef",
-    "Shallow reef (islands_pack Island mesh). Redwoods + plants on green pads.",
-    false,
-    { floor: "sand", beach: true },
-  ),
-  sectorTemplate(
-    2,
-    "tropical_island",
-    "Tropical Ring",
-    "Full tropical_island shell for sail practice.",
-    true,
-    { floor: "sand", beach: true },
-  ),
-  sectorTemplate(
-    3,
-    "low_poly_island",
-    "Lowpoly Isles",
-    "Open low_poly_island exploration pads.",
-    false,
-    { floor: "grass" },
-  ),
-  sectorTemplate(
-    4,
-    "chicken_gun_islands",
-    "Trade Docks",
-    "Chicken-gun island pack (ships + small isles) for trade & upgrades.",
-    false,
-    { floor: "sand", beach: true },
-  ),
-  sectorTemplate(
-    5,
-    "low_poly_island",
-    "Modular Terrain",
-    "Land height adjustment on low-poly shell.",
-    false,
-    { floor: "grass" },
-  ),
-  sectorTemplate(
-    6,
-    "tropical_island",
-    "Beach Arena",
-    "Landing & skirmish beach on tropical shell.",
-    false,
-    { floor: "sand", beach: true },
-  ),
-  sectorTemplate(
-    7,
-    "low_poly_island",
-    "Settlement",
-    "Village shell + Shallowstead tavern + viking fisherman dock for neutral NPCs.",
-    true,
-    {
-      floor: "grass",
-      landmarkModel: "viking_fisherman_house",
-      greenScatter: true,
-    },
-  ),
-  sectorTemplate(
-    8,
-    "chicken_gun_islands",
-    "Sky Fortress",
-    "Dramatic chicken-gun volcanic/spiked isles for siege tests.",
-    true,
-    { floor: "stone" },
-  ),
-  sectorTemplate(
-    9,
-    "islands_pack",
-    "Castle Town",
-    "Islands pack capital-edge pads + redwood green belt.",
-    true,
-    { floor: "grass" },
-  ),
+  // UNIQUE sector shells (sector_01…09) — never reuse tropical_island/low_poly for all
+  sectorTemplate(1, "sector_01_home_reef", "Home Reef", "Unique reef shell `sector_01_home_reef`."),
+  sectorTemplate(2, "sector_02_tropical", "Tropical Ring", "Unique tropical shell `sector_02_tropical`."),
+  sectorTemplate(3, "sector_03_lowpoly", "Lowpoly Isles", "Unique exploration shell `sector_03_lowpoly`."),
+  sectorTemplate(4, "sector_04_docks", "Trade Docks", "Unique docks shell `sector_04_docks`."),
+  sectorTemplate(5, "sector_05_terrain", "Modular Terrain", "Unique modular terrain `sector_05_terrain`."),
+  sectorTemplate(6, "sector_06_beach", "Beach Arena", "Unique beach shell `sector_06_beach`."),
+  sectorTemplate(7, "sector_07_village", "Settlement", "Unique village shell `sector_07_village` + viking dock."),
+  sectorTemplate(8, "sector_08_skycastle", "Sky Fortress", "Unique fortress shell `sector_08_skycastle`."),
+  sectorTemplate(9, "sector_09_castle_town", "Castle Town", "Unique capital shell `sector_09_castle_town`."),
   {
     id: "event-beach-skirmish",
     name: "Event · Beach Skirmish",
-    blurb: "Timed beach event on tropical_island + palm/rock harvest.",
+    blurb: "Timed beach event on unique sector_06 beach shell + hostiles.",
     size: "Event · 128",
     group: "event",
     icon: "⛱️",
@@ -1556,18 +1593,24 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () =>
       buildFleetShellMap({
         name: "Event · Beach Skirmish",
-        shellModel: "tropical_island",
+        shellModel: "sector_06_beach",
         seed: 88001,
         withRaft: true,
         floor: "sand",
         beach: true,
         greenScatter: true,
+        identity: mapIdentityFor(88001, "sector_06_beach", {
+          floor: "sand",
+          withRaft: true,
+          hostiles: 2,
+          harvestRich: true,
+        }),
       }),
   },
   {
     id: "event-sky-fort",
     name: "Event · Sky Fort",
-    blurb: "Fortress assault on chicken_gun dramatic islands.",
+    blurb: "Fortress assault on unique sector_08 skycastle shell.",
     size: "Event · 128",
     group: "event",
     icon: "🏯",
@@ -1576,16 +1619,22 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () =>
       buildFleetShellMap({
         name: "Event · Sky Fort",
-        shellModel: "chicken_gun_islands",
+        shellModel: "sector_08_skycastle",
         seed: 88002,
         harvestRich: true,
-        greenScatter: true,
+        greenScatter: false,
+        identity: mapIdentityFor(88002, "sector_08_skycastle", {
+          floor: "stone",
+          hostiles: 3,
+          harvestRich: true,
+          grass: false,
+        }),
       }),
   },
   {
     id: "event-pirate-tavern",
     name: "Event · Pirate Tavern",
-    blurb: "Shallowstead inn / pirate tavern landmark event pad.",
+    blurb: "Shallowstead inn on unique sector_07 village shell.",
     size: "Event · 128",
     group: "event",
     icon: "🍺",
@@ -1594,20 +1643,26 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () =>
       buildFleetShellMap({
         name: "Event · Pirate Tavern",
-        shellModel: "low_poly_island",
+        shellModel: "sector_07_village",
         landmarkModel: "shallowstead_pirate_tavern",
         seed: 88004,
         floor: "grass",
         harvestRich: true,
         greenScatter: true,
         withRaft: true,
+        identity: mapIdentityFor(88004, "sector_07_village", {
+          floor: "grass",
+          hostiles: 1,
+          harvestRich: true,
+          landmarkModel: "shallowstead_pirate_tavern",
+        }),
       }),
   },
   {
     id: "elven-island",
     name: "Elven Island",
     blurb:
-      "Fabled / elven forest island — treehouse landmark, redwoods, green understory.",
+      "Fabled / elven forest — unique sector_03 lowpoly shell + treehouse.",
     size: "Elven · 128",
     group: "home",
     icon: "🧝",
@@ -1616,7 +1671,7 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () =>
       buildFleetShellMap({
         name: "Elven Island",
-        shellModel: "low_poly_island",
+        shellModel: "sector_03_lowpoly",
         landmarkModel: "elven_treehouse",
         seed: 55001,
         floor: "grass",
@@ -1637,19 +1692,24 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () =>
       buildFleetShellMap({
         name: "Event · Elven Grove",
-        shellModel: "low_poly_island",
+        shellModel: "sector_03_lowpoly",
         landmarkModel: "elven_treehouse",
         seed: 55002,
         floor: "grass",
         harvestRich: true,
         greenScatter: true,
+        identity: mapIdentityFor(55002, "sector_03_lowpoly", {
+          floor: "grass",
+          hostiles: 1,
+          harvestRich: true,
+        }),
       }),
   },
   {
     id: "event-dark-elf-canopy",
     name: "Event · Dark Elf Canopy",
     blurb:
-      "Dark-elf event zone — same treehouse landmark on shadowed forest pad (cooler lighting tags).",
+      "Dark-elf canopy on sector_05 terrain shell (distinct pad) + cooler floor.",
     size: "Event · 128",
     group: "event",
     icon: "🌑",
@@ -1658,12 +1718,18 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () =>
       buildFleetShellMap({
         name: "Event · Dark Elf Canopy",
-        shellModel: "low_poly_island",
+        shellModel: "sector_05_terrain",
         landmarkModel: "elven_treehouse",
         seed: 55003,
         floor: "dirt",
         harvestRich: true,
         greenScatter: true,
+        identity: mapIdentityFor(55003, "sector_05_terrain", {
+          floor: "dirt",
+          hostiles: 2,
+          relief: 1.6,
+          grass: true,
+        }),
       }),
   },
   {

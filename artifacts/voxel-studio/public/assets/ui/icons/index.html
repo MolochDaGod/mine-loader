@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VoxelForge Icon Catalog</title>
+<style>
+  :root {
+    --bg: #0c0e14; --panel: #151823; --panel2: #1d2130; --line: #2a3042;
+    --txt: #e7ecf5; --muted: #97a0b5; --accent: #ffb327; --accent2: #4ea1ff;
+    --good: #46d39a; --chip: #232838;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--txt);
+    font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10; background: rgba(12,14,20,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); padding: 14px 18px;
+  }
+  .titlebar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
+  h1 span { color: var(--accent); }
+  .count { color: var(--muted); font-size: 13px; }
+  .grow { flex: 1; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+  input[type=search], select {
+    background: var(--panel2); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none;
+  }
+  input[type=search] { min-width: 240px; flex: 1; }
+  input[type=search]:focus, select:focus { border-color: var(--accent2); }
+  button {
+    background: var(--panel2); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 12px; font-size: 13px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent2); }
+  button.on { background: var(--accent); color: #1a1300; border-color: var(--accent); font-weight: 600; }
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 12px; padding: 18px; max-width: 1500px; margin: 0 auto;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px; cursor: pointer; transition: transform .08s, border-color .08s;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  }
+  .card:hover { transform: translateY(-2px); border-color: var(--accent2); }
+  .card img { width: 100%; aspect-ratio: 1; object-fit: contain; image-rendering: pixelated;
+    background: #0a0c12; border-radius: 8px; }
+  .card .nm { font-size: 12px; font-weight: 600; line-height: 1.25; }
+  .card .cat { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+  .edited { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+  .cardwrap { position: relative; }
+  .empty { padding: 60px; text-align: center; color: var(--muted); }
+  /* modal */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 20; }
+  .scrim.show { display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .modal {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    width: min(640px, 100%); max-height: 90vh; overflow: auto; padding: 20px;
+  }
+  .modal-top { display: flex; gap: 16px; align-items: flex-start; }
+  .modal-top img { width: 132px; height: 132px; object-fit: contain; image-rendering: pixelated;
+    background: #0a0c12; border-radius: 12px; flex: none; }
+  .modal h2 { margin: 0 0 4px; font-size: 20px; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 10px; font-size: 11px; color: var(--muted); }
+  .chip b { color: var(--txt); font-weight: 600; }
+  .fields { margin-top: 16px; display: grid; gap: 12px; }
+  .field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--muted); margin-bottom: 4px; }
+  .field .val { font-size: 14px; }
+  .field textarea, .field input {
+    width: 100%; background: var(--panel2); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font: inherit; resize: vertical;
+  }
+  .field textarea:focus, .field input:focus { border-color: var(--accent2); outline: none; }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+  .x { margin-left: auto; }
+  .hint { color: var(--muted); font-size: 12px; padding: 0 18px 24px; max-width: 1500px; margin: 0 auto; }
+  a { color: var(--accent2); }
+</style>
+</head>
+<body>
+<header>
+  <div class="titlebar">
+    <h1>VoxelForge <span>Icon Catalog</span></h1>
+    <span class="count" id="count">loading…</span>
+    <div class="grow"></div>
+    <button id="editToggle" title="Toggle edit mode">Edit: off</button>
+    <button id="exportBtn" title="Download an updated CSV with your edits">Export CSV</button>
+    <button id="resetBtn" title="Discard all your edits">Reset edits</button>
+  </div>
+  <div class="controls">
+    <input type="search" id="q" placeholder="Search name, use, crafting, mining…" />
+    <select id="fCat"><option value="">All categories</option></select>
+    <select id="fPack"><option value="">All packs</option></select>
+    <select id="fTier"><option value="">All tiers</option></select>
+    <select id="fSlot"><option value="">All slots</option></select>
+  </div>
+</header>
+
+<div class="grid" id="grid"></div>
+<p class="hint">
+  Tip: turn <b>Edit</b> on, click any icon, and change its name / use / crafting / resource / mining text.
+  Your edits are saved in this browser and can be shipped back out with <b>Export CSV</b>
+  (replace <code>voxel-icons.csv</code> with the download). Editable fields shown in the detail panel.
+</p>
+
+<div class="scrim" id="scrim">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script>
+const STORAGE_KEY = "voxelforge.iconcat.overrides.v1";
+let HEADERS = [];
+let ROWS = [];
+let overrides = {};
+try { overrides = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {}; } catch (_) { overrides = {}; }
+
+const EDITABLE = ["name", "use", "craft_role", "crafting", "resource_info", "mining_info", "category", "slot", "set", "tier"];
+const LABELS = {
+  use: "Use", craft_role: "Craft role", crafting: "Crafting",
+  resource_info: "Resource info", mining_info: "Mining info",
+  category: "Category", slot: "Slot", set: "Set", tier: "Tier", name: "Name",
+};
+
+// --- minimal RFC-4180 CSV parser (handles quotes, commas, newlines) ---
+function parseCSV(text) {
+  const out = []; let row = []; let field = ""; let i = 0; let q = false;
+  while (i < text.length) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i += 2; continue; } q = false; i++; continue; }
+      field += c; i++; continue;
+    }
+    if (c === '"') { q = true; i++; continue; }
+    if (c === ",") { row.push(field); field = ""; i++; continue; }
+    if (c === "\r") { i++; continue; }
+    if (c === "\n") { row.push(field); out.push(row); row = []; field = ""; i++; continue; }
+    field += c; i++;
+  }
+  if (field.length || row.length) { row.push(field); out.push(row); }
+  return out;
+}
+
+function keyOf(r) { return r.pack + "/" + r.slug; }
+function merged(r) { return Object.assign({}, r, overrides[keyOf(r)] || {}); }
+function isEdited(r) { return !!overrides[keyOf(r)]; }
+
+function imgSrc(r) { return "./" + encodeURIComponent(r.pack) + "/" + encodeURIComponent(r.slug) + ".png"; }
+
+function uniqueSorted(field) {
+  return [...new Set(ROWS.map((r) => merged(r)[field]).filter(Boolean))].sort();
+}
+
+function fillSelect(sel, vals) {
+  for (const v of vals) { const o = document.createElement("option"); o.value = v; o.textContent = v; sel.appendChild(o); }
+}
+
+function currentFilter() {
+  return {
+    q: document.getElementById("q").value.trim().toLowerCase(),
+    cat: document.getElementById("fCat").value,
+    pack: document.getElementById("fPack").value,
+    tier: document.getElementById("fTier").value,
+    slot: document.getElementById("fSlot").value,
+  };
+}
+
+function render() {
+  const f = currentFilter();
+  const grid = document.getElementById("grid");
+  grid.innerHTML = "";
+  let shown = 0;
+  for (const raw of ROWS) {
+    const r = merged(raw);
+    if (f.cat && r.category !== f.cat) continue;
+    if (f.pack && r.pack !== f.pack) continue;
+    if (f.tier && r.tier !== f.tier) continue;
+    if (f.slot && r.slot !== f.slot) continue;
+    if (f.q) {
+      const hay = (r.name + " " + r.use + " " + r.category + " " + r.crafting + " " +
+        r.resource_info + " " + r.mining_info + " " + r.pack + " " + r.set).toLowerCase();
+      if (!hay.includes(f.q)) continue;
+    }
+    shown++;
+    const wrap = document.createElement("div");
+    wrap.className = "cardwrap";
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML =
+      '<img loading="lazy" src="' + imgSrc(raw) + '" alt="" onerror="this.style.opacity=.25" />' +
+      '<div class="nm"></div><div class="cat"></div>';
+    card.querySelector(".nm").textContent = r.name;
+    card.querySelector(".cat").textContent = r.category + (r.tier ? " · " + r.tier : "");
+    card.addEventListener("click", () => openDetail(raw));
+    wrap.appendChild(card);
+    if (isEdited(raw)) { const d = document.createElement("div"); d.className = "edited"; d.title = "edited"; wrap.appendChild(d); }
+    grid.appendChild(wrap);
+  }
+  if (!shown) grid.innerHTML = '<div class="empty">No icons match your filters.</div>';
+  document.getElementById("count").textContent = shown + " of " + ROWS.length + " icons";
+}
+
+let editMode = false;
+function openDetail(raw) {
+  const r = merged(raw);
+  const m = document.getElementById("modal");
+  const chip = (k, v) => v ? '<span class="chip">' + k + ' <b>' + escapeHtml(v) + '</b></span>' : "";
+  let html =
+    '<div class="modal-top">' +
+      '<img src="' + imgSrc(raw) + '" alt="" onerror="this.style.opacity=.25" />' +
+      '<div style="flex:1">' +
+        '<button class="x" onclick="closeDetail()" style="float:right">✕</button>' +
+        '<h2>' + escapeHtml(r.name) + '</h2>' +
+        '<div class="badges">' +
+          chip("pack", r.pack) + chip("theme", r.theme) + chip("set", r.set) +
+          chip("tier", r.tier) + chip("slot", r.slot) +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  html += '<div class="fields">';
+  for (const k of EDITABLE) {
+    if (k === "name") continue;
+    const val = r[k] || "";
+    if (editMode) {
+      const big = (k === "use" || k === "crafting" || k === "resource_info" || k === "mining_info");
+      html += '<div class="field"><label>' + LABELS[k] + '</label>' +
+        (big
+          ? '<textarea data-k="' + k + '" rows="2">' + escapeHtml(val) + '</textarea>'
+          : '<input data-k="' + k + '" value="' + escapeHtml(val) + '" />') +
+        '</div>';
+    } else if (val) {
+      html += '<div class="field"><label>' + LABELS[k] + '</label><div class="val">' + escapeHtml(val) + '</div></div>';
+    }
+  }
+  html += '</div>';
+
+  if (editMode) {
+    html += '<div class="field" style="margin-top:12px"><label>Name</label>' +
+      '<input data-k="name" value="' + escapeHtml(r.name) + '" /></div>';
+    html += '<div class="modal-actions">' +
+      '<button onclick="revertOne(\'' + keyOf(raw) + '\')">Revert this icon</button>' +
+      '<button class="on" onclick="closeDetail()">Done</button></div>';
+  } else {
+    html += '<div class="modal-actions"><button onclick="closeDetail()">Close</button></div>';
+  }
+
+  m.innerHTML = html;
+  if (editMode) {
+    m.querySelectorAll("[data-k]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const k = el.getAttribute("data-k");
+        const ov = overrides[keyOf(raw)] || {};
+        if (el.value === (raw[k] || "")) delete ov[k]; else ov[k] = el.value;
+        if (Object.keys(ov).length) overrides[keyOf(raw)] = ov; else delete overrides[keyOf(raw)];
+        persist();
+        document.getElementById("count").dataset.dirty = "1";
+      });
+    });
+  }
+  document.getElementById("scrim").classList.add("show");
+}
+function closeDetail() { document.getElementById("scrim").classList.remove("show"); render(); }
+function revertOne(k) { delete overrides[k]; persist(); closeDetail(); }
+function persist() { localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides)); }
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function exportCSV() {
+  const esc = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const lines = [HEADERS.join(",")];
+  for (const raw of ROWS) {
+    const r = merged(raw);
+    lines.push(HEADERS.map((h) => esc(r[h])).join(","));
+  }
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "voxel-icons.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.getElementById("scrim").addEventListener("click", (e) => { if (e.target.id === "scrim") closeDetail(); });
+document.getElementById("q").addEventListener("input", render);
+["fCat", "fPack", "fTier", "fSlot"].forEach((id) => document.getElementById(id).addEventListener("change", render));
+document.getElementById("editToggle").addEventListener("click", (e) => {
+  editMode = !editMode;
+  e.target.textContent = "Edit: " + (editMode ? "on" : "off");
+  e.target.classList.toggle("on", editMode);
+});
+document.getElementById("exportBtn").addEventListener("click", exportCSV);
+document.getElementById("resetBtn").addEventListener("click", () => {
+  if (!confirm("Discard all your edits and reload the original catalog?")) return;
+  overrides = {}; persist(); render();
+});
+
+fetch("./voxel-icons.csv")
+  .then((r) => { if (!r.ok) throw new Error("CSV " + r.status); return r.text(); })
+  .then((text) => {
+    const table = parseCSV(text).filter((row) => row.length > 1 || (row.length === 1 && row[0] !== ""));
+    HEADERS = table.shift();
+    ROWS = table.map((cells) => {
+      const o = {}; HEADERS.forEach((h, i) => (o[h] = cells[i] ?? "")); return o;
+    });
+    fillSelect(document.getElementById("fCat"), uniqueSorted("category"));
+    fillSelect(document.getElementById("fPack"), uniqueSorted("pack"));
+    fillSelect(document.getElementById("fTier"), uniqueSorted("tier"));
+    fillSelect(document.getElementById("fSlot"), uniqueSorted("slot"));
+    render();
+  })
+  .catch((err) => {
+    document.getElementById("grid").innerHTML =
+      '<div class="empty">Could not load <code>voxel-icons.csv</code> (' + escapeHtml(err.message) +
+      ').<br/>Open this page through the web server, not the file system.</div>';
+    document.getElementById("count").textContent = "error";
+  });
+</script>
+</body>
+</html>

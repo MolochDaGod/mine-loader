@@ -142,5 +142,5 @@
     "placement": "computePlacementScale",
     "note": "Shell GLBs are SI metres at bake; runtime fits catalog targetHeight without unitFix decade clamp."
   },
-  "stampAt": "2026-07-29T08:42:40.630Z"
+  "stampAt": "2026-07-29T09:20:27.104Z"
 }

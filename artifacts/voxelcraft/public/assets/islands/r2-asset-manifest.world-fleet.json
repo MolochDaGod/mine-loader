@@ -550,6 +550,31 @@
     }
   },
   {
+    "id": "models_islands_world-fleet_world_deploy_stamp_json",
+    "grudgeUuid": "da67676f-4364-5b0d-a3b6-4efb02f1615a",
+    "name": "world_deploy_stamp",
+    "r2Key": "models/islands/world-fleet/world_deploy_stamp.json",
+    "cdnUrl": "https://assets.grudge-studio.com/models/islands/world-fleet/world_deploy_stamp.json",
+    "category": "environment",
+    "boneMap": null,
+    "animationPacks": null,
+    "fileSize": 5844,
+    "metadata": {
+      "version": 1,
+      "sourceSet": "islands",
+      "format": "json",
+      "mimeType": "application/json",
+      "sourceHash": "5dca378e79da1b8055c70fcd266ca750",
+      "sourcePath": "models/islands/world-fleet/world_deploy_stamp.json",
+      "scaleProfile": "world_static",
+      "baselineHumanMeters": 2,
+      "recommendedTargetMeters": null,
+      "attachmentProfile": null,
+      "supportedSkeletons": null,
+      "weaponType": null
+    }
+  },
+  {
     "id": "models_islands_world-fleet_world_fleet_manifest_json",
     "grudgeUuid": "950625c0-3cfe-55c1-b4c4-73e8f7e9b468",
     "name": "world_fleet_manifest",
@@ -558,13 +583,13 @@
     "category": "environment",
     "boneMap": null,
     "animationPacks": null,
-    "fileSize": 2902,
+    "fileSize": 3517,
     "metadata": {
       "version": 1,
       "sourceSet": "islands",
       "format": "json",
       "mimeType": "application/json",
-      "sourceHash": "b1c4294447bb7cddf5026b46d6f11ce7",
+      "sourceHash": "1ff622bbdc31a892533596368f52e9f8",
       "sourcePath": "models/islands/world-fleet/world_fleet_manifest.json",
       "scaleProfile": "world_static",
       "baselineHumanMeters": 2,

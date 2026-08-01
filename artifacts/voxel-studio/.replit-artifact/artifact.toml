@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "VoxelForge Studio"
+version = "1.0.0"
+id = "artifacts/voxel-studio"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23231
+
+[services.development]
+run = "pnpm --filter @workspace/voxel-studio run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/voxel-studio", "run", "build" ]
+publicDir = "artifacts/voxel-studio/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23231"
+BASE_PATH = "/"
