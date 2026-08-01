@@ -2,14 +2,13 @@
  * Chunk / tile streaming helpers for seed overworlds.
  *
  * Generation still builds the full window column map (deterministic seed field).
- * Streaming controls **which mesh tiles** are built first and which can wait —
- * so large chunkIdx windows feel playable sooner and stay prioritised near the player.
+ * Streaming controls **which mesh tiles** are built, kept, and disposed —
+ * so large chunkIdx windows stay playable and pay mesh cost near the player.
  *
- * Full unload/reload of column data is a later phase; this is the production
- * foundation (mesh prioritisation ring).
+ * Mesh tiles are multiples of MC_CHUNK_SIZE (default 32 = 2×16).
  */
 
-import { MC_CHUNK_SIZE } from "./constants";
+import { MC_CHUNK_SIZE, MESH_TILE_SIZE } from "./constants";
 
 export interface MeshTile {
   tx: number;
@@ -21,6 +20,29 @@ export interface MeshTile {
 /** Tile key used by VoxelEngine.tileMeshes */
 export function tileKey(tx: number, tz: number): string {
   return `${tx},${tz}`;
+}
+
+/**
+ * Enumerate all mesh tiles covering a square world of `worldBlocks`.
+ * Tile size defaults to MESH_TILE_SIZE (MC-aligned).
+ */
+export function enumerateMeshTiles(
+  worldBlocks: number,
+  tileSize: number = MESH_TILE_SIZE,
+): MeshTile[] {
+  const tiles: MeshTile[] = [];
+  const T = Math.max(MC_CHUNK_SIZE, tileSize);
+  for (let tz = 0; tz < worldBlocks; tz += T) {
+    for (let tx = 0; tx < worldBlocks; tx += T) {
+      tiles.push({
+        tx,
+        tz,
+        tw: Math.min(T, worldBlocks - tx),
+        th: Math.min(T, worldBlocks - tz),
+      });
+    }
+  }
+  return tiles;
 }
 
 /**
@@ -70,11 +92,11 @@ export function criticalTileCount(
   worldBlocks: number,
 ): number {
   if (totalTiles <= 1) return totalTiles;
-  // Small worlds: mesh most before ready. Large: ~centre 3×3 of 64-tiles.
+  // Small worlds: mesh most before ready. Large: centre ring only.
   if (worldBlocks <= 128) return totalTiles;
-  if (worldBlocks <= 256) return Math.min(totalTiles, 9);
-  if (worldBlocks <= 512) return Math.min(totalTiles, 5);
-  return Math.min(totalTiles, 4);
+  if (worldBlocks <= 256) return Math.min(totalTiles, 16);
+  if (worldBlocks <= 512) return Math.min(totalTiles, 9);
+  return Math.min(totalTiles, 9);
 }
 
 /** MC chunks covering a world window (for UI / debug). */
@@ -94,7 +116,87 @@ export function mcChunksForWindow(worldBlocks: number): {
  */
 export function suggestStreamRadiusTiles(worldBlocks: number): number {
   if (worldBlocks <= 128) return 99; // effectively all
-  if (worldBlocks <= 256) return 2;
-  if (worldBlocks <= 512) return 1;
-  return 1;
+  if (worldBlocks <= 256) return 3;
+  if (worldBlocks <= 512) return 2;
+  return 2;
+}
+
+/**
+ * Active mesh-tile origins within `radiusTiles` of focus (inclusive).
+ * Used for load/unload stream: keep these, dispose others.
+ */
+export function activeTileOrigins(
+  focusX: number,
+  focusZ: number,
+  worldBlocks: number,
+  tileSize: number = MESH_TILE_SIZE,
+  radiusTiles = 3,
+): { tx: number; tz: number }[] {
+  const T = Math.max(MC_CHUNK_SIZE, tileSize);
+  const ftx = Math.floor(focusX / T) * T;
+  const ftz = Math.floor(focusZ / T) * T;
+  const out: { tx: number; tz: number }[] = [];
+  for (let dz = -radiusTiles; dz <= radiusTiles; dz++) {
+    for (let dx = -radiusTiles; dx <= radiusTiles; dx++) {
+      const tx = ftx + dx * T;
+      const tz = ftz + dz * T;
+      if (tx < 0 || tz < 0 || tx >= worldBlocks || tz >= worldBlocks) continue;
+      out.push({ tx, tz });
+    }
+  }
+  return out;
+}
+
+/**
+ * Diff currently meshed keys vs desired active ring.
+ * Returns tiles to build and keys to dispose.
+ */
+export function streamLoadUnload(
+  meshedKeys: Iterable<string>,
+  focusX: number,
+  focusZ: number,
+  worldBlocks: number,
+  tileSize: number = MESH_TILE_SIZE,
+  loadRadius = 3,
+  unloadRadius = 4,
+): { load: MeshTile[]; unload: string[] } {
+  const T = Math.max(MC_CHUNK_SIZE, tileSize);
+  const wantLoad = new Set(
+    activeTileOrigins(focusX, focusZ, worldBlocks, T, loadRadius).map((o) =>
+      tileKey(o.tx, o.tz),
+    ),
+  );
+  const wantKeep = new Set(
+    activeTileOrigins(focusX, focusZ, worldBlocks, T, unloadRadius).map((o) =>
+      tileKey(o.tx, o.tz),
+    ),
+  );
+  const have = new Set(meshedKeys);
+  const load: MeshTile[] = [];
+  for (const k of wantLoad) {
+    if (have.has(k)) continue;
+    const [tx, tz] = k.split(",").map(Number) as [number, number];
+    load.push({
+      tx,
+      tz,
+      tw: Math.min(T, worldBlocks - tx),
+      th: Math.min(T, worldBlocks - tz),
+    });
+  }
+  // nearest first
+  load.sort((a, b) => {
+    const da = (a.tx + a.tw / 2 - focusX) ** 2 + (a.tz + a.th / 2 - focusZ) ** 2;
+    const db = (b.tx + b.tw / 2 - focusX) ** 2 + (b.tz + b.th / 2 - focusZ) ** 2;
+    return da - db;
+  });
+  const unload: string[] = [];
+  for (const k of have) {
+    if (!wantKeep.has(k)) unload.push(k);
+  }
+  return { load, unload };
+}
+
+/** Whether full unload stream should run (large windows only). */
+export function useColumnStream(worldBlocks: number): boolean {
+  return worldBlocks > 128;
 }

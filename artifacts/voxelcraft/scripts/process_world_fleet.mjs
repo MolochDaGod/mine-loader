@@ -373,7 +373,9 @@ if (stampRun.status !== 0) {
   console.warn("write_world_deploy_stamp exited", stampRun.status);
 }
 
-// Fail soft if outputs share MD5 (duplicate maps)
+// MD5 uniqueness gate for island shells.
+// Default: hard-fail (exit 1) so CI / process-world-fleet never ships twins.
+// Soft mode: MD5_SOFT=1 or --soft-md5 keeps warn-only for local iteration.
 function md5file(p) {
   try {
     return crypto.createHash("md5").update(fs.readFileSync(p)).digest("hex");
@@ -400,16 +402,27 @@ for (const p of allGlbs) {
   byHash.get(h).push(path.relative(OUT, p));
 }
 const dups = [...byHash.entries()].filter(([, list]) => list.length > 1);
+const softMd5 =
+  process.env.MD5_SOFT === "1" || process.argv.includes("--soft-md5");
 if (dups.length) {
-  console.warn("\n[warn] DUPLICATE shell MD5s (maps will look identical):");
+  const log = softMd5 ? console.warn : console.error;
+  log("\n[fail] DUPLICATE shell MD5s (maps will look identical):");
   for (const [h, list] of dups) {
-    console.warn(" ", h.slice(0, 8), "→", list.join(" | "));
+    log(" ", h.slice(0, 8), "→", list.join(" | "));
   }
-  console.warn(
+  log(
     "Fix: give each role a unique Documents/*.glb source and re-run process-world-fleet.",
   );
+  log("Soft override: MD5_SOFT=1 or --soft-md5");
+  if (!softMd5) {
+    process.exitCode = 1;
+  }
 } else {
   console.log("\n[ok] all island shells have unique content hashes");
 }
 
 console.log("\nworld fleet bake complete.");
+if (process.exitCode === 1) {
+  console.error("world fleet bake FAILED uniqueness gate.");
+  process.exit(1);
+}

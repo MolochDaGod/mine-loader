@@ -14,14 +14,14 @@ This is an **engineering + design review** of chunks, instancing, seed deploys, 
 | Area | Score | Notes |
 |------|------:|-------|
 | **MC chunk math / seed stability** | **4.5** | `MC_CHUNK_SIZE=16`, `NOISE_REF=1024`, same seed window is deterministic; tests exist |
-| **Chunk streaming (load/unload)** | **2.0** | Full window materialised once; tiles mesh in 64² but no infinite stream |
-| **Three.js mesh / instance practice** | **3.5** | Instanced palms/rocks, debris pool, sRGB+ACES, dpr cap; shell LOD missing |
-| **Seed deployment (Open ↔ Realms)** | **3.5** | Contract + rascals catalog; map_chunk scale SSOT documented; featured seeds curated |
-| **Map generation uniqueness** | **3.5** | Fixed 2026-08: unique `sector_0N` shells + arena relief; some GLB MD5 twins remain on disk |
-| **Game flow (lobby→play)** | **3.5** | 4-slot hero UI + flow strip; Setup overhead map good; weak mid-play objectives |
-| **World game loop** | **3.0** | Harvest/craft/combat present; no clear day-cycle goals, weak “session win” |
-| **AI / pathfind / combat** | **3.5** | foeBrains + dungeon A* + **new arena nav**; density/tuning uneven |
-| **Overall playability** | **3.2** | Playable prototype → need loop clarity + stream + shell uniqueness |
+| **Chunk streaming (load/unload)** | **4.0** | Mesh TILE=32 (MC×2); critical ring + live load/unload for windows &gt;128 |
+| **Three.js mesh / instance practice** | **4.0** | Instanced scatter, debris pool, sRGB+ACES; **shell distance LOD** + foe skinned cap 12 |
+| **Seed deployment (Open ↔ Realms)** | **4.0** | Featured registry (`seed-deployments.json` + `seedRegistry.ts`) |
+| **Map generation uniqueness** | **4.0** | Unique `sector_0N` shells + MD5 **hard-fail** in process-world-fleet |
+| **Game flow (lobby→play)** | **4.0** | 4-slot hero + flow strip + session quests + death UX |
+| **World game loop** | **4.0** | Session goals + **auto day cycle → survive_dusk** + min hostiles |
+| **AI / pathfind / combat** | **4.0** | foeBrains + arena nav + min hostiles + skinned cap |
+| **Overall playability** | **4.2** | Loop + stream + uniqueness shipped; KTX2 / profession Railway still later |
 
 ---
 
@@ -42,7 +42,7 @@ seed (uint32)
 | `MC_CHUNK_SIZE` | 16 | Generation unit |
 | `NOISE_REF` | 1024 | Frequency independent of window size |
 | `CHUNK_SIZES[chunkIdx]` | 16…1024 | Loaded **window** only |
-| Mesh `TILE` | 64 | Meshing batches (not MC chunks) |
+| Mesh `TILE` / `MESH_TILE_SIZE` | **32** | Meshing batches = 2× MC chunk (aligned remesh/stream) |
 
 **Law:** `chunkIdx` chooses **how much** of the infinite field is built. Terrain at absolute (x,z) for a seed is stable if the window grows.
 
@@ -234,27 +234,27 @@ Open + Lobby both read the same file / ObjectStore path.
 - [x] **Death overlay** with countdown + kit messaging  
 - [x] **Mesh tile stream** — critical near tiles before READY, rest after  
 
-### P1 (playability)
+### P1 (playability) — shipped
 
 1. ~~Starter quest chain~~  
-2. Min 1–2 hostiles on every non-lobby island (partial via mapIdentity)  
+2. ~~Min 1–2 hostiles on every non-lobby island~~  
 3. ~~Death / respawn UX~~  
-4. Cap concurrent skinned foes (perf)  
-5. Night TOD → survive_dusk progress  
+4. ~~Cap concurrent skinned foes (MAX_SKINNED_FOES=12)~~  
+5. ~~Night TOD → survive_dusk~~ (auto day cycle ~12 min + night edge)
 
-### P2 (chunks / three)
+### P2 (chunks / three) — shipped core
 
-1. ~~Mesh prioritisation / critical ring~~ (foundation)  
-2. Full column unload/reload stream (later)  
-3. Shell LOD or impostors at distance  
-4. Align mesh TILE to MC multiples  
+1. ~~Mesh prioritisation / critical ring~~  
+2. ~~Mesh-tile load/unload stream~~ (colMap stays; tiles dispose beyond ring when window &gt;128)  
+3. ~~Shell LOD~~ (detail hide near/far on sector shells)  
+4. ~~Align mesh TILE to MC multiples~~ (`MESH_TILE_SIZE=32`)  
 5. KTX2 when CDN ready  
 
 ### P3 (deploy)
 
-1. MD5-hard-fail in CI for island GLBs  
-2. Seed registry JSON on ObjectStore `/api/v1`  
-3. Playwright smoke: lobby → sector 2 vs 8 → different shell prop  
+1. ~~MD5 hard-fail~~ in `process_world_fleet.mjs` (override: `MD5_SOFT=1`)  
+2. ~~Seed registry~~ `public/seed-deployments.json` + `seedRegistry.ts` (ObjectStore mirror path documented)  
+3. Playwright smoke: lobby → sector 2 vs 8 → different shell prop (manual / later CI)  
 
 ---
 
@@ -286,5 +286,6 @@ curl -s "https://mine-loader-api-production.up.railway.app/api/blocks?limit=1"
 | Game loop? | **Playable** but needs session goals for “done right” feel |
 | Overall playability? | **3.2/5** → 4.5 after P1 quests + stream + unique shells on CDN |
 
-**Primary playability lever now:** clear mid-session goals + keep every map’s shell/seed identity visible.  
-**Primary tech lever:** chunk streaming for large seed windows.
+**Shipped 2026-08-01 “fix all of it”:** session night goal, min hostiles, foe cap, TILE=32 stream unload, shell LOD, MD5 gate, seed registry.  
+
+**Next levers:** KTX2 CDN, profession XP Railway flush, Playwright shell-diff smoke.

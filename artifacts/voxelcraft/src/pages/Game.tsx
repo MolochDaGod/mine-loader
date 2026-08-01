@@ -181,6 +181,7 @@ export default function Game() {
   const {
     account,
     world,
+    setWorld,
     quests,
     scene,
     inventory,
@@ -192,6 +193,7 @@ export default function Game() {
     logout,
     saveGame,
     acceptQuest,
+    completeQuest,
     applyMissionUpdates,
     player,
     setPlayer,
@@ -1279,6 +1281,24 @@ export default function Game() {
           }
         }}
         onReachTarget={(missionId) => fireMissionEvent({ type: "reach", missionId })}
+        onTimeOfDay={(todHour, _isNight, nightEdge) => {
+          // Keep React world clock roughly in sync with auto day-cycle
+          if (Math.abs((world.tod ?? 12) - todHour) > 0.25) {
+            setWorld((w) => ({ ...w, tod: todHour }));
+          }
+          if (!nightEdge) return;
+          const sk = applySessionProgress(questsRef.current, { type: "night" });
+          if (sk) {
+            for (const q of sk) {
+              if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
+                if (q.completed) {
+                  completeQuest(q.id);
+                  showToast(`✅ ${q.title} — night has fallen`);
+                } else acceptQuest(q);
+              }
+            }
+          }
+        }}
         onBlockEdit={(e) => {
           coop.relayBlock(e);
           worldNet.relayBlock(e);

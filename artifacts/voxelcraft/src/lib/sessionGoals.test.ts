@@ -32,4 +32,12 @@ describe("sessionGoals", () => {
     const foe = next?.find((q) => q.id === sessionQuestId("defeat_foe"));
     expect(foe?.completed).toBe(true);
   });
+
+  it("night completes survive_dusk", () => {
+    const qs = goalsToQuestEntries("survival");
+    const next = applySessionProgress(qs, { type: "night" });
+    const dusk = next?.find((q) => q.id === sessionQuestId("survive_dusk"));
+    expect(dusk?.completed).toBe(true);
+  });
 });
+

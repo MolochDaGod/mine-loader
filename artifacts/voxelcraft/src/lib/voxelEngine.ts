@@ -252,6 +252,9 @@ import {
   prioritizeTiles,
   criticalTileCount,
   suggestStreamRadiusTiles,
+  streamLoadUnload,
+  useColumnStream,
+  enumerateMeshTiles,
 } from "./chunkWorld";
 import { MC_FP_VIEW } from "./mcClonePatterns";
 
@@ -551,8 +554,16 @@ interface Foe {
 ===================================================== */
 export const CHUNK_SIZES = [16, 32, 64, 96, 128, 256, 512, 1024];
 /** Minecraft-style generation unit (re-export for UI). */
-export { MC_CHUNK_SIZE, chunksAlong, NOISE_REF } from "./chunkWorld";
-const TILE = 64;
+export { MC_CHUNK_SIZE, MESH_TILE_SIZE, chunksAlong, NOISE_REF } from "./chunkWorld";
+/** Mesh tile = MC multiple (32 = 2×16) — see chunkWorld/constants. */
+const TILE = 32;
+/** Cap concurrent skinned Mixamo combat bodies (perf / three.js best practice). */
+const MAX_SKINNED_FOES = 12;
+/** Day cycle: real seconds for one full 24h (play mode). ~12 min day. */
+const DAY_CYCLE_SECONDS = 720;
+/** Shell LOD distance bands (metres / blocks). */
+const SHELL_LOD_NEAR = 48;
+const SHELL_LOD_FAR = 110;
 // How far the camera can see. Geometry past the fog wall is faded out and the
 // near-clip + frustum culling stop it from being drawn, so big worlds only pay
 // rendering cost for what's actually around the player.
@@ -1598,6 +1609,12 @@ export class VoxelEngine {
     | ((x: number, y: number, z: number) => string | null)
     | null = null;
   private tileMeshes = new Map<string, THREE.Group>();
+  /** When true, only keep a ring of mesh tiles around the player (large windows). */
+  private meshStreamActive = false;
+  /** Last focus cell used for stream load/unload (throttle). */
+  private streamFocusKey = "";
+  /** Night-edge latch for session `survive_dusk` (fires once per dusk). */
+  private nightLatch = false;
   // Mining progress for hardness-gated blocks: accumulates swings on a single
   // cell; resets when the player targets a different cell. Catalog blocks need
   // `blockMineHits()` swings before they break.
@@ -2171,6 +2188,11 @@ export class VoxelEngine {
   }) => void;
   /** The player entered a reach-mission target radius (id = mission id). */
   onReachTarget?: (id: string) => void;
+  /**
+   * Play-mode clock: hour 0–24 and whether currently night (tod &lt; 6 or ≥ 19).
+   * Fires on auto day-cycle ticks and when night edge is crossed (survive_dusk).
+   */
+  onTimeOfDay?: (tod: number, isNight: boolean, nightEdge: boolean) => void;
   // Fired when the WebGL context is lost (GPU reset / driver crash / browser
   // throttling a long-lived tab). React surfaces a reload prompt — we don't try
   // to rebuild every GPU buffer in place, a clean remount is safer.
@@ -5583,21 +5605,14 @@ export class VoxelEngine {
         this.orb.radius = Math.min(CHUNK * 1.6, VIEW_DIST * 0.9);
       }
 
-      let tiles: { tx: number; tz: number; tw: number; th: number }[] = [];
-      for (let tz = 0; tz < CHUNK; tz += TILE)
-        for (let tx = 0; tx < CHUNK; tx += TILE) {
-          tiles.push({
-            tx,
-            tz,
-            tw: Math.min(TILE, CHUNK - tx),
-            th: Math.min(TILE, CHUNK - tz),
-          });
-        }
-      // Stream ring: mesh near spawn/player first (MC-window friendly)
+      // Mesh tiles are MC multiples (TILE=32). Stream ring for large windows.
+      let tiles = enumerateMeshTiles(CHUNK, TILE);
       const focusX = this.playPos?.x ?? CHUNK / 2;
       const focusZ = this.playPos?.z ?? CHUNK / 2;
       const streamR = suggestStreamRadiusTiles(CHUNK);
       tiles = prioritizeTiles(tiles, focusX, focusZ, TILE, streamR);
+      this.meshStreamActive = useColumnStream(CHUNK);
+      this.streamFocusKey = "";
       const criticalN = criticalTileCount(tiles.length, CHUNK);
 
       if (this.onProgress) this.onProgress(40, "MESHING NEAR TILES...");
@@ -5654,9 +5669,17 @@ export class VoxelEngine {
       this.paused = false;
       if (this.onReady) this.onReady();
 
-      // Background stream: remaining tiles after READY (large windows)
+      // Background stream: remaining tiles after READY.
+      // Large windows use a live load/unload ring (updateMeshStream); only fill
+      // the initial stream radius here so we don't mesh the whole 512–1024.
       if (tiles.length > criticalN) {
-        for (let ti = criticalN; ti < tiles.length; ti++) {
+        const bgEnd = this.meshStreamActive
+          ? Math.min(
+              tiles.length,
+              Math.max(criticalN, criticalN + streamR * streamR * 4),
+            )
+          : tiles.length;
+        for (let ti = criticalN; ti < bgEnd; ti++) {
           if (this.renderCancelToken.id !== myToken) return;
           const t = tiles[ti]!;
           const mesh = this.buildTileMesh(
@@ -5671,7 +5694,7 @@ export class VoxelEngine {
           );
           this.worldGroup.add(mesh);
           this.tileMeshes.set(`${t.tx},${t.tz}`, mesh);
-          const pct = Math.round(((ti + 1) / tiles.length) * 100);
+          const pct = Math.round(((ti + 1) / bgEnd) * 100);
           if (this.onStream) this.onStream(pct);
           await sleep(0);
         }
@@ -5816,8 +5839,27 @@ export class VoxelEngine {
     Object.assign(this.cfg, partial);
   }
   setTimeOfDay(tod: number) {
+    const prev = this.cfg.tod;
     this.cfg.tod = tod;
     this.applyTOD();
+    this.emitTimeOfDay(prev, tod);
+  }
+
+  /** Night window matches Game todClock: &lt;5 or ≥19. */
+  isNightHour(tod: number = this.cfg.tod): boolean {
+    return tod < 5 || tod >= 19;
+  }
+
+  private emitTimeOfDay(prev: number, next: number) {
+    const isNight = this.isNightHour(next);
+    const wasNight = this.isNightHour(prev);
+    let nightEdge = false;
+    if (isNight && !wasNight && !this.nightLatch) {
+      this.nightLatch = true;
+      nightEdge = true;
+    }
+    if (!isNight) this.nightLatch = false;
+    this.onTimeOfDay?.(next, isNight, nightEdge);
   }
   setAutoRotate(v: boolean) {
     this.cfg.autoRotate = v;
@@ -5844,6 +5886,108 @@ export class VoxelEngine {
     };
     cull(this.entityGroup);
     cull(this.propGroup);
+    this.updateShellLod();
+  }
+
+  /**
+   * Distance LOD for fleet island shells (sector_*/lobby_*/arena).
+   * Hides fine-detail child meshes beyond SHELL_LOD_NEAR; drops more at FAR.
+   * Avoids paying full shell overdraw when the camera is far.
+   */
+  private updateShellLod() {
+    if (!this.propGroup) return;
+    const cam = this.camera.position;
+    const shellRe =
+      /^(sector_|lobby_|arena|tropical_island|pirate|low_poly|home_island|map_chunk)/i;
+    const detailRe =
+      /leaf|grass|detail|trim|decal|flower|twig|bush|fern|pebble|small|ornament/i;
+    for (let i = 0; i < this.propGroup.children.length; i++) {
+      const child = this.propGroup.children[i]!;
+      const key = String(child.userData.propKey ?? "");
+      if (!key || !shellRe.test(key)) continue;
+      this.cullPos.setFromMatrixPosition(child.matrixWorld);
+      const d = Math.hypot(this.cullPos.x - cam.x, this.cullPos.z - cam.z);
+      const hideDetail = d > SHELL_LOD_NEAR;
+      const hideMid = d > SHELL_LOD_FAR;
+      child.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const name = (mesh.name || "").toLowerCase();
+        if (hideMid) {
+          // Keep only large root-ish meshes (high vertex count)
+          const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+          const verts = geo?.attributes?.position?.count ?? 0;
+          mesh.visible = verts >= 800 || o === child;
+        } else if (hideDetail) {
+          mesh.visible = !detailRe.test(name);
+        } else {
+          mesh.visible = true;
+        }
+      });
+    }
+  }
+
+  /**
+   * Live mesh-tile stream: load tiles entering the ring, dispose tiles beyond
+   * unload radius. Column data stays in colMap (deterministic seed field).
+   */
+  private updateMeshStream() {
+    if (
+      !this.meshStreamActive ||
+      !this.worldGroup ||
+      !this.colMap ||
+      !this.getBlockFn ||
+      this.genCHUNK <= 0
+    )
+      return;
+    const fx =
+      this.mode === "play" && this.playPos
+        ? this.playPos.x
+        : this.camera.position.x;
+    const fz =
+      this.mode === "play" && this.playPos
+        ? this.playPos.z
+        : this.camera.position.z;
+    const cell = `${Math.floor(fx / TILE)},${Math.floor(fz / TILE)}`;
+    if (cell === this.streamFocusKey && this.frameCount % 30 !== 0) return;
+    this.streamFocusKey = cell;
+    const loadR = suggestStreamRadiusTiles(this.genCHUNK);
+    const { load, unload } = streamLoadUnload(
+      this.tileMeshes.keys(),
+      fx,
+      fz,
+      this.genCHUNK,
+      TILE,
+      loadR,
+      loadR + 1,
+    );
+    for (const key of unload) {
+      const old = this.tileMeshes.get(key);
+      if (!old) continue;
+      this.worldGroup.remove(old);
+      old.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+      });
+      this.tileMeshes.delete(key);
+    }
+    // Budget: a few tiles per tick so stream never spikes a frame
+    const budget = 2;
+    for (let i = 0; i < Math.min(budget, load.length); i++) {
+      const t = load[i]!;
+      const mesh = this.buildTileMesh(
+        this.colMap,
+        this.typeNames,
+        this.getBlockFn,
+        this.genCHUNK,
+        t.tx,
+        t.tz,
+        t.tw,
+        t.th,
+      );
+      this.worldGroup.add(mesh);
+      this.tileMeshes.set(`${t.tx},${t.tz}`, mesh);
+    }
   }
   setWireframe(v: boolean) {
     this.cfg.wireframe = v;
@@ -5896,6 +6040,18 @@ export class VoxelEngine {
     if (this.mode === "play") {
       this.updatePlay(now);
       if (this.reachMarkers.size) this.updateReachMarkers(now);
+      // Auto day cycle (~DAY_CYCLE_SECONDS real time for 24h)
+      if (dt > 0 && DAY_CYCLE_SECONDS > 0) {
+        const prevTod = this.cfg.tod;
+        this.cfg.tod = (this.cfg.tod + (dt * 24) / DAY_CYCLE_SECONDS) % 24;
+        if (this.frameCount % 45 === 0) this.applyTOD();
+        // Night edge or periodic clock sync for session goals / HUD
+        const crossedNight =
+          this.isNightHour(this.cfg.tod) && !this.isNightHour(prevTod);
+        if (crossedNight || this.frameCount % 90 === 0) {
+          this.emitTimeOfDay(prevTod, this.cfg.tod);
+        }
+      }
     } else {
       const orb = this.orb;
       if (this.cfg.autoRotate && !orb.ldown && !orb.rdown && !orb.touchActive)
@@ -5906,6 +6062,11 @@ export class VoxelEngine {
       this.camera.position.z =
         orb.target.z + orb.radius * Math.sin(orb.phi) * Math.cos(orb.theta);
       this.camera.lookAt(orb.target);
+    }
+
+    // Mesh tile load/unload ring for large seed windows
+    if (this.meshStreamActive && this.frameCount % 8 === 0) {
+      this.updateMeshStream();
     }
 
     // Distance-cull entities/props a few times a second: anything past the fog
@@ -11199,8 +11360,19 @@ export class VoxelEngine {
 
   private async buildFoes() {
     this.foes = [];
-    for (const p of this.patrols) {
-      if (p.ally) continue; // friendly patrols become allies, not foes
+    // Prefer bosses, then nearest patrols — hard cap skinned combat bodies
+    const candidates = this.patrols
+      .filter((p) => !p.ally)
+      .sort((a, b) => {
+        if (!!a.isBoss !== !!b.isBoss) return a.isBoss ? -1 : 1;
+        return 0;
+      });
+    let skinned = 0;
+    for (const p of candidates) {
+      if (skinned >= MAX_SKINNED_FOES) {
+        p.holder.visible = false;
+        continue;
+      }
       const boss = !!p.isBoss;
       p.holder.visible = true;
       p.holder.rotation.x = 0;
@@ -11218,6 +11390,7 @@ export class VoxelEngine {
       this.foes.push(
         this.makeFoe(p.holder, false, boss, p.bossName ?? "Enemy", p.fixedY),
       );
+      skinned++;
     }
     await this.spawnAuthoredFoes();
   }
@@ -11233,9 +11406,12 @@ export class VoxelEngine {
     const heroDef =
       CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
     const heroTmpl = heroDef ? await getTemplate(heroDef) : null;
+    // Room left under skinned foe cap (patrols already counted in this.foes)
+    let room = Math.max(0, MAX_SKINNED_FOES - this.foes.length);
 
     for (const n of this.scene_.npcs) {
       if (n.behavior !== "enemy" && n.behavior !== "boss") continue;
+      if (room <= 0 && n.behavior !== "boss") continue;
       const node = this.findNode(n.id);
       if (!node) continue;
       const boss = n.behavior === "boss";
@@ -11244,6 +11420,10 @@ export class VoxelEngine {
 
       // Promote static authored mesh → animated combat humanoid
       if (!this.foeAnim.has(node) && heroDef && heroTmpl && this.entityGroup) {
+        if (room <= 0 && !boss) {
+          node.visible = true; // keep static mesh only
+          continue;
+        }
         const inst = instantiate(heroDef, heroTmpl);
         if (inst.mixer && inst.actions) {
           node.visible = false;
@@ -11270,6 +11450,7 @@ export class VoxelEngine {
           });
           this.foeAnim.set(inst.holder, { animator, style });
           holder = inst.holder;
+          room--;
         }
       }
 

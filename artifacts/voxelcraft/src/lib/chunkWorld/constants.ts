@@ -10,6 +10,13 @@
 export const MC_CHUNK_SIZE = 16;
 
 /**
+ * Mesh batch size — **must be a multiple of MC_CHUNK_SIZE** so a single
+ * remesh/stream unit aligns with generation chunks (hot-reload one or two
+ * MC columns cleanly). 32 = 2×16.
+ */
+export const MESH_TILE_SIZE = 32;
+
+/**
  * Reference extent for noise UV. Landscape frequency is independent of the
  * loaded world size — a 256-block map is a window into the same seed field as
  * a 1024-block map (not a shrunken planet).

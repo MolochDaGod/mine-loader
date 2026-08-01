@@ -64,6 +64,8 @@ interface Props {
     customId: string | null;
   }) => void;
   onReachTarget?: (id: string) => void;
+  /** Auto day-cycle / night edge (session survive_dusk). */
+  onTimeOfDay?: (tod: number, isNight: boolean, nightEdge: boolean) => void;
   onBlockEdit?: (e: RemoteBlockEdit) => void;
   onCoopTransient?: (e: RemoteBlockEdit) => void;
   onCoopAction?: (a: CoopAction) => void;
@@ -109,6 +111,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onWorkbenchJobDone,
     onFoeKilled,
     onReachTarget,
+    onTimeOfDay,
     onBlockEdit,
     onCoopTransient,
     onCoopAction,
@@ -161,6 +164,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onWorkbenchJobDone = onWorkbenchJobDone;
     engine.onFoeKilled = onFoeKilled;
     engine.onReachTarget = onReachTarget;
+    engine.onTimeOfDay = onTimeOfDay;
     engine.onContextLost = () => setContextLost(true);
     engine.onBlockEdit = onBlockEdit;
     engine.onCoopTransient = onCoopTransient;
@@ -211,6 +215,7 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onWorkbenchJobDone = onWorkbenchJobDone;
     engine.onFoeKilled = onFoeKilled;
     engine.onReachTarget = onReachTarget;
+    engine.onTimeOfDay = onTimeOfDay;
     engine.onBlockEdit = onBlockEdit;
     engine.onCoopTransient = onCoopTransient;
     engine.onCoopAction = onCoopAction;

@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "description": "Featured seed deployments for Voxel Realms + Open handoff. Runtime copy: artifacts/voxelcraft/public/seed-deployments.json + src/lib/seedRegistry.ts",
+  "objectStorePath": "/api/v1/seed-deployments",
+  "deployments": [
+    {
+      "id": "grudge-plains",
+      "name": "Grudge Plains",
+      "seed": 42,
+      "chunkIdx": 5,
+      "mode": "seed-overworld",
+      "tags": ["plains", "starter"],
+      "featured": true
+    },
+    {
+      "id": "survival-classic",
+      "name": "Survival Classic",
+      "seed": 42,
+      "chunkIdx": 5,
+      "mode": "seed-overworld",
+      "tags": ["survival", "starter"],
+      "featured": true
+    },
+    {
+      "id": "rugged-hills",
+      "name": "Rugged Hills",
+      "seed": 777,
+      "chunkIdx": 5,
+      "mode": "seed-overworld",
+      "tags": ["hills", "ore"],
+      "featured": true
+    },
+    {
+      "id": "coastal-seed",
+      "name": "Coastal Seed",
+      "seed": 1337,
+      "chunkIdx": 6,
+      "mode": "seed-overworld",
+      "tags": ["coast", "sail"],
+      "featured": true
+    },
+    {
+      "id": "sector-02-tropical",
+      "name": "Sector 2 · Tropical",
+      "seed": 50194,
+      "chunkIdx": 4,
+      "mode": "arena-shell",
+      "tags": ["sector", "tropical"],
+      "featured": true,
+      "shellModel": "sector_02_tropical"
+    },
+    {
+      "id": "sector-08-skycastle",
+      "name": "Sector 8 · Sky Fortress",
+      "seed": 50776,
+      "chunkIdx": 4,
+      "mode": "arena-shell",
+      "tags": ["sector", "combat"],
+      "featured": true,
+      "shellModel": "sector_08_skycastle"
+    }
+  ]
+}

@@ -111,7 +111,11 @@ export function mapIdentityFor(
     withRaft: base?.withRaft ?? (floor === "sand" || rng() > 0.45),
     harvestRich: base?.harvestRich ?? rng() > 0.35,
     relief: base?.relief ?? 0.35 + rng() * 1.4,
-    hostiles: base?.hostiles ?? Math.floor(rng() * 3),
+    // Non-lobby islands: always at least 1 hostile so combat/pathfind demos fire
+    hostiles:
+      base?.hostiles !== undefined
+        ? base.hostiles
+        : 1 + Math.floor(rng() * 2),
     tod: base?.tod ?? 6 + Math.floor(rng() * 12),
     landmarkModel: base?.landmarkModel,
     blurbTag: base?.blurbTag ?? shellModel,
@@ -129,7 +133,8 @@ export function sectorMapIdentity(index: number): MapIdentity {
     wall: stone ? "stone" : "brickGrey",
     withRaft: index <= 4,
     harvestRich: index === 2 || index === 8 || index === 4,
-    hostiles: index === 6 || index === 8 ? 2 : index === 4 ? 1 : 0,
+    // Min 1–2 hostiles on every playable sector (lobby is separate card)
+    hostiles: index === 6 || index === 8 || index === 9 ? 2 : 1,
     grass: !stone && index !== 6,
     blurbTag: shell,
     landmarkModel:

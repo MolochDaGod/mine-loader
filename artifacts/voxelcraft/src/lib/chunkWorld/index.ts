@@ -1,5 +1,6 @@
 export {
   MC_CHUNK_SIZE,
+  MESH_TILE_SIZE,
   NOISE_REF,
   worldToMcChunk,
   mcChunkOrigin,
@@ -24,5 +25,9 @@ export {
   mcChunksForWindow,
   suggestStreamRadiusTiles,
   tileKey,
+  enumerateMeshTiles,
+  activeTileOrigins,
+  streamLoadUnload,
+  useColumnStream,
   type MeshTile,
 } from "./chunkStream";
