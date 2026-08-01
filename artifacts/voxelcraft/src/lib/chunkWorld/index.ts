@@ -5,6 +5,7 @@ export {
   mcChunkOrigin,
   mcChunkKey,
   chunksAlong,
+  formatMcChunkWindow,
 } from "./constants";
 export {
   sampleTerrainColumn,

@@ -4,6 +4,9 @@ import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
 import { InventoryPanel } from "@/components/InventoryPanel";
 import { PlayModeHud } from "@/components/play/PlayModeHud";
+import { formatMcChunkWindow } from "@/lib/chunkWorld";
+import { CHUNK_SIZES } from "@/lib/voxelEngine";
+import { sessionBootTip } from "@/lib/sessionGoals";
 import { InteractContextMenu } from "@/components/play/InteractContextMenu";
 import type {
   InteractAction,
@@ -672,6 +675,18 @@ export default function Game() {
       lastAmmoRef.current = bolts;
       lastArrowsRef.current = arrows;
       eng.setAmmo(bolts, arrows);
+      // Session goal tip once per world seed (play loop clarity)
+      try {
+        const key = `vr_goal_${world.seed}`;
+        if (sessionStorage.getItem(key) !== "1") {
+          sessionStorage.setItem(key, "1");
+          const hasMap = !!(liveScene.current?.map ?? scene?.map);
+          const tip = sessionBootTip(hasMap ? "island" : "survival");
+          setTimeout(() => showToast(tip), 600);
+        }
+      } catch {
+        /* ignore */
+      }
     }
     eng.setMode(next);
   };
@@ -1393,6 +1408,13 @@ export default function Game() {
       {mode === "play" && (
         <PlayModeHud
           combat={combat}
+          worldMeta={{
+            seed: world.seed,
+            chunkIdx: world.chunkIdx,
+            name: currentWorld?.name,
+            windowBlocks: CHUNK_SIZES[world.chunkIdx] ?? 128,
+            mcLabel: formatMcChunkWindow(CHUNK_SIZES[world.chunkIdx] ?? 128),
+          }}
           onHudModeChange={(m) => {
             canvasRef.current?.engine?.setPlayHudMode(m);
             if (m === "combat") setInteractMenu(null);

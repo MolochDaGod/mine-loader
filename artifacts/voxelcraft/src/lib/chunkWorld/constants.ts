@@ -35,3 +35,9 @@ export function mcChunkKey(cx: number, cz: number): string {
 export function chunksAlong(worldBlocks: number): number {
   return Math.max(1, Math.ceil(worldBlocks / MC_CHUNK_SIZE));
 }
+
+/** Human label for HUD: "8×8 MC chunks (128 blocks)". */
+export function formatMcChunkWindow(worldBlocks: number): string {
+  const n = chunksAlong(worldBlocks);
+  return `${n}×${n} MC chunks (${worldBlocks} blocks)`;
+}

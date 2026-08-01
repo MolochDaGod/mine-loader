@@ -103,10 +103,19 @@ function SlotFace({
 export function PlayModeHud({
   combat,
   onHudModeChange,
+  worldMeta,
 }: {
   combat: CombatState | null;
   /** Notify engine so RMB routes to context menu (harvest) vs ADS (combat). */
   onHudModeChange?: (mode: PlayHudMode) => void;
+  /** Seed / window identity for playability */
+  worldMeta?: {
+    seed: number;
+    chunkIdx: number;
+    name?: string;
+    windowBlocks?: number;
+    mcLabel?: string;
+  };
 }) {
   const {
     player,
@@ -176,8 +185,47 @@ export function PlayModeHud({
     .filter(Boolean)
     .join(" · ");
 
+  const worldLine = worldMeta
+    ? [
+        worldMeta.name,
+        `seed ${worldMeta.seed}`,
+        worldMeta.mcLabel,
+        avatarPlan.catalogKey,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+
   return (
     <div className="ph-root">
+      {worldLine && (
+        <div
+          className="ph-world-meta"
+          style={{
+            position: "absolute",
+            top: 8,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 40,
+            maxWidth: "90vw",
+            padding: "4px 10px",
+            borderRadius: 6,
+            background: "rgba(8,16,12,0.72)",
+            border: "1px solid rgba(100,200,160,0.35)",
+            fontFamily: "ui-monospace, monospace",
+            fontSize: 10,
+            letterSpacing: "0.04em",
+            color: "rgba(200,230,210,0.95)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            pointerEvents: "none",
+          }}
+          title={worldLine}
+        >
+          {worldLine}
+        </div>
+      )}
       <div className="ph-mode-toggle">
         <button
           type="button"
