@@ -340,11 +340,21 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
 
       {/* death / respawn overlay */}
       {combat.dead && (
-        <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-2 bg-black/70">
+        <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/75 px-6 text-center">
           <div className="font-mono text-4xl font-black uppercase tracking-widest text-red-500 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
             You Died
           </div>
-          <div className="font-mono text-sm text-white/70">Respawning…</div>
+          <div className="font-mono text-lg font-bold tabular-nums text-white">
+            Respawn in{" "}
+            {Math.max(0, combat.respawnIn ?? 0).toFixed(1)}s
+          </div>
+          <p className="max-w-sm font-mono text-xs leading-relaxed text-white/65">
+            You return at spawn with full HP. Keep your kit. Use light before night —
+            hostiles pathfind and attack.
+          </p>
+          <p className="font-mono text-[10px] uppercase tracking-widest text-white/40">
+            Auto-respawn · no input needed
+          </p>
         </div>
       )}
     </>

@@ -223,27 +223,32 @@ Open + Lobby both read the same file / ObjectStore path.
 
 ## 7. Immediate backlog (priority)
 
-### P0 (shipped / shipping)
+### P0 (shipped)
 
 - [x] Unique sector shells in lobby templates  
 - [x] Arena micro-relief + open nav grid  
 - [x] 4-slot lobby hero cards + game flow strip  
 - [x] Production redeploy (Vercel Ready + Railway)  
-- [ ] **Player-facing seed/shell HUD** in Play (next small PR)  
+- [x] **Player-facing seed / MC-chunk HUD** in Play  
+- [x] **Session quest chain** (auto-accept + progress on harvest/mine/kill)  
+- [x] **Death overlay** with countdown + kit messaging  
+- [x] **Mesh tile stream** — critical near tiles before READY, rest after  
 
 ### P1 (playability)
 
-1. Starter quest chain for survival maps  
-2. Min 1–2 hostiles on every non-lobby island  
-3. Death / respawn UX  
+1. ~~Starter quest chain~~  
+2. Min 1–2 hostiles on every non-lobby island (partial via mapIdentity)  
+3. ~~Death / respawn UX~~  
 4. Cap concurrent skinned foes (perf)  
+5. Night TOD → survive_dusk progress  
 
 ### P2 (chunks / three)
 
-1. Stream MC chunks around player  
-2. Shell LOD or impostors at distance  
-3. Align mesh TILE to MC multiples  
-4. KTX2 when CDN ready  
+1. ~~Mesh prioritisation / critical ring~~ (foundation)  
+2. Full column unload/reload stream (later)  
+3. Shell LOD or impostors at distance  
+4. Align mesh TILE to MC multiples  
+5. KTX2 when CDN ready  
 
 ### P3 (deploy)
 

@@ -728,8 +728,37 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   const acceptQuest = useCallback((quest: QuestEntry) => {
     setSave((s) => {
-      if (s.quests.some((q) => q.id === quest.id)) return s;
-      return { ...s, quests: [...s.quests, quest] };
+      const i = s.quests.findIndex((q) => q.id === quest.id);
+      if (i < 0) return { ...s, quests: [...s.quests, quest] };
+      // Merge progress (session goals re-accept with updated counters)
+      const prev = s.quests[i]!;
+      if (prev.completed) return s;
+      const progress = Math.max(prev.progress ?? 0, quest.progress ?? 0);
+      const goal = quest.goal ?? prev.goal ?? 1;
+      const completed = quest.completed || progress >= goal;
+      if (
+        progress === (prev.progress ?? 0) &&
+        completed === prev.completed &&
+        prev.title === quest.title
+      ) {
+        return s;
+      }
+      const next = [...s.quests];
+      next[i] = {
+        ...prev,
+        ...quest,
+        progress,
+        goal,
+        completed,
+        accepted: true,
+      };
+      return {
+        ...s,
+        quests: next,
+        player: completed && !prev.completed
+          ? { ...s.player, xp: s.player.xp + 40 }
+          : s.player,
+      };
     });
   }, []);
 

@@ -6,7 +6,12 @@ import { InventoryPanel } from "@/components/InventoryPanel";
 import { PlayModeHud } from "@/components/play/PlayModeHud";
 import { formatMcChunkWindow } from "@/lib/chunkWorld";
 import { CHUNK_SIZES } from "@/lib/voxelEngine";
-import { sessionBootTip } from "@/lib/sessionGoals";
+import {
+  sessionBootTip,
+  goalsToQuestEntries,
+  applySessionProgress,
+  SESSION_QUEST_PREFIX,
+} from "@/lib/sessionGoals";
 import { InteractContextMenu } from "@/components/play/InteractContextMenu";
 import type {
   InteractAction,
@@ -526,8 +531,26 @@ export default function Game() {
     }
     // Anim intent is applied in-engine (IK / swing); post FX can hook later
     if (result.broken && result.locationId) {
-      // Map pin identity for debugging / future minimap
       console.debug("[harvest] broken", result.locationId, result.defId);
+      const def = (result.defId || "").toLowerCase();
+      const woodLike =
+        /tree|wood|log|palm|redwood|oak|pine|bush/.test(def);
+      const updated = applySessionProgress(questsRef.current, {
+        type: "harvest",
+        defId: result.defId,
+        woodLike,
+      });
+      if (updated) {
+        for (const q of updated) {
+          if (q.id.startsWith(SESSION_QUEST_PREFIX) && q.completed) {
+            completeQuest(q.id);
+            showToast(`✅ ${q.title}`);
+          } else if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
+            // re-accept with progress via applyMissionUpdates-style fold
+            acceptQuest(q);
+          }
+        }
+      }
     }
   };
 
@@ -536,6 +559,21 @@ export default function Game() {
   // use them immediately without the onCombat mirror fighting back. (Chest loot
   // now goes through onOpenContainer → a take-able container window instead.)
   const onLoot = (loot: LootStack[]) => {
+    // Session: mining stone/ore advances mine_stone goal
+    const updated = applySessionProgress(questsRef.current, {
+      type: "mine",
+      block: loot.map((l) => l.id || l.name || "").join(" "),
+    });
+    if (updated) {
+      for (const q of updated) {
+        if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
+          if (q.completed) {
+            completeQuest(q.id);
+            showToast(`✅ ${q.title}`);
+          } else acceptQuest(q);
+        }
+      }
+    }
     if (!loot.length) return;
     setInventory((inv) => {
       let next = inv;
@@ -675,14 +713,21 @@ export default function Game() {
       lastAmmoRef.current = bolts;
       lastArrowsRef.current = arrows;
       eng.setAmmo(bolts, arrows);
-      // Session goal tip once per world seed (play loop clarity)
+      // Session quest chain + tip (clear game loop)
       try {
-        const key = `vr_goal_${world.seed}`;
+        const hasMap = !!(liveScene.current?.map ?? scene?.map);
+        const mode = hasMap ? "island" : "survival";
+        const key = `vr_goals_${world.seed}`;
         if (sessionStorage.getItem(key) !== "1") {
           sessionStorage.setItem(key, "1");
-          const hasMap = !!(liveScene.current?.map ?? scene?.map);
-          const tip = sessionBootTip(hasMap ? "island" : "survival");
+          const entries = goalsToQuestEntries(mode);
+          for (const q of entries) acceptQuest(q);
+          const tip = sessionBootTip(mode);
           setTimeout(() => showToast(tip), 600);
+          setTimeout(
+            () => showToast("📜 Session quests in Quests tab — clear them to finish the loop"),
+            2800,
+          );
         }
       } catch {
         /* ignore */
@@ -1217,6 +1262,17 @@ export default function Game() {
             customId: kill.customId,
             isBoss: kill.isBoss,
           });
+          const sk = applySessionProgress(questsRef.current, { type: "kill" });
+          if (sk) {
+            for (const q of sk) {
+              if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
+                if (q.completed) {
+                  completeQuest(q.id);
+                  showToast(`✅ ${q.title}`);
+                } else acceptQuest(q);
+              }
+            }
+          }
           if (kill.isBoss && loadProgress().activeRun) {
             saveProgress(markBossSlain(loadProgress()));
             showToast("👑 Fallen King defeated — open the chest to seal the portal link.");

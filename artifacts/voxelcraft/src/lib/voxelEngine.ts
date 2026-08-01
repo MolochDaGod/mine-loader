@@ -249,6 +249,9 @@ import {
   MC_CHUNK_SIZE,
   NOISE_REF,
   chunksAlong,
+  prioritizeTiles,
+  criticalTileCount,
+  suggestStreamRadiusTiles,
 } from "./chunkWorld";
 import { MC_FP_VIEW } from "./mcClonePatterns";
 
@@ -399,6 +402,8 @@ export interface CombatState {
   attacking: boolean;
   hurt: boolean;
   dead: boolean;
+  /** Seconds until auto-respawn while dead (0 if alive). */
+  respawnIn: number;
   boss: CombatBossInfo | null;
   /** current camera view (drives a small HUD hint) */
   thirdPerson: boolean;
@@ -5578,7 +5583,7 @@ export class VoxelEngine {
         this.orb.radius = Math.min(CHUNK * 1.6, VIEW_DIST * 0.9);
       }
 
-      const tiles: { tx: number; tz: number; tw: number; th: number }[] = [];
+      let tiles: { tx: number; tz: number; tw: number; th: number }[] = [];
       for (let tz = 0; tz < CHUNK; tz += TILE)
         for (let tx = 0; tx < CHUNK; tx += TILE) {
           tiles.push({
@@ -5588,32 +5593,33 @@ export class VoxelEngine {
             th: Math.min(TILE, CHUNK - tz),
           });
         }
-      const cx = CHUNK / 2,
-        cz = CHUNK / 2;
-      tiles.sort((a, b) => {
-        const da =
-          Math.pow(a.tx + a.tw / 2 - cx, 2) + Math.pow(a.tz + a.th / 2 - cz, 2);
-        const db =
-          Math.pow(b.tx + b.tw / 2 - cx, 2) + Math.pow(b.tz + b.th / 2 - cz, 2);
-        return da - db;
-      });
+      // Stream ring: mesh near spawn/player first (MC-window friendly)
+      const focusX = this.playPos?.x ?? CHUNK / 2;
+      const focusZ = this.playPos?.z ?? CHUNK / 2;
+      const streamR = suggestStreamRadiusTiles(CHUNK);
+      tiles = prioritizeTiles(tiles, focusX, focusZ, TILE, streamR);
+      const criticalN = criticalTileCount(tiles.length, CHUNK);
 
-      if (this.onProgress) this.onProgress(40, "MESHING CENTRE TILE...");
+      if (this.onProgress) this.onProgress(40, "MESHING NEAR TILES...");
       await sleep(skipLoading ? 0 : 5);
 
-      const t0 = tiles[0];
-      const m0 = this.buildTileMesh(
-        colMap,
-        typeNames,
-        getBlock,
-        CHUNK,
-        t0.tx,
-        t0.tz,
-        t0.tw,
-        t0.th,
-      );
-      this.worldGroup.add(m0);
-      this.tileMeshes.set(`${t0.tx},${t0.tz}`, m0);
+      // Critical path: only near tiles before READY so large seeds play sooner
+      for (let ti = 0; ti < criticalN; ti++) {
+        if (this.renderCancelToken.id !== myToken) return;
+        const t = tiles[ti]!;
+        const mesh = this.buildTileMesh(
+          colMap,
+          typeNames,
+          getBlock,
+          CHUNK,
+          t.tx,
+          t.tz,
+          t.tw,
+          t.th,
+        );
+        this.worldGroup.add(mesh);
+        this.tileMeshes.set(`${t.tx},${t.tz}`, mesh);
+      }
 
       if (this.renderCancelToken.id !== myToken) return;
       // Critical path before READY: production assets + entities (delivery P0)
@@ -5648,10 +5654,11 @@ export class VoxelEngine {
       this.paused = false;
       if (this.onReady) this.onReady();
 
-      if (tiles.length > 1) {
-        for (let ti = 1; ti < tiles.length; ti++) {
+      // Background stream: remaining tiles after READY (large windows)
+      if (tiles.length > criticalN) {
+        for (let ti = criticalN; ti < tiles.length; ti++) {
           if (this.renderCancelToken.id !== myToken) return;
-          const t = tiles[ti];
+          const t = tiles[ti]!;
           const mesh = this.buildTileMesh(
             colMap,
             typeNames,
@@ -15540,6 +15547,7 @@ export class VoxelEngine {
       attacking: this.playAttackT > 0,
       hurt: this.playHurtT > 0,
       dead: this.playDead,
+      respawnIn: this.playDead ? Math.max(0, this.playRespawnT) : 0,
       boss,
       thirdPerson: this.camView === "third",
       aiming: this.aimingFoe,

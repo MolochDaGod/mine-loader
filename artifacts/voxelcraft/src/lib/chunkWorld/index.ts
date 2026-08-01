@@ -18,3 +18,11 @@ export {
   assembleWorldFromMcChunks,
   type McChunkData,
 } from "./mcChunk";
+export {
+  prioritizeTiles,
+  criticalTileCount,
+  mcChunksForWindow,
+  suggestStreamRadiusTiles,
+  tileKey,
+  type MeshTile,
+} from "./chunkStream";
