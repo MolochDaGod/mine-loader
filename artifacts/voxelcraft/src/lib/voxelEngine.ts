@@ -5890,7 +5890,7 @@ export class VoxelEngine {
   }
 
   /**
-   * Distance LOD for fleet island shells (sector_*/lobby_*/arena).
+   * Distance LOD for fleet island shells (sector_, lobby_, arena prefixes).
    * Hides fine-detail child meshes beyond SHELL_LOD_NEAR; drops more at FAR.
    * Avoids paying full shell overdraw when the camera is far.
    */
