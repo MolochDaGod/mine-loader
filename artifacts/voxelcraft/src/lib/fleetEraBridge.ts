@@ -80,7 +80,9 @@ export function launchVoxelRealmsUrl(
   if (opts.characterId) {
     u.searchParams.set("characterId", opts.characterId);
   }
+  // Canonical Realms era — matches era=warlords on grudgewarlords.com
   u.searchParams.set("era", "voxel");
+  u.searchParams.set("gameEra", "voxel");
   u.searchParams.set("baseId", "explorer");
   if (opts.mode) u.searchParams.set("mode", opts.mode);
   if (opts.mapId) u.searchParams.set("mapId", opts.mapId);

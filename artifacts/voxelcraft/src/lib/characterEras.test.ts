@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   CHARACTER_ERA_POLICIES,
   APP_ROSTER_FETCH_ERAS,
+  VOXEL_ERA,
   characterListPathsForEra,
   fourSlotSceneOutline,
   getEraPolicy,
@@ -30,8 +31,15 @@ describe("character eras policy", () => {
   });
 
   it("mine-loader fetch eras are voxel-only for play", () => {
-    expect(APP_ROSTER_FETCH_ERAS).toEqual(["voxel"]);
+    expect(VOXEL_ERA).toBe("voxel");
+    expect(APP_ROSTER_FETCH_ERAS).toEqual([VOXEL_ERA]);
     expect(APP_ROSTER_FETCH_ERAS).not.toContain("warlords");
+  });
+
+  it("character list paths use era=voxel query", () => {
+    const paths = characterListPathsForEra(VOXEL_ERA);
+    expect(paths[0]).toBe("/api/characters?era=voxel");
+    expect(paths.some((p) => p.includes("gameEra=voxel"))).toBe(true);
   });
 
   it("four-slot scene outline is stable", () => {

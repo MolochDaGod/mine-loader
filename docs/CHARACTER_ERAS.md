@@ -167,7 +167,7 @@ Independent game checklist:
 
 ```bash
 # Expect 401 without token (proves rewrite → Builder, not Realms 404)
-curl -s -o NUL -w "%{http_code}\n" https://mine-loader.vercel.app/api/characters?era=warlords
+curl -s -o NUL -w "%{http_code}\n" https://mineloader.grudge-studio.com/api/characters?era=voxel
 
 # With session (browser DevTools → copy Authorization)
 curl -s -H "Authorization: Bearer $TOKEN" \

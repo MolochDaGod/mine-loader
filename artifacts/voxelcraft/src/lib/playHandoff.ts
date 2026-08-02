@@ -2,11 +2,14 @@
  * Fleet play handoff — mineloader.grudge-studio.com
  *
  * Open / Foundry / launcher deep links pass:
- *   sso_token, characterId, baseId=explorer, mode, mapId, room
+ *   sso_token, characterId, baseId=explorer, **era=voxel**, mode, mapId, room
+ *
+ * **era=voxel is required** for Realms playable heroes (consistent with
+ * era=warlords on grudgewarlords.com). Warlords heroes are a different roster.
  *
  * Modes:
  *   harvest — Minecraft-like gather/build
- *   drc | combat — DRC combat with account explorer avatar
+ *   drc | combat — DRC combat with voxel-era explorer avatar
  *   free — default play on map/world
  *   lobby — multiplayer world list / rooms
  *
@@ -17,16 +20,21 @@ import {
   DUNGEON_TEMPLATES,
   type MapTemplate,
 } from "./mapTemplates";
+import { VOXEL_ERA } from "./characterEras";
 
 export type PlayMode = "harvest" | "drc" | "combat" | "free" | "lobby";
 
 export type PlayHandoff = {
   mode: PlayMode;
+  /**
+   * Always voxel for Mine-Loader. Stored for pattern parity with Warlords handoffs.
+   */
+  era: typeof VOXEL_ERA;
   /** Pre-made map template id or seed map id */
   mapId: string | null;
   /** Multiplayer room / invite code */
   room: string | null;
-  /** charactersgrudox / voxel body form — default explorer */
+  /** Voxel body form — default explorer */
   baseId: string;
   raceId: string | null;
   characterId: string | null;
@@ -100,6 +108,17 @@ export function readPlayHandoffFromUrl(): PlayHandoff {
     paramFromSearchOrHash("characterId") ||
     paramFromSearchOrHash("character_id") ||
     null;
+  // Force voxel era for Realms — ignore warlords/nexus in play handoff
+  const eraParam = (
+    paramFromSearchOrHash("era") ||
+    paramFromSearchOrHash("gameEra") ||
+    ""
+  ).toLowerCase();
+  if (eraParam && eraParam !== VOXEL_ERA && eraParam !== "realms" && eraParam !== "mine-loader") {
+    console.warn(
+      `[playHandoff] ignoring non-voxel era="${eraParam}" on Realms host; play roster is era=${VOXEL_ERA}`,
+    );
+  }
 
   const combatFocus = mode === "drc" || mode === "combat";
   const harvestFocus = mode === "harvest";
@@ -113,6 +132,7 @@ export function readPlayHandoffFromUrl(): PlayHandoff {
 
   return {
     mode,
+    era: VOXEL_ERA,
     mapId,
     room,
     baseId: baseId || "explorer",
@@ -144,6 +164,7 @@ export function loadPlayHandoff(): PlayHandoff | null {
     if (!p || typeof p !== "object") return null;
     return {
       mode: normalizeMode(p.mode as string),
+      era: VOXEL_ERA,
       mapId: p.mapId ?? null,
       room: p.room ?? null,
       baseId: p.baseId || "explorer",
@@ -173,10 +194,13 @@ export function capturePlayHandoff(): PlayHandoff {
   const merged: PlayHandoff = hasUrlSignal
     ? {
         ...fromUrl,
+        era: VOXEL_ERA,
         characterId: fromUrl.characterId || prev?.characterId || null,
         baseId: fromUrl.baseId || prev?.baseId || "explorer",
       }
-    : prev || fromUrl;
+    : prev
+      ? { ...prev, era: VOXEL_ERA }
+      : fromUrl;
 
   savePlayHandoff(merged);
   return merged;

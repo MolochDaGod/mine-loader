@@ -11,7 +11,7 @@ voxel stack:
 
 | Danger-room system | Mine-Loader wiring |
 |--------------------|--------------------|
-| **Player character** | **Fleet Builder 4-slot** (`/api/characters?era=warlords`) via `setFleetPlayer` — grudge6 race GLB from CDN **or** voxel TVS skin from class/avatarKey |
+| **Player character** | **Fleet Builder 4-slot** (`/api/characters?era=voxel`) via `setFleetPlayer` — Realms/explorer body on voxel maps (Warlords era=warlords is a separate game) |
 | **Controller** | Existing Play pointer-lock + WASD + jump/sprint/parry/dodge |
 | **Camera** | `V` first/third; fleet/grudge6 + boss tests prefer **third** |
 | **Animations** | `CharacterAnimator` + clip aliases (box_hero / grudge6 / TVS) |

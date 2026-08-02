@@ -25,6 +25,7 @@ import {
 import {
   APP_ROSTER_FETCH_ERAS,
   BUILDER_API_BASES,
+  VOXEL_ERA,
   characterListPathsForEra,
   getSelectedCharacterIdForEra,
   setSelectedCharacterIdForEra,
@@ -33,7 +34,8 @@ import {
 import { getStoredBaseId } from "./playHandoff";
 
 const REALMS_NS = "realms";
-const ROSTER_CACHE_KEY = "grudge_realms_fleet_roster_v2";
+/** Cache key versioned with era so warlords-era rows never pollute Realms. */
+const ROSTER_CACHE_KEY = `grudge_realms_fleet_roster_${VOXEL_ERA}_v3`;
 
 export type FleetCharacter = {
   id: string;
@@ -161,7 +163,12 @@ export function fourSlotRoster(
 async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacter[]> {
   const pathLists =
     era === "unscoped"
-      ? [["/api/characters?era=voxel"], ["/api/characters"]]
+      ? [
+          [`/api/characters?era=${VOXEL_ERA}`],
+          [`/api/characters?gameEra=${VOXEL_ERA}`],
+          // unscoped last — still filtered to non-warlords below
+          ["/api/characters"],
+        ]
       : [characterListPathsForEra(era)];
 
   for (const base of BUILDER_API_BASES) {
@@ -195,10 +202,10 @@ async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacte
               (c) =>
                 c.gameEra !== "warlords" &&
                 c.sourceEra !== "warlords" &&
-                // unscoped list: keep only voxel-tagged or untagged Realms-safe
+                // Prefer voxel-tagged; allow untagged legacy rows as Realms-safe
                 (era !== "unscoped" ||
                   !c.gameEra ||
-                  c.gameEra === "voxel" ||
+                  c.gameEra === VOXEL_ERA ||
                   c.gameEra === "game"),
             );
         } catch {

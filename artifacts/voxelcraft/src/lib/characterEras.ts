@@ -172,10 +172,17 @@ export const CHARACTER_ERA_POLICIES: Record<
 export const APP_CHARACTER_SYSTEM: CharacterSystemId = "voxel";
 
 /**
- * Eras to query for Mine-Loader **playable** roster.
- * Voxel-only: Warlords-era heroes are a different game — they do not enter Realms maps.
+ * Canonical fleet era string for Mine-Loader / Realms — use this everywhere
+ * (query `?era=`, Foundry create, handoff, POST create body). Never invent
+ * "realms" / "mine-loader" as API era values.
  */
-export const APP_ROSTER_FETCH_ERAS: FleetEraId[] = ["voxel"];
+export const VOXEL_ERA: FleetEraId = "voxel";
+
+/**
+ * Eras to query for Mine-Loader **playable** roster.
+ * Always `[VOXEL_ERA]` so patterns stay consistent with era=warlords on Warlords.
+ */
+export const APP_ROSTER_FETCH_ERAS: FleetEraId[] = [VOXEL_ERA];
 
 export function getEraPolicy(
   id: CharacterSystemId | string,

@@ -58,4 +58,4 @@ Fleet characters remain Builder Postgres (`/api/characters` rewrite).
 ## Avatar editor
 
 Shared account assets: https://threejs-rapier-react-three-controll.vercel.app/avatar  
-Foundry roster: https://character.grudge-studio.com?era=warlords
+Foundry roster (Realms): https://character.grudge-studio.com/foundry?era=voxel&mode=create

@@ -27,7 +27,7 @@ Hash routing keeps deep links independent of Vercel SPA rewrites.
 | Layer | Usage | Practice |
 |-------|--------|----------|
 | **Grudge ID** | `id.grudge-studio.com` + same-origin `/api/auth/*` rewrites | Full-page SSO, Bearer JWT, dual-write token keys |
-| **Characters** | Builder Postgres via `/api/characters?era=warlords` | 4-slot SSOT shared with Open / Foundry |
+| **Characters** | Builder Postgres via `/api/characters?era=voxel` | Realms 4-slot only (not Warlords heroes) |
 | **Saves** | Local `localStorage` + optional server world share | Flush scene on portal / logout |
 | **Co-op** | WebSocket rooms (Railway / Trystero) | Host authority for foes |
 | **CDN** | `assets.grudge-studio.com` | grudge6 races, props — never git megameshes |
