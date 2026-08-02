@@ -4,13 +4,16 @@
 
 | | Warlords era | Voxel / Realms era |
 |--|--------------|-------------------|
-| **Play host** | grudgewarlords.com · client.grudge-studio.com | mineloader.grudge-studio.com |
+| **Play host** | **grudgewarlords.com** = **full MMO SPA** (GrudgeBuilder) · client.* legacy | mineloader.grudge-studio.com |
+| **What that host is** | Entire Warlords game: WCS craft, islands, 9 sectors, water/boats/deck, monsters/bosses, weapon skills, professions, home/conquerable islands, tutorial, auto-harvest, claim flags, main panel, lore via info.* | Voxel maps / Realms only |
 | **Characters** | `era=warlords` Foundry heroes (grudge6) | `era=voxel` Realms heroes (explorer / box_hero) |
 | **Play on each other’s maps?** | **No** | **No** |
 | **Shared** | Grudge ID login, account bag/wallet, same Railway API | Same |
 
 Warlords-era characters are **not** “the same hero as an explorer on Mine-Loader.”  
 They are a **different era roster**. Same account, different game, different playable body.
+
+Full Warlords product inventory: GrudgeBuilder `docs/WARLORDS_MMO_PRODUCT.md`.
 
 ---
 
