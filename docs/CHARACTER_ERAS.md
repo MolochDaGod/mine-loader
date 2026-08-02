@@ -116,6 +116,16 @@ Code: `fleetCharacters.ts` · `characterEras.ts` · `grudgeAuth.fleetApiFetch`.
 | open.grudge-studio.com | nexus / warlords | per mode | Foundry matching era |
 | Flare / custom | independent | **own API only** | Own create |
 
+### Bridge (strengthened)
+
+See **[WARLORDS_VOXEL_BRIDGE.md](./WARLORDS_VOXEL_BRIDGE.md)** for:
+
+- Bidirectional deep links (`fleetEraBridge.ts`)
+- Shared JWT + `characterId` + `baseId=explorer`
+- saveData namespaces (`open` / `realms` / `warlords`)
+- SI 1.8 m human + 1 m cubes on Mine-Loader maps
+- Live play: **grudgewarlords.com** ↔ **mineloader.grudge-studio.com**
+
 ---
 
 ## 6. Wiring a new shared-era game

@@ -9,16 +9,19 @@ This repo is the **Nexus voxel source of truth** (Codex + Realms).
 | Voxel contract | [NEXUS_VOXEL_SSOT.md](./NEXUS_VOXEL_SSOT.md) |
 | Deploy | [FLEET_DEPLOY.md](./FLEET_DEPLOY.md) |
 | Live discovery | https://mine-loader-api-production.up.railway.app/api/ssot |
-| Codex UI | https://mine.grudge-studio.com/#/defs |
-| Disk graph | `D:\repos\FLEET-CONNECTIONS.md` |
+| Codex UI | https://mineloader.grudge-studio.com/#/defs |
+| Play host | https://mineloader.grudge-studio.com |
+| Warlords ↔ Voxel | [WARLORDS_VOXEL_BRIDGE.md](./WARLORDS_VOXEL_BRIDGE.md) |
+| Character eras | [CHARACTER_ERAS.md](./CHARACTER_ERAS.md) |
 
 ### Related products
 
 | Product | Role vs Mine-Loader |
 |---------|---------------------|
+| **Warlords** (grudgewarlords.com) | Shared fleet heroes `era=warlords`; SI 1.8 m; deep-link bridge both ways |
 | **VoxGrudge** | Consumer of Codex REST — no private block fork |
-| **GameOpen** | May host voxel zones; blocks still from this API |
-| **GRUDGES (survival)** | Separate Nexus surface game; shares Grudge ID + assets CDN, **not** the block DB |
+| **GameOpen** | Library + SSO handoff into Realms; blocks still from this API |
+| **GRUDGES (survival)** | Separate surface; shares Grudge ID + assets CDN, **not** the block DB |
 | **grudge-games portal** | Lists Mine-Loader as a playable card |
 
-Local path: `C:\Users\david\repos\mine-loader` (canonical clone).
+Local path: `D:\GitHub\minegrudge\Mine-Loader` (this machine).

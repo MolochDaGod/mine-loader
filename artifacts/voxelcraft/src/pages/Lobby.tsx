@@ -26,6 +26,11 @@ import {
   modeBanner,
   type PlayHandoff,
 } from "@/lib/playHandoff";
+import {
+  launchWarlordsUrl,
+  launchFoundryUrl,
+  ERA_BRIDGE_LAW,
+} from "@/lib/fleetEraBridge";
 
 /** Build a shareable invite URL (hash route) for a code. */
 function inviteUrl(code: string): string {
@@ -265,11 +270,11 @@ export default function Lobby() {
         </div>
       )}
 
-      {/* Fleet character (Builder Postgres) — same roster as Open / Warlords */}
+      {/* Fleet character — Warlords era roster shared with grudgewarlords.com */}
       <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            Fleet character · explorer avatar
+            Fleet hero · Warlords + Voxel
           </span>
           <button
             type="button"
@@ -279,33 +284,74 @@ export default function Lobby() {
             Refresh
           </button>
         </div>
+        <p className="mb-2 font-mono text-[10px] text-muted-foreground">
+          Same Grudge ID + Foundry heroes as{" "}
+          <span className="text-foreground/80">grudgewarlords.com</span>
+          {" · "}
+          voxel body <span className="text-foreground/80">baseId=explorer</span>
+          {" · "}
+          1 cube = 1 m
+        </p>
         {fleetCharacters.length === 0 ? (
           <p className="font-mono text-[11px] text-muted-foreground">
-            No heroes yet — create one in{" "}
+            No heroes yet — create in{" "}
             <a
-              href="https://character.grudge-studio.com?era=warlords"
+              href={launchFoundryUrl("warlords", "create")}
               target="_blank"
               rel="noopener noreferrer"
               className="text-accent underline"
             >
-              Character Studio
+              Character Foundry (Warlords)
             </a>{" "}
-            or Open Account. Realms still uses your Grudge ID for worlds.
+            or{" "}
+            <a
+              href={launchFoundryUrl("voxel", "create")}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent underline"
+            >
+              Voxel slot
+            </a>
+            . Realms still uses your Grudge ID for worlds.
           </p>
         ) : (
-          <select
-            className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
-            value={account?.characterId || fleetCharacters[0]?.id || ""}
-            onChange={(e) => selectFleetCharacter(e.target.value || null)}
-          >
-            {fleetCharacters.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.raceId ? ` · ${c.raceId}` : ""}
-                {typeof c.level === "number" ? ` · L${c.level}` : ""}
-              </option>
-            ))}
-          </select>
+          <>
+            <select
+              className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
+              value={account?.characterId || fleetCharacters[0]?.id || ""}
+              onChange={(e) => selectFleetCharacter(e.target.value || null)}
+            >
+              {fleetCharacters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.gameEra || c.sourceEra ? ` · ${c.gameEra || c.sourceEra}` : ""}
+                  {c.raceId ? ` · ${c.raceId}` : ""}
+                  {typeof c.level === "number" ? ` · L${c.level}` : ""}
+                </option>
+              ))}
+            </select>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <a
+                className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
+                href={launchWarlordsUrl({
+                  characterId: account?.characterId,
+                  from: "mine-loader-lobby",
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open Warlords
+              </a>
+              <a
+                className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
+                href={ERA_BRIDGE_LAW.warlordsPlay}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                grudgewarlords.com
+              </a>
+            </div>
+          </>
         )}
       </div>
 

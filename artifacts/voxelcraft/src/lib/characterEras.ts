@@ -98,8 +98,9 @@ export const CHARACTER_ERA_POLICIES: Record<
       "https://character.grudge-studio.com/foundry?era=voxel&mode=create",
     sceneKey: "era_scene_voxel_4slot",
     playHosts: [
-      "https://mine-loader.vercel.app",
+      "https://mineloader.grudge-studio.com",
       "https://mine.grudge-studio.com",
+      "https://mine-loader.vercel.app",
     ],
     independent: false,
   },

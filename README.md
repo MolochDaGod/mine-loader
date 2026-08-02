@@ -44,6 +44,19 @@ Map deploy contract: [docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md) · gameopen `d
 
 NPC / prop models normalize via `modelLibrary` to catalog `targetHeight`. Bosses multiply scale on top of the 1.8 m human base.
 
+### Warlords era bridge (grudgewarlords.com)
+
+Same **Grudge ID** + **Builder heroes** (`era=warlords`) power both:
+
+| Surface | Host | Body |
+|---------|------|------|
+| Warlords MMO | grudgewarlords.com · client.grudge-studio.com | grudge6 kits · SI 1.8 m |
+| Voxel Realms | **mineloader.grudge-studio.com** | explorer / box_hero · 1 m cubes |
+
+- Roster union in lobby: warlords → voxel → nexus (`fleetCharacters` + `characterEras`)
+- Deep links: `fleetEraBridge.ts` (`launchWarlordsUrl` · `launchVoxelRealmsUrl`)
+- Full contract: [docs/WARLORDS_VOXEL_BRIDGE.md](docs/WARLORDS_VOXEL_BRIDGE.md) · [docs/CHARACTER_ERAS.md](docs/CHARACTER_ERAS.md)
+
 ### Grudge fleet (related)
 
 | Product | Play / site | Source |

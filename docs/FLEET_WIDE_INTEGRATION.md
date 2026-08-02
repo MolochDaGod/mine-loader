@@ -33,7 +33,8 @@ World API: https://mine-loader-api-production.up.railway.app
 | **VoxGrudge** | [voxgrudge.vercel.app](https://voxgrudge.vercel.app) | Consumes blocks/definitions/assets from Mine-Loader SSOT |
 | **GRUDOX / Carrier** | [grudox.grudge-studio.com](https://grudox.grudge-studio.com) | Arcade/PvP rooms; identity still ID + Builder |
 | **Character Foundry** | [character.grudge-studio.com](https://character.grudge-studio.com) | Create heroes → Builder; Realms only **selects** |
-| **Warlords / client** | [grudgewarlords.com](https://grudgewarlords.com) · [client.grudge-studio.com](https://client.grudge-studio.com) | Shared JWT keys; different world SSOT |
+| **Warlords / client** | [grudgewarlords.com](https://grudgewarlords.com) · [client.grudge-studio.com](https://client.grudge-studio.com) | Shared JWT + heroes (`era=warlords`); islands/Colyseus own world SSOT · bridge [WARLORDS_VOXEL_BRIDGE.md](./WARLORDS_VOXEL_BRIDGE.md) |
+| **Mine-Loader play** | [mineloader.grudge-studio.com](https://mineloader.grudge-studio.com) | Voxel Realms; reads Warlords roster union · 1 m cubes · explorer 1.8 m |
 | **Asset pipeline** | [grudge-pipeline.vercel.app](https://grudge-pipeline.vercel.app) | Production GLB/VFX/projectile bake + fleet-needs |
 | **CDN** | [assets.grudge-studio.com](https://assets.grudge-studio.com) | All shipped meshes/audio |
 | **Crafting** | [grudge-crafting.puter.site](https://grudge-crafting.puter.site) | Account bag on Builder — same login |
