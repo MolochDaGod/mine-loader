@@ -2,23 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
+import { HUD } from "@/components/HUD";
+import { PlayHotbar } from "@/components/PlayHotbar";
 import { InventoryPanel } from "@/components/InventoryPanel";
-import { PlayModeHud } from "@/components/play/PlayModeHud";
-import { formatMcChunkWindow } from "@/lib/chunkWorld";
-import { CHUNK_SIZES } from "@/lib/voxelEngine";
-import {
-  sessionBootTip,
-  goalsToQuestEntries,
-  applySessionProgress,
-  SESSION_QUEST_PREFIX,
-} from "@/lib/sessionGoals";
-import { InteractContextMenu } from "@/components/play/InteractContextMenu";
-import type {
-  InteractAction,
-  InteractMenuPayload,
-  WorkbenchJobInstance,
-} from "@/lib/interact";
-import { grantProfessionXp } from "@/lib/harvest/professions";
 import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
 import { WorldControls } from "@/components/WorldControls";
@@ -29,15 +15,6 @@ import { CraftingBench } from "@/components/CraftingBench";
 import { ContainerPanel } from "@/components/ContainerPanel";
 import { blueprintRecipeId } from "@/lib/gridCraft";
 import { CombatHUD } from "@/components/CombatHUD";
-import { CharacterCard } from "@/components/mmo/CharacterCard";
-import { SkillTreePanel } from "@/components/mmo/SkillTreePanel";
-import { MmoTheme } from "@/components/mmo/MmoChrome";
-import {
-  NexusMainPanel,
-  useNexusMainPanelHotkeys,
-  useSettingsHotkey,
-} from "@/components/mmo/NexusMainPanel";
-import { MMO } from "@/lib/mmoUi";
 import { GameIcon } from "@/components/GameIcon";
 import { CoopPanel } from "@/components/CoopPanel";
 import { WorldServerPanel } from "@/components/WorldServerPanel";
@@ -56,31 +33,12 @@ import {
   withBoltCount,
   countArrows,
   withArrowCount,
-  addItem,
   removeItem,
   BOLT_ITEM_ID,
   ARROW_ITEM_ID,
   type LootStack,
 } from "@/lib/items";
-import { resolveHeldFromContent } from "@/lib/content";
-import {
-  FALLEN_KINGS_HORN_ID,
-  FALLEN_KINGS_HORN_ITEM,
-  FALLEN_KINGS_PORTAL_AOE,
-  activateHorn,
-  buildFallenKingBossArena,
-  buildRealmChunk,
-  completeBossRun,
-  failBossRun,
-  isFallenKingsHorn,
-  loadProgress,
-  markBossSlain,
-  recordHornFound,
-  saveProgress,
-  entitiesInAoe,
-} from "@/lib/fallenKingsHorn";
-import { cloneScene } from "@/lib/editorTypes";
-import type { HarvestSwingResult } from "@/lib/harvest";
+import { resolveHeldItem } from "@/lib/heldItemState";
 import { Crosshair } from "@/components/Crosshair";
 import {
   CROSSHAIR_HEX,
@@ -97,27 +55,19 @@ import type {
 import type { EngineMode, CombatState } from "@/lib/voxelEngine";
 import { applyMissionEvent, type MissionEvent } from "@/lib/missions";
 import { summarizeEquipment } from "@/lib/characterEquipment";
-import { parseDangerRoomQuery } from "@/lib/dangerRoom";
 import {
-  buildDragonIslandWorldFile,
-  parseDragonIslandQuery,
-} from "@/lib/dragonIslands";
-import type { BossAspectId } from "@/lib/dangerRoom";
-import {
-  guestExplorerCharacter,
-  pickActiveCharacter,
-} from "@/lib/fleetCharacters";
-import { ModeRadial } from "@/components/play/ModeRadial";
-import { refineLoadMessage } from "@/lib/voxelPlayPractices";
+  capturePlayHandoff,
+  loadPlayHandoff,
+  modeBanner,
+  type PlayHandoff,
+} from "@/lib/playHandoff";
 
-type Tab = "world" | "chat" | "inventory" | "quests" | "character" | "skills";
+type Tab = "world" | "chat" | "inventory" | "quests";
 
 const TABS: { id: Tab; label: string; icon: string; iconKey: string }[] = [
   { id: "world", label: "World", icon: "🌍", iconKey: "explore" },
   { id: "chat", label: "Villagers", icon: "💬", iconKey: "trade" },
   { id: "inventory", label: "Inventory", icon: "🎒", iconKey: "inventory" },
-  { id: "character", label: "Hero", icon: "🛡️", iconKey: "equip" },
-  { id: "skills", label: "Skills", icon: "✨", iconKey: "scriptable-skills" },
   { id: "quests", label: "Quests", icon: "📜", iconKey: "mission-log" },
 ];
 
@@ -181,7 +131,6 @@ export default function Game() {
   const {
     account,
     world,
-    setWorld,
     quests,
     scene,
     inventory,
@@ -193,7 +142,6 @@ export default function Game() {
     logout,
     saveGame,
     acceptQuest,
-    completeQuest,
     applyMissionUpdates,
     player,
     setPlayer,
@@ -205,20 +153,11 @@ export default function Game() {
     cosmetics,
     takeContainerLoot,
     currentWorld,
-    professions,
-    setProfessions,
-    setHarvestWorldSnapshot,
-    fleetCharacters,
-    selectFleetCharacter,
-    refreshFleetCharacters,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
   const [tab, setTab] = useState<Tab>("world");
   const [panelOpen, setPanelOpen] = useState(true);
-  const [mainPanelOpen, setMainPanelOpen] = useState(false);
-  useNexusMainPanelHotkeys(mainPanelOpen, setMainPanelOpen);
-  // settings hotkey O wired below after settingsOpen state
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState({ pct: 0, msg: "INITIALIZING..." });
 
@@ -234,7 +173,6 @@ export default function Game() {
     () => localStorage.getItem("vr_seen_help") !== "1",
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useSettingsHotkey(settingsOpen, setSettingsOpen);
   const [benchOpen, setBenchOpen] = useState(false);
   // when the bench is opened by pressing E at a forge, open it on the Forged tab
   const [benchFromForge, setBenchFromForge] = useState(false);
@@ -245,10 +183,6 @@ export default function Game() {
     stacks: LootStack[];
     dungeon: boolean;
   } | null>(null);
-  /** Harvest-mode RMB context menu (uMMORPG-style interactable dropdown). */
-  const [interactMenu, setInteractMenu] = useState<InteractMenuPayload | null>(
-    null,
-  );
 
   const closeHelp = () => {
     setHelpOpen(false);
@@ -259,6 +193,15 @@ export default function Game() {
   // One-shot guard so we auto-join the lobby-selected world exactly once, after
   // the local engine is ready (the welcome handler then adopts the server world).
   const autoJoinedRef = useRef(false);
+  // Fleet handoff: auto-enter engine Play for harvest / DRC / map deploy.
+  const autoPlayApplied = useRef(false);
+  const [playHandoff] = useState<PlayHandoff | null>(() => {
+    try {
+      return capturePlayHandoff();
+    } catch {
+      return loadPlayHandoff();
+    }
+  });
   // Signature of the last authored content we relayed to co-op peers, so we only
   // re-broadcast the scene when props/npcs/colliders/triggers/paths/spawn change
   // (block edits relay live via onBlockEdit and would otherwise force a needless
@@ -271,11 +214,6 @@ export default function Game() {
   // Live combat snapshot from the engine (Play mode only). Health is mirrored
   // into the persistent player save so the hearts HUD reflects combat damage.
   const [combat, setCombat] = useState<CombatState | null>(null);
-  /** Hold-Q combat/harvest radial (top combat · bottom harvest). */
-  const [modeRadial, setModeRadial] = useState<{
-    open: boolean;
-    hover: "combat" | "harvest" | null;
-  }>({ open: false, hover: null });
   // Contextual play-mode hint pushed from the engine (e.g. "Press E to board").
   const [prompt, setPrompt] = useState<string | null>(null);
   const lastHealthRef = useRef<number>(player.health);
@@ -290,10 +228,6 @@ export default function Game() {
     if (h !== lastHealthRef.current) {
       lastHealthRef.current = h;
       setPlayer((p) => ({ ...p, health: Math.max(0, Math.min(p.maxHealth, h)) }));
-      // Death during Fallen Kings boss run → return home, portal stays pending
-      if (h <= 0 && loadProgress().activeRun) {
-        returnFromBossRun(false);
-      }
     }
     if (s.active) {
       const a = Math.max(0, Math.round(s.ammo));
@@ -509,84 +443,21 @@ export default function Game() {
     getProgress: buildWorldProgress,
   });
 
-  // Harvest profession + anim feedback (nodes + profession-mapped blocks).
-  const onHarvest = (result: HarvestSwingResult) => {
-    if (!result.hit) {
-      if (result.reason === "skill_gate") {
-        showToast("🔒 Profession level too low for that node");
-      } else if (result.reason === "wrong_tool") {
-        showToast("🔧 Wrong tool for this harvestable");
-      } else if (result.reason === "time_gate") {
-        showToast("🌙 Only available at certain hours");
-      }
-      return;
-    }
-    if (result.professions) {
-      setProfessions(result.professions);
-      const eng = canvasRef.current?.engine;
-      eng?.setHarvestState(result.professions);
-    }
-    if (result.levelsGained && result.levelsGained > 0 && result.professionId) {
-      showToast(
-        `⭐ ${result.professionId} +${result.levelsGained} level${result.levelsGained > 1 ? "s" : ""}`,
-      );
-    }
-    // Anim intent is applied in-engine (IK / swing); post FX can hook later
-    if (result.broken && result.locationId) {
-      console.debug("[harvest] broken", result.locationId, result.defId);
-      const def = (result.defId || "").toLowerCase();
-      const woodLike =
-        /tree|wood|log|palm|redwood|oak|pine|bush/.test(def);
-      const updated = applySessionProgress(questsRef.current, {
-        type: "harvest",
-        defId: result.defId,
-        woodLike,
-      });
-      if (updated) {
-        for (const q of updated) {
-          if (q.id.startsWith(SESSION_QUEST_PREFIX) && q.completed) {
-            completeQuest(q.id);
-            showToast(`✅ ${q.title}`);
-          } else if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
-            // re-accept with progress via applyMissionUpdates-style fold
-            acceptQuest(q);
-          }
-        }
-      }
-    }
-  };
-
   // Loot from mining a block — fold each stack into the inventory. Bolts also
   // re-sync the engine's live ammo (the Play-mode authority) so the crossbow can
   // use them immediately without the onCombat mirror fighting back. (Chest loot
   // now goes through onOpenContainer → a take-able container window instead.)
   const onLoot = (loot: LootStack[]) => {
-    // Session: mining stone/ore advances mine_stone goal
-    const updated = applySessionProgress(questsRef.current, {
-      type: "mine",
-      block: loot.map((l) => l.id || l.name || "").join(" "),
-    });
-    if (updated) {
-      for (const q of updated) {
-        if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
-          if (q.completed) {
-            completeQuest(q.id);
-            showToast(`✅ ${q.title}`);
-          } else acceptQuest(q);
-        }
-      }
-    }
     if (!loot.length) return;
     setInventory((inv) => {
-      let next = inv;
+      const next = inv.map((it) => ({ ...it }));
       for (const stack of loot) {
-        next = addItem(next, { ...stack });
+        const slot = next.find((it) => it.id === stack.id);
+        if (slot) slot.count += stack.count;
+        else next.push({ ...stack });
       }
       return next;
     });
-    if (loot.some((l) => l.id === FALLEN_KINGS_HORN_ID)) {
-      saveProgress(recordHornFound(loadProgress()));
-    }
     const bolts = loot
       .filter((l) => l.id === BOLT_ITEM_ID)
       .reduce((n, l) => n + l.count, 0);
@@ -609,13 +480,6 @@ export default function Game() {
     // the inventory fold above; see applyMissionUpdates)
     for (const stack of loot) {
       fireMissionEvent({ type: "collect", itemId: stack.id, count: stack.count });
-    }
-    // After Fallen King is slain, chest loot seals the portal link home
-    const run = loadProgress().activeRun;
-    if (run?.bossSlain && loot.length > 0) {
-      setTimeout(() => {
-        if (loadProgress().activeRun?.bossSlain) returnFromBossRun(true);
-      }, 600);
     }
   };
 
@@ -685,27 +549,12 @@ export default function Game() {
     }
   };
 
-  /** Selected 4-slot hero or default Explorer → engine play body + loco mixer. */
-  const pushPlayCharacter = () => {
-    const eng = canvasRef.current?.engine;
-    if (!eng?.setFleetPlayer) return;
-    const active = pickActiveCharacter(
-      fleetCharacters ?? [],
-      account?.characterId,
-      account?.username || "Explorer",
-    );
-    eng.setFleetPlayer(active ?? guestExplorerCharacter(account?.username));
-  };
-
   const switchMode = (next: EngineMode) => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
     // entering Play heals to full at the player's current max health; resync the
     // health-mirror ref so the first combat snapshot isn't skipped by a stale value
     if (next === "play") {
-      // Bind selected / default Explorer *before* enterPlay so bootstrap
-      // never races an empty fleetPlayer (all #/play game modes).
-      pushPlayCharacter();
       eng.setCombatMaxHealth(player.maxHealth);
       lastHealthRef.current = player.maxHealth;
       // draw the crossbow/bow from the player's real bolt+arrow stock; the
@@ -715,25 +564,6 @@ export default function Game() {
       lastAmmoRef.current = bolts;
       lastArrowsRef.current = arrows;
       eng.setAmmo(bolts, arrows);
-      // Session quest chain + tip (clear game loop)
-      try {
-        const hasMap = !!(liveScene.current?.map ?? scene?.map);
-        const mode = hasMap ? "island" : "survival";
-        const key = `vr_goals_${world.seed}`;
-        if (sessionStorage.getItem(key) !== "1") {
-          sessionStorage.setItem(key, "1");
-          const entries = goalsToQuestEntries(mode);
-          for (const q of entries) acceptQuest(q);
-          const tip = sessionBootTip(mode);
-          setTimeout(() => showToast(tip), 600);
-          setTimeout(
-            () => showToast("📜 Session quests in Quests tab — clear them to finish the loop"),
-            2800,
-          );
-        }
-      } catch {
-        /* ignore */
-      }
     }
     eng.setMode(next);
   };
@@ -743,18 +573,16 @@ export default function Game() {
   }, [account, navigate]);
 
   // Show the selected hotbar item in the player's hand during Play mode; clear
-  // it in any other mode. Content SSOT (create→assign→render→script) resolves
-  // model, place type, combat, consume, and throw for every inventoriable id.
+  // it in any other mode. resolveHeldItem is the single source of truth for
+  // what any item looks like in hand and what the primary action does.
   useEffect(() => {
     const eng = canvasRef.current?.engine;
     if (!eng) return;
-    eng.setHeldSlot?.(heldSlot);
     if (mode === "play") {
-      const held = resolveHeldFromContent(inventory[heldSlot]);
+      const held = resolveHeldItem(inventory[heldSlot]);
       eng.setHeldItem(held.modelKey, {
         damage: held.damage ?? undefined,
         ranged: held.ranged,
-        gun: held.gun,
         ammo: held.ammo,
         magic: held.magic,
         trap: held.trap,
@@ -763,15 +591,8 @@ export default function Game() {
         consume: held.consume,
         throwSpec: held.throwSpec,
         useItemId:
-          held.consume || held.throwSpec || held.placeType
-            ? held.itemId
-            : null,
-        useCount:
-          held.consume || held.throwSpec || held.placeType ? held.count : 0,
-        placeType: held.placeType,
-        placeItemId: held.placeType ? held.itemId : null,
-        placeCount: held.placeType ? held.count : 0,
-        itemId: held.itemId,
+          held.consume || held.throwSpec ? held.itemId : null,
+        useCount: held.consume || held.throwSpec ? held.count : 0,
       });
     } else {
       eng.setHeldItem(null);
@@ -786,27 +607,6 @@ export default function Game() {
     eng.setArmorDefense(totalDefense);
   }, [mode, totalDefense]);
 
-  // Sync harvest professions + snapshot into the engine on enter Play.
-  useEffect(() => {
-    const eng = canvasRef.current?.engine;
-    if (!eng || mode !== "play") return;
-    eng.setHarvestState(professions);
-    eng.ensureHarvestField(world.seed);
-    // Persist snapshot periodically via save is handled on logout/saveGame;
-    // push current world into save when leaving play.
-  }, [mode, professions, world.seed]);
-
-  useEffect(() => {
-    if (mode === "play") return;
-    const eng = canvasRef.current?.engine;
-    if (!eng) return;
-    try {
-      setHarvestWorldSnapshot(eng.getHarvestWorld().toSnapshot());
-    } catch {
-      /* engine may be mid-dispose */
-    }
-  }, [mode, setHarvestWorldSnapshot]);
-
   // Mirror the visual equipment (armor tiers + cosmetics) onto the engine so
   // the third-person avatar — and co-op/shared-world peers — show what's worn.
   useEffect(() => {
@@ -815,211 +615,15 @@ export default function Game() {
     eng.setEquipment(summarizeEquipment(equipment, cosmetics));
   }, [mode, equipment, cosmetics]);
 
-  // Fleet 4-slot / guest Explorer → third-person avatar + beam palette.
-  // Always push a character (never null) so play/maps/boss/rooms spawn a body.
-  useEffect(() => {
-    pushPlayCharacter();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, fleetCharacters, account?.characterId, account?.username]);
-
   // A crafted trap was placed in the world — consume one from the inventory.
   const onTrapPlaced = (itemId: string) => {
     setInventory((inv) => removeItem(inv, itemId, 1));
   };
 
-  /**
-   * Load a WorldFile mid-play (boss arena / dragon island / new realm).
-   * Must eng.setScene before generate so map + blockEdits (mountain bowl) mesh.
-   */
-  const loadWorldFileLive = (
-    file: {
-      world: { seed: number; chunkIdx: number; tod: number };
-      scene: import("@/lib/editorTypes").SceneDoc;
-      name?: string;
-    },
-    opts?: { enterPlay?: boolean },
-  ): Promise<void> => {
-    const eng = canvasRef.current?.engine;
-    liveScene.current = file.scene;
-    flushWorld(
-      {
-        seed: file.world.seed,
-        chunkIdx: file.world.chunkIdx,
-        tod: file.world.tod,
-        name: file.name ?? world.name,
-        biome: world.biome,
-      },
-      file.scene,
-    );
-    if (!eng) return Promise.resolve();
-    setLoading(true);
-    setProgress({ pct: 0, msg: "OPENING PORTAL..." });
-    eng.cfg.chunkIdx = file.world.chunkIdx;
-    eng.setScene(file.scene);
-    eng.setWorldDisplayName(file.name ?? world.name ?? "");
-    eng.setTimeOfDay(file.world.tod);
-    return eng
-      .generate(file.world.seed)
-      .then(() => {
-        const sp = file.scene.spawn;
-        if (sp) {
-          eng.restorePlayerTransform({
-            x: sp.x,
-            y: sp.y,
-            z: sp.z,
-            yaw: 0,
-            pitch: 0,
-          });
-        }
-        eng.setTimeOfDay(file.world.tod);
-        if (opts?.enterPlay && eng.mode !== "play") {
-          // Selected explorer (or default) before combat bootstrap
-          pushPlayCharacter();
-          eng.setMode("play");
-        }
-      })
-      .catch(() => setLoading(false));
-  };
-
-  // Dragon mountain-bowl islands: #/play?boss=usurper | ?island=dragon-namma
-  // Terrain + harvest + roost; enterPlay spawns god-dragon at map.boss.
-  const dragonIslandLoaded = useRef(false);
-  useEffect(() => {
-    if (dragonIslandLoaded.current || loading) return;
-    const eng = canvasRef.current?.engine;
-    if (!eng) return;
-    const islandQ = parseDragonIslandQuery();
-    const { boss } = parseDangerRoomQuery();
-    let aspect: BossAspectId | null = islandQ;
-    if (!aspect && boss && boss !== "all") aspect = boss;
-    if (!aspect) return;
-    dragonIslandLoaded.current = true;
-    const file = buildDragonIslandWorldFile(aspect);
-    showToast(`⛰️ ${file.name} — mountain bowl roost`);
-    void loadWorldFileLive(file, { enterPlay: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
-
-  const returnFromBossRun = (won: boolean) => {
-    const prog = loadProgress();
-    const run = prog.activeRun;
-    if (!run) return;
-    if (won) {
-      const done = completeBossRun(prog);
-      if (!done) return;
-      saveProgress(done.progress);
-      const portal = done.progress.portals.find((p) => p.id === run.portalId);
-      flushWorld(
-        {
-          seed: run.returnSeed,
-          chunkIdx: run.returnChunkIdx,
-          tod: run.returnTod,
-        },
-        run.returnScene,
-      );
-      const eng = canvasRef.current?.engine;
-      if (eng) {
-        setLoading(true);
-        setProgress({ pct: 0, msg: "RETURNING HOME..." });
-        eng.cfg.chunkIdx = run.returnChunkIdx;
-        eng.generate(run.returnSeed).then(() => {
-          eng.restorePlayerTransform({
-            x: run.returnPos.x,
-            y: run.returnPos.y,
-            z: run.returnPos.z,
-            yaw: 0,
-            pitch: 0,
-          });
-          const realmFile = buildRealmChunk({
-            realmIndex: done.newRealmIndex,
-            seed: done.linkedSeed,
-            chunkIdx: done.linkedChunkIdx,
-            returnPortalPos: portal?.pos,
-          });
-          showToast(
-            `📯 Portal linked · Realm ${done.newRealmIndex} opens — one Horn waits ahead.`,
-          );
-          setTimeout(() => loadWorldFileLive(realmFile), 800);
-        });
-      }
-    } else {
-      saveProgress(failBossRun(prog));
-      flushWorld(
-        {
-          seed: run.returnSeed,
-          chunkIdx: run.returnChunkIdx,
-          tod: run.returnTod,
-        },
-        run.returnScene,
-      );
-      const eng = canvasRef.current?.engine;
-      if (eng) {
-        setLoading(true);
-        setProgress({ pct: 0, msg: "FLEEING THE ARENA..." });
-        eng.cfg.chunkIdx = run.returnChunkIdx;
-        eng.generate(run.returnSeed).then(() => {
-          eng.restorePlayerTransform({
-            x: run.returnPos.x,
-            y: run.returnPos.y,
-            z: run.returnPos.z,
-            yaw: 0,
-            pitch: 0,
-          });
-          showToast("💀 Defeated — portal still waits for another try.");
-        });
-      }
-    }
-  };
-
   // A held consumable/throwable was used (eaten, drunk, or thrown) — consume
   // one from the inventory (same contract as onTrapPlaced).
-  // Fallen Kings Horn: one-time portal blast → boss arena (AOE radius).
   const onItemUsed = (itemId: string) => {
     setInventory((inv) => removeItem(inv, itemId, 1));
-    if (!isFallenKingsHorn(itemId)) return;
-
-    const eng = canvasRef.current?.engine;
-    const st = eng?.getLocalPlayerState?.();
-    const pos = st
-      ? { x: st.x, y: st.y, z: st.z }
-      : { x: player.pos.x, y: player.pos.y, z: player.pos.z };
-
-    // Solo always hits self; co-op local client always teleports (peers would
-    // need a host world-share of the arena — toast notes AOE radius).
-    const hit = entitiesInAoe(pos, FALLEN_KINGS_PORTAL_AOE, [
-      { id: "local", pos },
-    ]);
-    const prog = loadProgress();
-    const { progress, portal } = activateHorn({
-      progress: prog,
-      pos,
-      realmIndex: prog.realmIndex,
-      returnSeed: world.seed,
-      returnChunkIdx: world.chunkIdx,
-      returnTod: world.tod,
-      returnScene: cloneScene(scene),
-    });
-    const nextScene = cloneScene(scene);
-    nextScene.props = [
-      ...(nextScene.props ?? []),
-      {
-        id: portal.id,
-        kind: "prop",
-        model: FALLEN_KINGS_HORN_ITEM.model!,
-        pos: { ...portal.pos },
-        yaw: 0,
-        scale: 1.4,
-      },
-    ];
-    if (progress.activeRun) progress.activeRun.returnScene = nextScene;
-    saveProgress(progress);
-    flushScene(nextScene);
-
-    showToast(
-      `📯 Horn sounds — ${hit.length} in AOE (${FALLEN_KINGS_PORTAL_AOE}m) pulled to the Fallen King!`,
-    );
-    const arena = buildFallenKingBossArena(Date.now() % 1_000_000);
-    loadWorldFileLive(arena);
   };
 
   // Push the player's custom control scheme into the engine so its Play-mode
@@ -1030,22 +634,13 @@ export default function Game() {
     eng.setBindings(keybindings);
   }, [mode, keybindings]);
 
-  // Hotbar: combat mode fires weapon skills 1–5; harvest selects inventory.
-  // Wheel always cycles held tool slot.
+  // Hotbar selection via the bound hotbar keys (1-9 by default) and mouse wheel
+  // while playing. Slot selection follows the player's keybindings.
   useEffect(() => {
     if (mode !== "play") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat) return;
       const slot = hotbarSlotForToken(e.key.toLowerCase(), keybindings);
-      if (slot === null) return;
-      const eng = canvasRef.current?.engine;
-      // Combat HUD mode: 1–5 = skill kit (standard / combo / move / uniques)
-      if (combat?.hudMode === "combat" && slot >= 0 && slot < 5) {
-        eng?.tryWeaponSkillSlot?.(slot + 1);
-        setHeldSlot(slot);
-        return;
-      }
-      setHeldSlot(slot);
+      if (slot !== null) setHeldSlot(slot);
     };
     const onWheel = (e: WheelEvent) => {
       setHeldSlot((s) => (s + (e.deltaY > 0 ? 1 : -1) + HOTBAR_SIZE) % HOTBAR_SIZE);
@@ -1056,7 +651,7 @@ export default function Game() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("wheel", onWheel);
     };
-  }, [mode, setHeldSlot, keybindings, combat?.hudMode]);
+  }, [mode, setHeldSlot, keybindings]);
 
   // Keep the engine's reach-mission targets synced with accepted, incomplete
   // reach quests (target id = mission id). sceneRev re-runs this when the
@@ -1164,14 +759,9 @@ export default function Game() {
         autoRotate
         wireframe={false}
         scene={scene}
-        onProgress={(pct, msg) =>
-          setProgress({ pct, msg: refineLoadMessage(pct, msg) })
-        }
+        onProgress={(pct, msg) => setProgress({ pct, msg })}
         onReady={() => {
           setLoading(false);
-          // Seed selected / default Explorer as soon as the engine exists so
-          // the first Play entry (any map/boss/room) already has identity.
-          pushPlayCharacter();
           // Auto-join the world chosen in the lobby (public or a private/friend
           // world) once the local engine is ready — the server welcome then
           // adopts the authoritative world on top. Guests have no currentWorld.
@@ -1183,6 +773,15 @@ export default function Game() {
           ) {
             autoJoinedRef.current = true;
             worldNet.join();
+          }
+          // Fleet mode=harvest|drc|free|map deploy → enter Play (combat + codex icons live).
+          if (!autoPlayApplied.current && playHandoff?.autoPlay) {
+            autoPlayApplied.current = true;
+            // Defer one frame so canvas handle + generate settle.
+            requestAnimationFrame(() => {
+              switchMode("play");
+              showToast(modeBanner(playHandoff));
+            });
           }
         }}
         onSceneChange={(s) => {
@@ -1211,7 +810,6 @@ export default function Game() {
         onCombat={onCombat}
         onPrompt={setPrompt}
         onLoot={onLoot}
-        onHarvest={onHarvest}
         onOpenContainer={onOpenContainer}
         onTrapPlaced={onTrapPlaced}
         onItemUsed={onItemUsed}
@@ -1219,86 +817,14 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
-        onInteractMenu={setInteractMenu}
-        onPlayHudModeChange={(m) => {
-          if (m === "combat") setInteractMenu(null);
-        }}
-        onModeRadial={(s) => {
-          setModeRadial({ open: s.open, hover: s.hover });
-          if (s.confirmed === "combat") setInteractMenu(null);
-        }}
-        onHotbarSwap={(slotIndex) => {
-          // Tap-Q weapon/tool swap — cycle held hotbar slot
-          if (slotIndex >= 0 && slotIndex < HOTBAR_SIZE) setHeldSlot(slotIndex);
-        }}
-        onWorkbenchJobDone={(
-          job: WorkbenchJobInstance,
-          output: { itemId: string; name: string; emoji: string; count: number },
-        ) => {
-          setInventory((inv) =>
-            addItem(inv, {
-              id: output.itemId,
-              name: output.name,
-              emoji: output.emoji,
-              count: output.count,
-              kind: "material",
-            }),
-          );
-          const prof =
-            job.family === "lumber"
-              ? "woodcutting"
-              : job.family === "ore"
-                ? "mining"
-                : job.family === "mystic"
-                  ? "herbalism"
-                  : job.family === "cooking"
-                    ? "farming"
-                    : "building";
-          const { bag } = grantProfessionXp(professions, prof, 18);
-          setProfessions(bag);
-          showToast(`${output.emoji} ${output.name} ×${output.count} ready`);
-        }}
-        onFoeKilled={(kill) => {
+        onFoeKilled={(kill) =>
           fireMissionEvent({
             type: "kill",
             customId: kill.customId,
             isBoss: kill.isBoss,
-          });
-          const sk = applySessionProgress(questsRef.current, { type: "kill" });
-          if (sk) {
-            for (const q of sk) {
-              if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
-                if (q.completed) {
-                  completeQuest(q.id);
-                  showToast(`✅ ${q.title}`);
-                } else acceptQuest(q);
-              }
-            }
-          }
-          if (kill.isBoss && loadProgress().activeRun) {
-            saveProgress(markBossSlain(loadProgress()));
-            showToast("👑 Fallen King defeated — open the chest to seal the portal link.");
-          }
-        }}
+          })
+        }
         onReachTarget={(missionId) => fireMissionEvent({ type: "reach", missionId })}
-        onTimeOfDay={(todHour, _isNight, nightEdge) => {
-          // Keep React world clock roughly in sync with auto day-cycle
-          if (Math.abs((world.tod ?? 12) - todHour) > 0.25) {
-            setWorld((w) => ({ ...w, tod: todHour }));
-          }
-          if (!nightEdge) return;
-          const sk = applySessionProgress(questsRef.current, { type: "night" });
-          if (sk) {
-            for (const q of sk) {
-              if (q.id.startsWith(SESSION_QUEST_PREFIX)) {
-                if (q.completed) {
-                  completeQuest(q.id);
-                  showToast(`✅ ${q.title} — night has fallen`);
-                } else acceptQuest(q);
-              }
-            }
-          }
-        }}
         onBlockEdit={(e) => {
           coop.relayBlock(e);
           worldNet.relayBlock(e);
@@ -1385,17 +911,9 @@ export default function Game() {
             <GameIcon name="item-creator" fallback="⚒️" size={22} />
           </button>
           <button
-            onClick={() => setMainPanelOpen(true)}
-            aria-label="Main panel (I)"
-            title="Main panel · I — equipment, professions, inventory"
-            className="btn-pop flex h-9 w-9 items-center justify-center bg-card font-mono text-xs font-black text-foreground hover:bg-muted"
-          >
-            I
-          </button>
-          <button
             onClick={() => setSettingsOpen(true)}
-            aria-label="Settings (O)"
-            title="Settings · O"
+            aria-label="Settings"
+            title="Settings"
             className="btn-pop flex h-9 w-9 items-center justify-center bg-card text-base text-foreground hover:bg-muted"
           >
             <GameIcon name="hud-settings" fallback="⚙️" size={22} />
@@ -1480,56 +998,9 @@ export default function Game() {
         </div>
       </div>
 
-      {/* Production play HUD — craftpix 896711 part_3 harvest/combat bars */}
-      {mode === "play" && (
-        <PlayModeHud
-          combat={combat}
-          worldMeta={{
-            seed: world.seed,
-            chunkIdx: world.chunkIdx,
-            name: currentWorld?.name,
-            windowBlocks: CHUNK_SIZES[world.chunkIdx] ?? 128,
-            mcLabel: formatMcChunkWindow(CHUNK_SIZES[world.chunkIdx] ?? 128),
-          }}
-          onHudModeChange={(m) => {
-            canvasRef.current?.engine?.setPlayHudMode(m);
-            if (m === "combat") setInteractMenu(null);
-          }}
-        />
-      )}
-      {mode === "play" && (
-        <ModeRadial open={modeRadial.open} hover={modeRadial.hover} />
-      )}
-      {/* Harvest-mode RMB asset menu (open chest, jobs, deck, unit orders) */}
-      {mode === "play" && (
-        <InteractContextMenu
-          menu={interactMenu}
-          onClose={() => {
-            setInteractMenu(null);
-            canvasRef.current?.engine?.setPlayPaused(false);
-          }}
-          onAction={(action: InteractAction, menu: InteractMenuPayload) => {
-            const eng = canvasRef.current?.engine;
-            const msg = eng?.runInteractAction(action.id, menu.target) ?? null;
-            setInteractMenu(null);
-            if (msg) showToast(msg);
-          }}
-        />
-      )}
-      {/* Boss / hurt / spell overlay keeps sitting above the part_3 chrome */}
+      {mode === "play" && <HUD />}
+      {mode === "play" && <PlayHotbar />}
       {mode === "play" && <CombatHUD combat={combat} />}
-      {/* Attached character MainPanel (I) — equipment, professions, inventory */}
-      <NexusMainPanel
-        open={mainPanelOpen}
-        onClose={() => setMainPanelOpen(false)}
-        contextLabel={
-          mode === "play"
-            ? combat?.boss
-              ? "Boss Fight"
-              : "Survival · Arena"
-            : "Nexus"
-        }
-      />
 
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (
@@ -1547,22 +1018,19 @@ export default function Game() {
           {/* image crosshair — shape follows context (melee / precise ADS),
               color follows the player's choice (red when an enemy is in arc) */}
           {(() => {
-            // weapons/tools carry a 3D model; blocks use place reticle; food none
-            const heldResolved = resolveHeldFromContent(inventory[heldSlot]);
-            const heldIsTool = heldResolved.behavior === "melee" || heldResolved.behavior === "magic";
+            // weapons/tools carry a 3D model; blocks/food don't — a non-weapon
+            // held item shows a minimal placing pointer instead of the reticle
+            const heldIsTool = !!inventory[heldSlot]?.model;
             const heldIsRanged = isRangedItem(inventory[heldSlot]);
-            const heldIsPlace = heldResolved.behavior === "place";
             const ctx = combat?.ads
               ? "ads"
               : heldIsRanged
                 ? "ranged"
                 : combat?.aiming
                   ? "hot"
-                  : heldIsPlace
-                    ? "place"
-                    : heldIsTool
-                      ? "default"
-                      : "place";
+                  : heldIsTool
+                    ? "default"
+                    : "place";
             const { style, color } = resolveCrosshair(crosshair, ctx);
             return (
               <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
@@ -1588,15 +1056,16 @@ export default function Game() {
             </div>
           )}
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground backdrop-blur">
-            Hold {inputLabel(keybindings.modeHold)} mode · Tap{" "}
-            {inputLabel(keybindings.weaponSwap)} swap ·{" "}
-            {inputLabel(keybindings.attack)} atk · {inputLabel(keybindings.aim)}{" "}
-            focus · {inputLabel(keybindings.block)} block ·{" "}
-            {inputLabel(keybindings.parry)} parry · AA/DD dodge ·{" "}
-            {inputLabel(keybindings.roll)} roll · {inputLabel(keybindings.classAbility)}{" "}
-            class · {inputLabel(keybindings.ultimate)} ult ·{" "}
-            {inputLabel(keybindings.lockon)} lock · {inputLabel(keybindings.interact)}{" "}
-            interact · {inputLabel(keybindings.camera)} view · I panel · O settings
+            {inputLabel(keybindings.moveForward)}
+            {inputLabel(keybindings.moveLeft)}
+            {inputLabel(keybindings.moveBack)}
+            {inputLabel(keybindings.moveRight)} move · Mouse look ·{" "}
+            {inputLabel(keybindings.attack)} attack · {inputLabel(keybindings.aim)}{" "}
+            aim · {inputLabel(keybindings.parry)} parry ·{" "}
+            {inputLabel(keybindings.dodge)} dodge · {inputLabel(keybindings.lockon)}{" "}
+            lock-on · {inputLabel(keybindings.camera)} view ·{" "}
+            {inputLabel(keybindings.jump)} jump/swim ·{" "}
+            {inputLabel(keybindings.interact)} interact
           </div>
           {prompt && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">
@@ -1651,50 +1120,34 @@ export default function Game() {
             />
           ) : (
             <>
-              <MmoTheme>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex gap-2">
                 {visibleTabs.map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setTab(t.id)}
-                    className={`relative min-w-[4.5rem] flex-1 px-2 py-2 font-mono text-[10px] font-black uppercase tracking-wide ${
-                      tab === t.id ? "brightness-110" : "opacity-80 hover:opacity-100"
+                    className={`btn-pop relative flex-1 px-2 py-2 text-xs font-black uppercase tracking-wide ${
+                      tab === t.id
+                        ? "btn-pop-active bg-primary text-primary-foreground"
+                        : "bg-card text-foreground hover:bg-muted"
                     }`}
-                    style={{
-                      backgroundImage: `url(${
-                        tab === t.id ? MMO.menuBtnHover : MMO.menuBtn
-                      })`,
-                      backgroundSize: "100% 100%",
-                      color: "#1a1208",
-                      border: 0,
-                      minHeight: "2.1rem",
-                    }}
                   >
                     <GameIcon
                       name={t.iconKey}
                       fallback={t.icon}
-                      size={16}
+                      size={18}
                       className="mr-1 inline-block align-middle"
                     />
                     <span className="hidden sm:inline align-middle">{t.label}</span>
                     {t.id === "quests" && activeQuests > 0 && (
-                      <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[9px] font-black text-black">
+                      <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-black text-accent-foreground">
                         {activeQuests}
                       </span>
                     )}
                   </button>
                 ))}
               </div>
-              </MmoTheme>
 
-              <div
-                className="min-h-0 flex-1 overflow-y-auto rounded-md border border-amber-900/40 p-3 backdrop-blur"
-                style={{
-                  backgroundImage: `url(${MMO.windowBg})`,
-                  backgroundSize: "100% 100%",
-                  backgroundColor: "rgba(12,10,8,0.88)",
-                }}
-              >
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-card-border bg-card/85 p-4 backdrop-blur">
                 {tab === "world" && (
                   <WorldControls
                     onRegenerate={regenerate}
@@ -1733,8 +1186,6 @@ export default function Game() {
                   />
                 )}
                 {tab === "inventory" && <InventoryPanel />}
-                {tab === "character" && <CharacterCard />}
-                {tab === "skills" && <SkillTreePanel />}
                 {tab === "quests" && (
                   <QuestLog
                     missions={liveScene.current?.custom?.missions ?? []}

@@ -12,7 +12,9 @@ This doc is the **Grudge Studio fleet** path:
 |-------|------|------|
 | **Static SPA** | **Vercel** | `artifacts/voxelcraft` → `mine-loader.vercel.app` |
 | **API + world WS** | **Railway** | `@workspace/api-server` + **Postgres** (1 replica) |
-| **Edge domain** | **Cloudflare Worker** | `mine.grudge-studio.com` → Vercel |
+| **Play edge (canonical)** | **Cloudflare Worker** | **`mineloader.grudge-studio.com`** → Vercel (multiplayer, maps, harvest, DRC) |
+| **Play edge (alias)** | **Cloudflare Worker** | `mine.grudge-studio.com` → Vercel |
+| **Characters / explorer** | **Railway grudge-api** | SPA rewrites `/api/characters*` — bag not on Realms DB |
 | **Optional assets** | **R2** | `OBJECT_STORAGE_PUBLIC_URL` for block icons |
 
 **Do not use Replit Publish** for production.  
@@ -25,16 +27,28 @@ Overview + fleet links: root [README.md](../README.md).
 
 ```
 Browser
-  └─ https://mine.grudge-studio.com          (Cloudflare Worker)
+  └─ https://mineloader.grudge-studio.com   (CF Worker mineloader-edge-proxy)  ← play host
+  └─ https://mine.grudge-studio.com         (CF Worker mine-loader-edge)       ← alias
         └─ https://mine-loader.vercel.app    (static game)
               ├─ /assets/*              static files
               ├─ /api/auth/*            → id.grudge-studio.com
-              ├─ /api/characters*       → Builder Railway (Postgres heroes)
+              ├─ /api/characters*       → Builder Railway (explorer avatars)
               ├─ /api/account|wallet*   → Builder Railway
               ├─ /api/objectstore/*     → ObjectStore (D1 catalogs)
               └─ /api/*                 → Mine-Loader Railway (worlds + WS)
                                            └─ Realms Postgres (1 replica)
 ```
+
+### Play modes (query `mode=` + hash `#/play`)
+
+| Mode | Use |
+|------|-----|
+| `harvest` | Minecraft-like gather / place / craft |
+| `drc` / `combat` | DRC combat with account **explorer** avatar character |
+| `free` | Default play on promoted map |
+| lobby (`#/lobby`) | Multiplayer rooms / parties |
+
+Handoff: `sso_token`, `characterId`, `baseId=explorer`, `mapId`, `room`, `open=1`, `from=gameopen`.
 
 Same **satellite rewrite** pattern as `open.grudge-studio.com` → gameopen.  
 **Do not** fold Builder characters into Realms Postgres — see [AUTH_GRUDGE.md](./AUTH_GRUDGE.md).
@@ -150,29 +164,45 @@ Hash routes: `/#/defs`, `/#/play`, `/#/lobby` — also path redirects in `main.t
 
 ---
 
-## 4. Cloudflare — `mine.grudge-studio.com`
+## 4. Cloudflare — play hosts
+
+### Canonical play: `mineloader.grudge-studio.com`
+
+Worker lives in **gameopen** (fleet edge) so Open + Realms share one play brand:
 
 ```bash
-cd infra/cloudflare/mine
+cd D:/GitHub/gameopen/infra/cloudflare/mineloader
 npx wrangler login   # once
 npx wrangler deploy
+# custom domain: mineloader.grudge-studio.com → mine-loader.vercel.app
 ```
 
 Optional origin override:
+
+```bash
+npx wrangler secret put ORIGIN_HOST
+# enter: mine-loader.vercel.app
+```
+
+### Alias: `mine.grudge-studio.com`
+
+```bash
+cd infra/cloudflare/mine
+npx wrangler deploy
+```
 
 ```bash
 npx wrangler secret put MINE_ORIGIN_HOST
 # enter: mine-loader.vercel.app
 ```
 
-DNS: Worker `custom_domain` on `mine.grudge-studio.com` (zone must be on the same CF account).
-
 Smoke:
 
 ```bash
+curl -I https://mineloader.grudge-studio.com/
+curl https://mineloader.grudge-studio.com/api/healthz
+curl "https://mineloader.grudge-studio.com/api/blocks?limit=1"
 curl -I https://mine.grudge-studio.com/
-curl https://mine.grudge-studio.com/api/healthz
-curl "https://mine.grudge-studio.com/api/blocks?limit=1"
 ```
 
 ---

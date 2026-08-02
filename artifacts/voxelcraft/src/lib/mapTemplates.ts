@@ -48,6 +48,8 @@ import {
  * `scene.map` so the engine builds procedural seed terrain (MC-chunk style).
  * Island prefabs: archetype + seed → shell + biome kit (see islandSeeds.ts).
  * All flow through the normal scene pipeline (solo localStorage save).
+ *
+ * **Cube law:** 1 cube = 1 m; explorer = 1.8 m (worldScale.ts). Dungeon cellSize = corridor cubes (uniform 6), not block rescale.
  */
 export type MapGroup =
   | "survival"
@@ -1886,3 +1888,4 @@ export const MAP_TEMPLATES: MapTemplate[] = [
     build: () => buildFallenKingBossArena(9001),
   },
 ];
+

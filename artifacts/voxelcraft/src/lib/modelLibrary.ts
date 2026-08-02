@@ -159,7 +159,7 @@ export function computePlacementScale(
   size: { x: number; y: number; z: number },
   def: Pick<ModelDef, "targetHeight" | "structure" | "displayOnly">,
 ): number {
-  const target = def.targetHeight > 0 ? def.targetHeight : 2;
+  const target = def.targetHeight > 0 ? def.targetHeight : 1.8;
   const sx = Math.max(size.x, 1e-6);
   const sy = Math.max(size.y, 1e-6);
   const sz = Math.max(size.z, 1e-6);
@@ -400,3 +400,4 @@ export function instantiate(def: ModelDef, template: Template): Instance {
   }
   return { holder };
 }
+

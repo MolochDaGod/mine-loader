@@ -10,6 +10,10 @@ import {
   GrudgeAuthError,
   type GrudgeSession,
 } from "@/lib/grudgeAuth";
+import {
+  capturePlayHandoff,
+  handoffNavigatePath,
+} from "@/lib/playHandoff";
 import { Button } from "@/components/ui/button";
 import RealmBackground from "@/components/RealmBackground";
 import grudgeLogo from "@/assets/grudge-logo.png";
@@ -76,9 +80,22 @@ export default function Login() {
   const completeSignIn = (session: GrudgeSession) => {
     loginWithGrudge(session, shared ?? undefined);
     void provisionPlayer(session);
+    // Capture mode=harvest|drc, mapId, room, baseId=explorer before routing.
+    const play = capturePlayHandoff();
     // Share link → play; else restore pre-login route (join invite, etc.) or lobby.
     if (shared) {
       navigate("/play");
+      return;
+    }
+    // Fleet play handoff takes priority over generic /lobby when mode/map set.
+    if (
+      play.autoPlay ||
+      play.mapId ||
+      play.room ||
+      play.harvestFocus ||
+      play.combatFocus
+    ) {
+      navigate(handoffNavigatePath(play));
       return;
     }
     const dest = consumeAuthReturn("/lobby");

@@ -1,23 +1,8 @@
 # Mine-Loader — Grudge Studio identity & data integration
 
-**App:** https://mine-loader.vercel.app · edge `mine.grudge-studio.com` · Replit `mine-loader.replit.app`  
-**Login + auth API hub:** https://id.grudge-studio.com  
-(`id-gateway` → Railway for `/api/auth/*` including `session/exchange`, `grudge-bridge`, `me`)  
-**Never** call apex `https://grudge-studio.com/api/auth/*` for identity.  
+**App:** https://mineloader.grudge-studio.com · alias `mine.grudge-studio.com` · origin `mine-loader.vercel.app`  
+**Login:** https://id.grudge-studio.com/login  
 **Client:** `artifacts/voxelcraft/src/lib/grudgeAuth.ts` · `fleetCharacters.ts`
-
-### Host matrix (service recognition)
-
-| Host | Same-origin rewrites | Characters | Auth `/api/auth/me` | Notes |
-|------|----------------------|------------|---------------------|--------|
-| `mine.grudge-studio.com` / `mine-loader.vercel.app` | Yes (vercel.json) | Builder via rewrite | ID via rewrite | **Production preferred** |
-| `mine-loader.replit.app` | No (Express only) | Absolute Builder **or** `fleetProxy` | Absolute ID **or** `fleetProxy` | Needs CORS + SSO allowlist for `*.replit.app` |
-| Railway `mine-loader-api-production` | N/A (API) | — | — | Worlds / blocks / me; JWT verify via Builder |
-
-**Inconsistent Grudge ID recognition** on Replit was caused by:
-1. `*.replit.app` missing from Railway CORS + SSO return allowlist → browser blocked / login would not return tokens  
-2. Client preferred same-origin `/api/auth/*` + `/api/characters` (404 on Replit) without absolute fallback order  
-3. Stale Replit API without fleet proxy routes
 
 This document is the **fleet-aligned** contract. It does **not** invent a parallel identity
 or character database. It integrates Realms with the same systems as Open / Warlords.
@@ -44,20 +29,6 @@ or character database. It integrates Realms with the same systems as Open / Warl
 | `voxelrealms.grudge` | Session blob for stay-logged-in |
 
 These **never** replace Builder characters or Realms world rows.
-
-### Play avatar (grudge6 + multi-era 4-slot)
-
-| Field | Source |
-|-------|--------|
-| Active hero UUID | `grudge.open.selectedCharacterId` + per-era `grudge.selectedCharacterByEra` |
-| Roster | Union of `era=warlords` + `voxel` + `nexus` (see **CHARACTER_ERAS.md**) |
-| Mesh | `playerAvatarResolve` → `models/grudge6/{race}.glb` CDN, or TVS voxel key, or `box_hero` |
-| Engine | `VoxelEngine.setFleetPlayer(ch)` on Play / character change |
-| 401 | Soft-fail → roster cache + guest Explorer; re-login for live Builder |
-
-Independent games (Flare, etc.) **do not** use this roster — own character API + optional SSO only.
-
-See **CHARACTER_ERAS.md** · **DANGER_ROOM_PLAY.md**.
 
 ### Namespaced save blobs (no clobber)
 
@@ -150,13 +121,6 @@ curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.vercel.app/api/charac
 # expect 401 (Builder), not Realms 404
 
 curl.exe -s https://mine-loader-api-production.up.railway.app/api/healthz
-
-# Replit (after API redeploy + fleetProxy)
-curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.replit.app/api/auth/me
-# expect 401 (proxied), not 404
-curl.exe -s -o NUL -w "%{http_code}\n" https://mine-loader.replit.app/api/characters
-# expect 401 (proxied to Builder)
 ```
 
-Manual: Sign in on each host → lobby shows fleet character dropdown → worlds load → refresh stays logged in.  
-Cross-check: same Grudge account UUID on Open, Vercel Mine-Loader, and Replit.
+Manual: Sign in → lobby shows fleet character dropdown → worlds load → refresh stays logged in.

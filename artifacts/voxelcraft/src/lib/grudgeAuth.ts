@@ -9,9 +9,13 @@
  *  5. Bearer-only identity (no custom CORS-triggering headers on game APIs).
  *  6. Persist under app key + fleet fleet token keys (stay logged in).
  *
- * Hash-router note: return_uri is origin-only (`https://mine-loader.vercel.app/`).
- * The intended in-app route (`#/join/...`, `#/lobby`) is stashed in sessionStorage
- * before redirect and restored after handoff.
+ * Hash-router note: return_uri is origin-only
+ * (`https://mineloader.grudge-studio.com/` preferred; falls back to window.origin).
+ * The intended in-app route (`#/join/...`, `#/lobby`, `#/play`) is stashed in
+ * sessionStorage before redirect and restored after handoff.
+ *
+ * Play modes (Open → Realms): mode=harvest | mode=drc | mapId | baseId=explorer
+ * — see playHandoff.ts
  */
 
 const GRUDGE_ID_URL = (
@@ -359,7 +363,7 @@ export function buildGrudgeLoginUrl(returnTo?: string): string {
   const origin =
     typeof window !== "undefined"
       ? window.location.origin
-      : "https://mine-loader.vercel.app";
+      : "https://mineloader.grudge-studio.com";
   // Origin-only return so ID can append ?sso_token= without breaking hash routes
   const redirect = returnTo || `${origin}/`;
   const q = new URLSearchParams({
@@ -966,6 +970,14 @@ export async function consumeRedirectHandoff(): Promise<GrudgeSession | null> {
     paramFromSearchOrHash("characterId") ||
     paramFromSearchOrHash("character_id");
   if (characterId) setSelectedCharacterId(characterId);
+
+  // Persist play mode / explorer avatar / map deploy intent before stripping tokens.
+  try {
+    const { capturePlayHandoff } = await import("./playHandoff");
+    capturePlayHandoff();
+  } catch {
+    /* playHandoff optional at build edge */
+  }
 
   const handoffUser: GrudgeUser | null = grudgeId
     ? {

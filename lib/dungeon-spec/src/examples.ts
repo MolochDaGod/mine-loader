@@ -17,7 +17,13 @@ export interface ReferenceDungeon {
   spec: DungeonSpec;
 }
 
-const DUNGEON_CELL = 6; // 21 grid cells × 6 = 126 blocks, fits chunkIdx 4 (128)
+/**
+ * Uniform cube law: 1 block = 1 m. `cellSize` = corridor width in cubes
+ * (not a second cube scale). Same value on every reference dungeon so
+ * explorer avatars (1.8 m) and navmesh feel consistent across maps.
+ * 21 grid cells × 6 = 126 blocks → chunkIdx 4 (128).
+ */
+export const DUNGEON_CELL = 6;
 const DUNGEON_FLOOR = 40;
 
 /* ---------------------------- Molten Depths ----------------------------- */
