@@ -171,7 +171,7 @@ curl -s -o NUL -w "%{http_code}\n" https://mineloader.grudge-studio.com/api/char
 
 # With session (browser DevTools → copy Authorization)
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "https://mine-loader.vercel.app/api/characters?era=warlords"
+  "https://mineloader.grudge-studio.com/api/characters?era=voxel"
 ```
 
 Manual: Sign in → `#/characters` shows up to 4 heroes (or Foundry CTA) → select → `#/play` uses grudge6 / TVS avatar.
