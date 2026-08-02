@@ -31,7 +31,7 @@ describe("mcClonePatterns", () => {
     expect(MC_FP_VIEW.fov).toBeGreaterThanOrEqual(70);
     expect(MC_FP_VIEW.blockReach).toBeGreaterThanOrEqual(3);
     expect(MC_FP_VIEW.restPosition.z).toBeLessThan(0);
-    expect(MC_FP_VIEW.heightM).toBeCloseTo(1.75, 2);
+    expect(MC_FP_VIEW.heightM).toBeCloseTo(1.8, 2);
   });
 
   it("drops coal/iron hints from stone terrain", () => {

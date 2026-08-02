@@ -223,7 +223,8 @@ export const MC_FP_VIEW: FirstPersonViewConfig = {
   bobAmp: 0.018,
   blockReach: 4.5,
   sprintMult: 1.45,
-  heightM: 1.75,
+  /** SI explorer (matches worldScale EXPLORER_HEIGHT_M / box_hero 1.8 m). */
+  heightM: 1.8,
   radiusM: 0.4,
   jumpSpeed: 9.5,
   maxSpeed: 5.2,
