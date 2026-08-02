@@ -23,15 +23,15 @@ describe("character eras policy", () => {
     expect(CHARACTER_ERA_POLICIES.warlords.storage).toBe("fleet_postgres");
   });
 
-  it("voxel shares warlords for display union", () => {
+  it("voxel roster is voxel-only (not Warlords heroes on maps)", () => {
     const v = getEraPolicy("voxel");
-    expect(v.shareFrom).toContain("warlords");
-    expect(v.shareFrom).toContain("voxel");
+    expect(v.shareFrom).toEqual(["voxel"]);
+    expect(v.shareFrom).not.toContain("warlords");
   });
 
-  it("mine-loader fetch order prefers warlords then voxel", () => {
-    expect(APP_ROSTER_FETCH_ERAS[0]).toBe("warlords");
-    expect(APP_ROSTER_FETCH_ERAS).toContain("voxel");
+  it("mine-loader fetch eras are voxel-only for play", () => {
+    expect(APP_ROSTER_FETCH_ERAS).toEqual(["voxel"]);
+    expect(APP_ROSTER_FETCH_ERAS).not.toContain("warlords");
   });
 
   it("four-slot scene outline is stable", () => {
@@ -53,18 +53,18 @@ describe("character eras policy", () => {
 });
 
 describe("merge + four slots", () => {
-  it("merges eras by id preferring first batch", () => {
+  it("merges by id and drops warlords-era rows from Realms play roster", () => {
     const a = [
-      mapCharacter({ id: "1", name: "A", gameEra: "warlords" })!,
-      mapCharacter({ id: "2", name: "B", gameEra: "warlords" })!,
+      mapCharacter({ id: "1", name: "A", gameEra: "warlords" }, "warlords")!,
+      mapCharacter({ id: "2", name: "B", gameEra: "voxel" }, "voxel")!,
     ];
     const b = [
-      mapCharacter({ id: "1", name: "A-voxel", gameEra: "voxel" })!,
-      mapCharacter({ id: "3", name: "C", gameEra: "voxel" })!,
+      mapCharacter({ id: "2", name: "B-dup", gameEra: "voxel" }, "voxel")!,
+      mapCharacter({ id: "3", name: "C", gameEra: "voxel" }, "voxel")!,
     ];
     const m = mergeEraRosters([a, b]);
-    expect(m.map((c) => c.id)).toEqual(["1", "2", "3"]);
-    expect(m[0]!.name).toBe("A");
+    expect(m.map((c) => c.id)).toEqual(["2", "3"]);
+    expect(m[0]!.name).toBe("B");
   });
 
   it("respects maxSlots 4", () => {

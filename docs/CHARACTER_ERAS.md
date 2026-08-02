@@ -29,7 +29,7 @@
 | System | Storage | Shares with Warlords? | 4-slot scene |
 |--------|---------|----------------------|--------------|
 | **warlords** | Builder `/api/characters?era=warlords` | Self (primary) | Foundry `/` + `?era=warlords` |
-| **voxel** (Mine-Loader) | Builder `era=voxel` + **reads warlords** | **Yes (display union)** | In-app `#/characters` + Foundry |
+| **voxel** (Mine-Loader) | Builder `era=voxel` only | **No** — separate play roster | In-app + Foundry `era=voxel` |
 | **nexus** | Builder `era=nexus` | Optional share warlords | Foundry `?era=nexus` |
 | **armada** | Builder `era=armada` | Optional | Foundry `?era=armada` |
 | **game** | Builder `era=game` | Optional | Foundry `?era=game` |
@@ -95,36 +95,34 @@ Browser  Authorization: Bearer <session JWT>
 | **200 […]** | Roster | Fill 4-slot scene |
 | Network fail | Offline | Cache + Explorer |
 
-Mine-Loader fetch order (union, prefer first):
+Mine-Loader **play** roster:
 
-1. `era=warlords`  
-2. `era=voxel`  
-3. `era=nexus`  
-4. unscoped `/api/characters`  
-5. local cache `grudge_realms_fleet_roster_v2`
+1. `era=voxel` only  
+2. unscoped fallback still filters out `gameEra=warlords`  
+3. local cache `grudge_realms_fleet_roster_v2` (voxel-only)
 
 Code: `fleetCharacters.ts` · `characterEras.ts` · `grudgeAuth.fleetApiFetch`.
+
+**Warlords heroes never become Realms map avatars.**
 
 ---
 
 ## 5. App integration matrix
 
-| App | System id | Fetch eras | Create |
-|-----|-----------|------------|--------|
+| App | System id | Fetch eras for play | Create |
+|-----|-----------|---------------------|--------|
 | grudgewarlords.com / client.* | warlords | warlords | Foundry warlords |
-| mine-loader (Realms) | **voxel** | warlords + voxel + nexus | Foundry voxel *or* use Warlords hero |
-| open.grudge-studio.com | nexus / warlords | per mode | Foundry matching era |
+| mine-loader (Realms) | **voxel** | **voxel only** | Foundry voxel |
+| open.grudge-studio.com | hub | per destination era | Foundry matching era |
 | Flare / custom | independent | **own API only** | Own create |
 
-### Bridge (strengthened)
+### Account bridge (not cross-play)
 
-See **[WARLORDS_VOXEL_BRIDGE.md](./WARLORDS_VOXEL_BRIDGE.md)** for:
+See **[WARLORDS_VOXEL_BRIDGE.md](./WARLORDS_VOXEL_BRIDGE.md)**:
 
-- Bidirectional deep links (`fleetEraBridge.ts`)
-- Shared JWT + `characterId` + `baseId=explorer`
-- saveData namespaces (`open` / `realms` / `warlords`)
-- SI 1.8 m human + 1 m cubes on Mine-Loader maps
-- Live play: **grudgewarlords.com** ↔ **mineloader.grudge-studio.com**
+- Same JWT / account bag / wallet  
+- Separate playable rosters per era  
+- Deep links open the **other game**, they do not merge heroes onto maps
 
 ---
 

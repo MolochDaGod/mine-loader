@@ -270,11 +270,11 @@ export default function Lobby() {
         </div>
       )}
 
-      {/* Fleet character — Warlords era roster shared with grudgewarlords.com */}
+      {/* Voxel-era heroes only — Warlords heroes do not play Realms maps */}
       <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            Fleet hero · Warlords + Voxel
+            Realms hero · era=voxel
           </span>
           <button
             type="button"
@@ -285,34 +285,25 @@ export default function Lobby() {
           </button>
         </div>
         <p className="mb-2 font-mono text-[10px] text-muted-foreground">
-          Same Grudge ID + Foundry heroes as{" "}
-          <span className="text-foreground/80">grudgewarlords.com</span>
+          Same Grudge ID as Warlords, but a{" "}
+          <span className="text-foreground/80">separate voxel roster</span>
           {" · "}
-          voxel body <span className="text-foreground/80">baseId=explorer</span>
-          {" · "}
-          1 cube = 1 m
+          explorer body · 1 cube = 1 m. Warlords heroes play on{" "}
+          <span className="text-foreground/80">grudgewarlords.com</span> only.
         </p>
         {fleetCharacters.length === 0 ? (
           <p className="font-mono text-[11px] text-muted-foreground">
-            No heroes yet — create in{" "}
-            <a
-              href={launchFoundryUrl("warlords", "create")}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent underline"
-            >
-              Character Foundry (Warlords)
-            </a>{" "}
-            or{" "}
+            No Realms heroes yet — create a{" "}
             <a
               href={launchFoundryUrl("voxel", "create")}
               target="_blank"
               rel="noopener noreferrer"
               className="text-accent underline"
             >
-              Voxel slot
+              Voxel / Realms slot
             </a>
-            . Realms still uses your Grudge ID for worlds.
+            . Guest explorer still works for solo maps. Warlords Foundry is a
+            different era (not used on these maps).
           </p>
         ) : (
           <>
@@ -324,7 +315,6 @@ export default function Lobby() {
               {fleetCharacters.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
-                  {c.gameEra || c.sourceEra ? ` · ${c.gameEra || c.sourceEra}` : ""}
                   {c.raceId ? ` · ${c.raceId}` : ""}
                   {typeof c.level === "number" ? ` · L${c.level}` : ""}
                 </option>
@@ -334,13 +324,13 @@ export default function Lobby() {
               <a
                 className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
                 href={launchWarlordsUrl({
-                  characterId: account?.characterId,
                   from: "mine-loader-lobby",
                 })}
                 target="_blank"
                 rel="noopener noreferrer"
+                title="Open the Warlords game (separate heroes)"
               >
-                Open Warlords
+                Open Warlords game
               </a>
               <a
                 className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"

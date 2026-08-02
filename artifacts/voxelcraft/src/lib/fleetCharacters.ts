@@ -1,15 +1,18 @@
 /**
- * Fleet characters — GrudgeBuilder **Postgres** SSOT (not D1, not Realms DB).
+ * Fleet characters for **Voxel / Mine-Loader Realms** only.
  *
- * **Warlords era** (grudgewarlords.com / client.grudge-studio.com) and
- * **Voxel era** (mineloader.grudge-studio.com) share the same account JWT and
- * the same hero table. Mine-Loader **displays** a union of warlords + voxel
- * (+ nexus) so Foundry heroes work in Realms without a second character DB.
+ * - Login: same Grudge ID as Warlords (shared account).
+ * - Playable roster: **era=voxel** only — NOT Warlords-era heroes.
+ * - Warlords heroes (era=warlords) play on grudgewarlords.com / client — never as
+ *   map avatars on mineloader.
+ *
+ * Shared account-level APIs (bag, wallet, JWT) are separate from which hero
+ * is legal on which play host.
  *
  * Namespaced progress (no clobber):
- *   saveData.open      — Open / Danger Room
- *   saveData.realms    — Mine-Loader bag / Realms
- *   saveData.warlords  — Warlords professions (Builder / client)
+ *   saveData.realms    — Mine-Loader bag / Realms only
+ *   saveData.warlords  — Warlords client only (do not write from Realms)
+ *   saveData.open      — Open / Danger Room only
  *
  * @see characterEras.ts · docs/CHARACTER_ERAS.md · docs/WARLORDS_VOXEL_BRIDGE.md
  */
@@ -30,7 +33,6 @@ import {
 import { getStoredBaseId } from "./playHandoff";
 
 const REALMS_NS = "realms";
-const WARLORDS_NS = "warlords";
 const ROSTER_CACHE_KEY = "grudge_realms_fleet_roster_v2";
 
 export type FleetCharacter = {
@@ -45,7 +47,6 @@ export type FleetCharacter = {
   slotIndex?: number;
   config?: Record<string, unknown>;
   saveData?: Record<string, unknown>;
-  /** Which fetch batch this row came from (warlords preferred over voxel clone) */
   sourceEra?: FleetEraId | "unscoped";
 };
 
@@ -74,18 +75,8 @@ export function mapCharacter(
       ? Math.max(0, Math.min(3, Math.trunc(slotRaw)))
       : undefined;
 
-  // Voxel body form: Warlords race kits keep raceId; bare heroes default explorer.
-  const defaultBase =
-    baseFromConfig ||
-    (gameEra === "warlords" || sourceEra === "warlords"
-      ? raceIdToExplorerBase(
-          c.raceId
-            ? String(c.raceId)
-            : c.race
-              ? String(c.race)
-              : undefined,
-        )
-      : "explorer");
+  // Voxel Realms body form only — not a Warlords grudge6 mesh on these maps.
+  const defaultBase = baseFromConfig || "explorer";
 
   return {
     id,
@@ -96,9 +87,7 @@ export function mapCharacter(
         ? String(c.race)
         : c.race_id
           ? String(c.race_id)
-          : defaultBase === "explorer"
-            ? "explorer"
-            : undefined,
+          : undefined,
     classId: c.classId
       ? String(c.classId)
       : c.class
@@ -120,17 +109,9 @@ export function mapCharacter(
   };
 }
 
-/** Map Warlords race id → voxel play form when no explicit baseId. */
-function raceIdToExplorerBase(raceId?: string): string {
-  if (!raceId) return "explorer";
-  const r = raceId.toLowerCase();
-  if (r.includes("human") || r === "wk" || r.startsWith("wk_")) return "explorer";
-  // grudge6 races keep race id as base for future mesh resolve
-  return raceId;
-}
-
 /**
- * Merge era batches by character id — first batch wins (warlords before voxel).
+ * Merge era batches by character id — first batch wins.
+ * (Mine-Loader only fetches voxel; helper kept for tests / future multi-era voxel.)
  */
 export function mergeEraRosters(
   batches: FleetCharacter[][],
@@ -141,6 +122,8 @@ export function mergeEraRosters(
   for (const batch of batches) {
     for (const ch of batch) {
       if (!ch?.id || seen.has(ch.id)) continue;
+      // Never promote warlords-era rows into Realms play roster
+      if (ch.gameEra === "warlords" || ch.sourceEra === "warlords") continue;
       seen.add(ch.id);
       out.push(ch);
       if (opts.maxSlots != null && out.length >= opts.maxSlots) return out;
@@ -178,7 +161,7 @@ export function fourSlotRoster(
 async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacter[]> {
   const pathLists =
     era === "unscoped"
-      ? [["/api/characters"]]
+      ? [["/api/characters?era=voxel"], ["/api/characters"]]
       : [characterListPathsForEra(era)];
 
   for (const base of BUILDER_API_BASES) {
@@ -207,7 +190,17 @@ async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacte
             .map((c: Record<string, unknown>) =>
               mapCharacter(c, era === "unscoped" ? "unscoped" : era),
             )
-            .filter((c: FleetCharacter | null): c is FleetCharacter => !!c);
+            .filter((c: FleetCharacter | null): c is FleetCharacter => !!c)
+            .filter(
+              (c) =>
+                c.gameEra !== "warlords" &&
+                c.sourceEra !== "warlords" &&
+                // unscoped list: keep only voxel-tagged or untagged Realms-safe
+                (era !== "unscoped" ||
+                  !c.gameEra ||
+                  c.gameEra === "voxel" ||
+                  c.gameEra === "game"),
+            );
         } catch {
           /* try next */
         }
@@ -229,7 +222,9 @@ function readRosterCache(): FleetCharacter[] {
     const raw = localStorage.getItem(ROSTER_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as FleetCharacter[];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((c) => c.gameEra !== "warlords" && c.sourceEra !== "warlords")
+      : [];
   } catch {
     return [];
   }
@@ -244,8 +239,8 @@ function writeRosterCache(roster: FleetCharacter[]): void {
 }
 
 /**
- * List heroes for Realms: **warlords ∪ voxel ∪ nexus** (warlords first).
- * Strengthens Warlords era → Voxel play with one account / one Foundry create.
+ * List **voxel-era** heroes for Realms play only.
+ * Does not load Warlords-era characters for map avatars.
  */
 export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
   if (!loadGrudgeSession()?.sessionToken) {
@@ -257,7 +252,7 @@ export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
     const list = await fetchEraList(era);
     if (list.length) batches.push(list);
   }
-  // Fallback unscoped if eras empty (older Builder)
+  // Fallback: unscoped, still filtered away from warlords
   if (!batches.some((b) => b.length)) {
     const bare = await fetchEraList("unscoped");
     if (bare.length) batches.push(bare);
@@ -272,7 +267,7 @@ export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
   return merged;
 }
 
-/** Resolve selection: URL/storage → first roster hero. */
+/** Resolve selection for Realms: URL/storage → first **voxel** roster hero. */
 export function pickActiveCharacter(
   roster: FleetCharacter[],
   preferredId?: string | null,
@@ -281,16 +276,12 @@ export function pickActiveCharacter(
   const want =
     preferredId ||
     getSelectedCharacterId() ||
-    getSelectedCharacterIdForEra("voxel") ||
-    getSelectedCharacterIdForEra("warlords");
+    getSelectedCharacterIdForEra("voxel");
   if (want) {
     const hit = roster.find((c) => c.id === want);
     if (hit) {
       setSelectedCharacterId(hit.id);
       setSelectedCharacterIdForEra("voxel", hit.id);
-      if (hit.gameEra === "warlords" || hit.sourceEra === "warlords") {
-        setSelectedCharacterIdForEra("warlords", hit.id);
-      }
       return hit;
     }
   }
@@ -299,7 +290,7 @@ export function pickActiveCharacter(
   return roster[0];
 }
 
-/** baseId for voxel body resolve (explorer default). */
+/** baseId for voxel body resolve (explorer default on Realms maps). */
 export function characterBaseId(ch: FleetCharacter | null | undefined): string {
   const fromConfig =
     ch?.config && typeof ch.config.baseId === "string"
@@ -317,17 +308,9 @@ export function realmsBagFromCharacter(
   return bag && typeof bag === "object" ? (bag as Record<string, unknown>) : {};
 }
 
-export function warlordsBagFromCharacter(
-  ch: FleetCharacter | null | undefined,
-): Record<string, unknown> {
-  if (!ch?.saveData) return {};
-  const bag = ch.saveData[WARLORDS_NS];
-  return bag && typeof bag === "object" ? (bag as Record<string, unknown>) : {};
-}
-
 /**
  * Merge Realms progress into Builder character saveData (namespaced).
- * Does not replace Open's `saveData.open` or Warlords profession progress.
+ * Does not touch saveData.warlords or saveData.open.
  */
 export async function saveRealmsCharacterBag(
   characterId: string,

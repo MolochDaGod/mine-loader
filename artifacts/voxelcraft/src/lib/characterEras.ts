@@ -69,7 +69,8 @@ export const CHARACTER_ERA_POLICIES: Record<
   warlords: {
     id: "warlords",
     label: "Warlords",
-    blurb: "Grudge6 Foundry heroes — primary shared fleet roster.",
+    blurb:
+      "Grudge6 Foundry heroes — play ONLY on Warlords hosts (grudgewarlords.com / client). Not Mine-Loader maps.",
     slotCount: 4,
     storage: "fleet_postgres",
     apiEra: "warlords",
@@ -78,8 +79,8 @@ export const CHARACTER_ERA_POLICIES: Record<
       "https://character.grudge-studio.com/foundry?era=warlords&mode=create",
     sceneKey: "era_scene_warlords_4slot",
     playHosts: [
-      "https://client.grudge-studio.com",
       "https://grudgewarlords.com",
+      "https://client.grudge-studio.com",
       "https://open.grudge-studio.com",
     ],
     independent: false,
@@ -88,12 +89,12 @@ export const CHARACTER_ERA_POLICIES: Record<
     id: "voxel",
     label: "Voxel / Realms",
     blurb:
-      "Mine-Loader 4-slot scene. Shares Warlords heroes by default; may hold voxel-native saves in saveData.realms.",
+      "Mine-Loader Realms 4-slot heroes only. Separate roster from Warlords era — not the same playable hero on voxel maps.",
     slotCount: 4,
     storage: "fleet_postgres",
     apiEra: "voxel",
-    /** Display union: Warlords Foundry + any voxel-tagged heroes */
-    shareFrom: ["warlords", "voxel"],
+    /** Voxel play roster only — do NOT union Warlords heroes into Realms play */
+    shareFrom: ["voxel"],
     createUrl:
       "https://character.grudge-studio.com/foundry?era=voxel&mode=create",
     sceneKey: "era_scene_voxel_4slot",
@@ -170,8 +171,11 @@ export const CHARACTER_ERA_POLICIES: Record<
 /** Which system Mine-Loader / Realms uses for its 4-slot scene. */
 export const APP_CHARACTER_SYSTEM: CharacterSystemId = "voxel";
 
-/** Eras to query when building the Realms playable roster (order = preference). */
-export const APP_ROSTER_FETCH_ERAS: FleetEraId[] = ["warlords", "voxel", "nexus"];
+/**
+ * Eras to query for Mine-Loader **playable** roster.
+ * Voxel-only: Warlords-era heroes are a different game — they do not enter Realms maps.
+ */
+export const APP_ROSTER_FETCH_ERAS: FleetEraId[] = ["voxel"];
 
 export function getEraPolicy(
   id: CharacterSystemId | string,

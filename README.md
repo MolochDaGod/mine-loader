@@ -44,18 +44,15 @@ Map deploy contract: [docs/FLEET_DEPLOY.md](docs/FLEET_DEPLOY.md) · gameopen `d
 
 NPC / prop models normalize via `modelLibrary` to catalog `targetHeight`. Bosses multiply scale on top of the 1.8 m human base.
 
-### Warlords era bridge (grudgewarlords.com)
+### Warlords vs Voxel (same account, different heroes)
 
-Same **Grudge ID** + **Builder heroes** (`era=warlords`) power both:
+| Surface | Host | Playable characters |
+|---------|------|---------------------|
+| Warlords | grudgewarlords.com · client.grudge-studio.com | **`era=warlords` only** (grudge6) |
+| Voxel Realms | **mineloader.grudge-studio.com** | **`era=voxel` only** (explorer / box_hero) |
 
-| Surface | Host | Body |
-|---------|------|------|
-| Warlords MMO | grudgewarlords.com · client.grudge-studio.com | grudge6 kits · SI 1.8 m |
-| Voxel Realms | **mineloader.grudge-studio.com** | explorer / box_hero · 1 m cubes |
-
-- Roster union in lobby: warlords → voxel → nexus (`fleetCharacters` + `characterEras`)
-- Deep links: `fleetEraBridge.ts` (`launchWarlordsUrl` · `launchVoxelRealmsUrl`)
-- Full contract: [docs/WARLORDS_VOXEL_BRIDGE.md](docs/WARLORDS_VOXEL_BRIDGE.md) · [docs/CHARACTER_ERAS.md](docs/CHARACTER_ERAS.md)
+Same **Grudge ID** + account bag/wallet. **Not** the same playable hero on each other’s maps.  
+Contract: [docs/WARLORDS_VOXEL_BRIDGE.md](docs/WARLORDS_VOXEL_BRIDGE.md)
 
 ### Grudge fleet (related)
 

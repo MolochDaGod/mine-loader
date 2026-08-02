@@ -18,7 +18,7 @@ This repo is the **Nexus voxel source of truth** (Codex + Realms).
 
 | Product | Role vs Mine-Loader |
 |---------|---------------------|
-| **Warlords** (grudgewarlords.com) | Shared fleet heroes `era=warlords`; SI 1.8 m; deep-link bridge both ways |
+| **Warlords** (grudgewarlords.com) | Same Grudge ID + bag; **separate** `era=warlords` heroes (not Realms map avatars) |
 | **VoxGrudge** | Consumer of Codex REST — no private block fork |
 | **GameOpen** | Library + SSO handoff into Realms; blocks still from this API |
 | **GRUDGES (survival)** | Separate surface; shares Grudge ID + assets CDN, **not** the block DB |
