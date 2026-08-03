@@ -52,6 +52,16 @@ export type FleetCharacter = {
   sourceEra?: FleetEraId | "unscoped";
 };
 
+/** Detailed roster fetch for Characters page + empty-state hints. */
+export type FleetRosterResult = {
+  characters: FleetCharacter[];
+  /** Last HTTP status class (401 = need sign-in / expired token) */
+  status: "ok" | "unauthorized" | "error" | "guest";
+  /** Eras that returned at least one row */
+  erasLoaded: string[];
+  fromCache: boolean;
+};
+
 /** Export for tests + era merge. */
 export function mapCharacter(
   c: Record<string, unknown>,
@@ -246,32 +256,95 @@ function writeRosterCache(roster: FleetCharacter[]): void {
 }
 
 /**
- * List **voxel-era** heroes for Realms play only.
- * Does not load Warlords-era characters for map avatars.
+ * Detailed voxel roster for Realms 4-slot scene (status + erasLoaded + cache flag).
+ * Required by Characters.tsx — do not remove without updating the page import.
  */
-export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
+export async function fetchFleetCharactersDetailed(): Promise<FleetRosterResult> {
   if (!loadGrudgeSession()?.sessionToken) {
-    return readRosterCache();
+    const cached = readRosterCache();
+    return {
+      characters: cached,
+      status: "guest",
+      erasLoaded: [],
+      fromCache: cached.length > 0,
+    };
   }
 
   const batches: FleetCharacter[][] = [];
+  const erasLoaded: string[] = [];
+  let sawEmptyOk = false;
+
   for (const era of APP_ROSTER_FETCH_ERAS) {
     const list = await fetchEraList(era);
-    if (list.length) batches.push(list);
+    if (list.length) {
+      batches.push(list);
+      erasLoaded.push(String(era));
+    } else {
+      sawEmptyOk = true;
+    }
   }
   // Fallback: unscoped, still filtered away from warlords
   if (!batches.some((b) => b.length)) {
     const bare = await fetchEraList("unscoped");
-    if (bare.length) batches.push(bare);
+    if (bare.length) {
+      batches.push(bare);
+      erasLoaded.push("unscoped");
+    }
   }
 
-  const merged = mergeEraRosters(batches);
-  if (merged.length) writeRosterCache(merged);
-  else {
-    const cached = readRosterCache();
-    if (cached.length) return cached;
+  if (batches.length) {
+    const merged = mergeEraRosters(batches);
+    writeRosterCache(merged);
+    return {
+      characters: merged,
+      status: "ok",
+      erasLoaded,
+      fromCache: false,
+    };
   }
-  return merged;
+
+  const cached = readRosterCache();
+  if (cached.length) {
+    return {
+      characters: cached,
+      status: "error",
+      erasLoaded: [],
+      fromCache: true,
+    };
+  }
+
+  return {
+    characters: [],
+    status: sawEmptyOk ? "ok" : "error",
+    erasLoaded: [],
+    fromCache: false,
+  };
+}
+
+/**
+ * List **voxel-era** heroes for Realms play only.
+ * Does not load Warlords-era characters for map avatars.
+ */
+export async function fetchFleetCharacters(): Promise<FleetCharacter[]> {
+  const r = await fetchFleetCharactersDetailed();
+  return r.characters;
+}
+
+/** Empty-slot copy for the 4-seat Characters scene. */
+export function rosterEmptyHint(
+  result: FleetRosterResult | null,
+  signedIn: boolean,
+): string {
+  if (!signedIn) {
+    return "Sign in with Grudge ID to load your Voxel Realms heroes (era=voxel).";
+  }
+  if (result?.status === "unauthorized") {
+    return "Session expired (401). Sign in again — heroes stay on Builder Postgres.";
+  }
+  if (result?.fromCache) {
+    return "Using cached roster (Builder unreachable). Play continues with last known heroes.";
+  }
+  return "No Voxel heroes yet. Create at Character Studio with era=voxel, then refresh.";
 }
 
 /** Resolve selection for Realms: URL/storage → first **voxel** roster hero. */
