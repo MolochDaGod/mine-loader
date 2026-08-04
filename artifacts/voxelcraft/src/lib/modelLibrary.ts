@@ -459,20 +459,28 @@ export function getTemplate(
     };
     const timer = setTimeout(() => {
       console.warn(
-        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" — skipping`,
+        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" — will retry next call`,
       );
-      // Replace hanging promise so later loads don't wait on a dead network
-      templateCache.set(def.key, Promise.resolve(null));
+      // Drop the hanging entry so the next getTemplate re-fetches (do NOT
+      // poison cache with permanent null — that left players body-less).
+      if (templateCache.get(def.key) === pending) {
+        templateCache.delete(def.key);
+      }
       finish(null);
     }, ms);
     pending
       .then((t) => {
         clearTimeout(timer);
+        if (!t && templateCache.get(def.key) === pending) {
+          templateCache.delete(def.key);
+        }
         finish(t);
       })
       .catch(() => {
         clearTimeout(timer);
-        templateCache.set(def.key, Promise.resolve(null));
+        if (templateCache.get(def.key) === pending) {
+          templateCache.delete(def.key);
+        }
         finish(null);
       });
   });

@@ -140,12 +140,13 @@ export default function Lobby() {
     flushWorld,
   ]);
 
-  // Not signed in (or offline guest): the lobby is a signed-in feature.
-  if (!account?.sessionToken) {
+  // Need any account (guest or Grudge). Guests play solo maps + Explorer body.
+  // Multiplayer lobby list still requires sessionToken (query enabled above).
+  if (!account) {
     return (
       <Shell>
         <p className="text-center font-mono text-sm text-muted-foreground">
-          Sign in with your Grudge ID to browse worlds.
+          Sign in with Grudge ID or Play offline to open the lobby.
         </p>
         <Button className="mt-4 w-full" onClick={() => navigate("/")}>
           Back to sign in
@@ -153,6 +154,8 @@ export default function Lobby() {
       </Shell>
     );
   }
+
+  const isGuest = !!account.guest || !account.sessionToken;
 
   // Owners pass through the pre-game setup screen (world map + content
   // toggles); joiners adopt the owner's selections from the server scene, so
@@ -274,85 +277,101 @@ export default function Lobby() {
       <div className="mb-4 rounded-lg border border-card-border bg-background/50 px-3 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            Realms hero · era=voxel
+            {isGuest
+              ? "Play body · Guest Explorer"
+              : "Realms hero · era=voxel"}
           </span>
-          <button
-            type="button"
-            onClick={() => void refreshFleetCharacters()}
-            className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
-          >
-            Refresh
-          </button>
-        </div>
-        <p className="mb-2 font-mono text-[10px] text-muted-foreground">
-          Same Grudge ID as Warlords, but a{" "}
-          <span className="text-foreground/80">separate voxel roster</span>
-          {" · "}
-          explorer body · 1 cube = 1 m. Warlords heroes play on{" "}
-          <span className="text-foreground/80">grudgewarlords.com</span> only.
-        </p>
-        {fleetCharacters.length === 0 ? (
-          <p className="font-mono text-[11px] text-muted-foreground">
-            No Realms heroes yet — create a{" "}
-            <a
-              href={launchFoundryUrl("voxel", "create")}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent underline"
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={() => void refreshFleetCharacters()}
+              className="font-mono text-[10px] uppercase tracking-wider text-accent hover:underline"
             >
-              Voxel / Realms slot
-            </a>
-            . Guest explorer still works for solo maps. Warlords Foundry is a
-            different era (not used on these maps).
+              Refresh
+            </button>
+          )}
+        </div>
+        {isGuest ? (
+          <p className="font-mono text-[11px] text-muted-foreground">
+            Offline session — you play as{" "}
+            <span className="text-foreground/80">
+              {account.username || "Explorer"}
+            </span>{" "}
+            (box_hero body, full combat). Sign in with Grudge ID to load your
+            era=voxel roster and multiplayer worlds.
           </p>
         ) : (
           <>
-            <select
-              className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
-              value={account?.characterId || fleetCharacters[0]?.id || ""}
-              onChange={(e) => selectFleetCharacter(e.target.value || null)}
-            >
-              {fleetCharacters.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.raceId ? ` · ${c.raceId}` : ""}
-                  {typeof c.level === "number" ? ` · L${c.level}` : ""}
-                </option>
-              ))}
-            </select>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <a
-                className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
-                href={launchWarlordsUrl({
-                  from: "mine-loader-lobby",
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open the Warlords game (separate heroes)"
-              >
-                Open Warlords game
-              </a>
-              <a
-                className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
-                href={ERA_BRIDGE_LAW.warlordsPlay}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                grudgewarlords.com
-              </a>
-            </div>
+            <p className="mb-2 font-mono text-[10px] text-muted-foreground">
+              Same Grudge ID as Warlords, but a{" "}
+              <span className="text-foreground/80">separate voxel roster</span>
+              {" · "}
+              explorer body · 1 cube = 1 m. Warlords heroes play on{" "}
+              <span className="text-foreground/80">grudgewarlords.com</span> only.
+            </p>
+            {fleetCharacters.length === 0 ? (
+              <p className="font-mono text-[11px] text-muted-foreground">
+                No Realms heroes yet — create a{" "}
+                <a
+                  href={launchFoundryUrl("voxel", "create")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent underline"
+                >
+                  Voxel / Realms slot
+                </a>
+                . Until then you still play as Explorer on solo maps.
+              </p>
+            ) : (
+              <>
+                <select
+                  className="w-full rounded-md border border-card-border bg-card px-2 py-1.5 font-mono text-xs text-foreground"
+                  value={account?.characterId || fleetCharacters[0]?.id || ""}
+                  onChange={(e) => selectFleetCharacter(e.target.value || null)}
+                >
+                  {fleetCharacters.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.raceId ? ` · ${c.raceId}` : ""}
+                      {typeof c.level === "number" ? ` · L${c.level}` : ""}
+                    </option>
+                  ))}
+                </select>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <a
+                    className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
+                    href={launchWarlordsUrl({
+                      from: "mine-loader-lobby",
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open the Warlords game (separate heroes)"
+                  >
+                    Open Warlords game
+                  </a>
+                  <a
+                    className="rounded-md border border-card-border px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-accent hover:text-accent"
+                    href={ERA_BRIDGE_LAW.warlordsPlay}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    grudgewarlords.com
+                  </a>
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
 
-      {worldsQuery.isLoading && (
+      {!isGuest && worldsQuery.isLoading && (
         <p className="py-6 text-center font-mono text-xs text-muted-foreground">
           Loading worlds…
         </p>
       )}
-      {worldsQuery.isError && (
+      {!isGuest && worldsQuery.isError && (
         <p className="py-6 text-center font-mono text-xs text-destructive">
-          Couldn't load worlds. Refresh to try again.
+          Couldn't load worlds. Refresh to try again. Solo maps still work below.
         </p>
       )}
 
@@ -405,7 +424,14 @@ export default function Lobby() {
         ))}
       </Section>
 
-      {publicWorlds.length > 0 && (
+      {isGuest && (
+        <p className="mb-3 rounded-md border border-card-border bg-background/40 px-3 py-2 font-mono text-[11px] text-muted-foreground">
+          Guest mode: use <b className="text-foreground/80">Quick Play</b> or a
+          pre-made map. Multiplayer worlds need Grudge ID.
+        </p>
+      )}
+
+      {!isGuest && publicWorlds.length > 0 && (
         <Section title="Public">
           {publicWorlds.map((w) => (
             <WorldRow
@@ -421,71 +447,75 @@ export default function Lobby() {
         </Section>
       )}
 
-      <Section title="Your Worlds">
-        {privateWorlds.length === 0 && !worldsQuery.isLoading && (
-          <p className="px-1 py-2 font-mono text-[11px] text-muted-foreground">
-            No private worlds yet. Create one below.
-          </p>
-        )}
-        {privateWorlds.map((w) => (
-          <WorldRow
-            key={w.id}
-            world={w}
-            copied={copied === w.id}
-            busy={rotateInvite.isPending}
-            onEnter={() => enterWorld(w)}
-            onQuickEnter={() => enterWorld(w, true)}
-            onInvite={() => handleInvite(w)}
-          />
-        ))}
-      </Section>
+      {!isGuest && (
+        <>
+          <Section title="Your Worlds">
+            {privateWorlds.length === 0 && !worldsQuery.isLoading && (
+              <p className="px-1 py-2 font-mono text-[11px] text-muted-foreground">
+                No private worlds yet. Create one below.
+              </p>
+            )}
+            {privateWorlds.map((w) => (
+              <WorldRow
+                key={w.id}
+                world={w}
+                copied={copied === w.id}
+                busy={rotateInvite.isPending}
+                onEnter={() => enterWorld(w)}
+                onQuickEnter={() => enterWorld(w, true)}
+                onInvite={() => handleInvite(w)}
+              />
+            ))}
+          </Section>
 
-      <div className="mt-5 border-t border-card-border pt-4">
-        <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          New private world
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleCreate();
-            }}
-            maxLength={40}
-            placeholder="World name"
-            className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
-          />
-          <Button
-            onClick={handleCreate}
-            disabled={!newName.trim() || createWorld.isPending}
-          >
-            {createWorld.isPending ? "Creating…" : "Create"}
-          </Button>
-        </div>
-      </div>
+          <div className="mt-5 border-t border-card-border pt-4">
+            <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              New private world
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleCreate();
+                }}
+                maxLength={40}
+                placeholder="World name"
+                className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+              />
+              <Button
+                onClick={handleCreate}
+                disabled={!newName.trim() || createWorld.isPending}
+              >
+                {createWorld.isPending ? "Creating…" : "Create"}
+              </Button>
+            </div>
+          </div>
 
-      <div className="mt-4">
-        <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          Join with an invite code
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleJoinByCode();
-            }}
-            placeholder="Paste invite code"
-            className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
-          />
-          <Button
-            onClick={handleJoinByCode}
-            disabled={!joinCode.trim() || joinWorld.isPending}
-          >
-            {joinWorld.isPending ? "Joining…" : "Join"}
-          </Button>
-        </div>
-      </div>
+          <div className="mt-4">
+            <label className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              Join with an invite code
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleJoinByCode();
+                }}
+                placeholder="Paste invite code"
+                className="flex-1 rounded-md border border-card-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
+              />
+              <Button
+                onClick={handleJoinByCode}
+                disabled={!joinCode.trim() || joinWorld.isPending}
+              >
+                {joinWorld.isPending ? "Joining…" : "Join"}
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
     </Shell>
   );
 }

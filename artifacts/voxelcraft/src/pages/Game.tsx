@@ -805,14 +805,20 @@ export default function Game() {
             autoJoinedRef.current = true;
             worldNet.join();
           }
-          // Fleet mode=harvest|drc|free|map deploy → enter Play (combat + codex icons live).
-          if (!autoPlayApplied.current && playHandoff?.autoPlay) {
+          // Always enter Play with a visible body after load.
+          // View/Edit stay one click away; product path is character in-world.
+          // ?editor=1 keeps orbit view for map authors.
+          if (!autoPlayApplied.current) {
             autoPlayApplied.current = true;
-            // Defer one frame so canvas handle + generate settle.
+            const forceEditor =
+              typeof window !== "undefined" &&
+              /(?:\?|&|#).*editor=1/.test(window.location.href);
             requestAnimationFrame(() => {
               canvasRef.current?.engine?.setFleetPlayer(activePlayCharacter);
-              switchMode("play");
-              showToast(modeBanner(playHandoff));
+              if (!forceEditor) {
+                switchMode("play");
+                if (playHandoff?.autoPlay) showToast(modeBanner(playHandoff));
+              }
             });
           }
         }}

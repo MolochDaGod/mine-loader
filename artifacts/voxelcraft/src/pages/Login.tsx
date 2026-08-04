@@ -29,6 +29,7 @@ export default function Login() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Already signed in (stay logged in) → lobby, unless an SSO handoff is in flight.
+  // useGame also consumes URL handoff at provider level (hash-router safe).
   useEffect(() => {
     const q = window.location.search + window.location.hash;
     if (/sso_token|grudge_token|access_token|launch_token/.test(q)) return;
@@ -61,10 +62,8 @@ export default function Login() {
     };
   }, []);
 
-  // Provision the server-side player profile (best effort): once we hold a
-  // Grudge session token, hit our own /api/me so the players row is upserted.
-  // The token is attached as a bearer by useGame, but state propagation is async
-  // so we pass it explicitly here.
+  // Provision Realms /api/me (Mine-Loader Postgres player row). Best effort —
+  // a 401/5xx here must NEVER block login (Grudge ID already succeeded).
   const provisionPlayer = async (session: GrudgeSession) => {
     if (!session.sessionToken) return;
     try {
@@ -72,8 +71,11 @@ export default function Login() {
         headers: { Authorization: `Bearer ${session.sessionToken}` },
       });
     } catch (err) {
-      // Non-fatal: the client identity is still valid for offline-style play.
-      console.warn("Could not reach the player profile service", err);
+      // Expected until Realms API accepts the Bearer; solo + Builder still work.
+      console.info(
+        "[Login] Realms /api/me not ready yet (non-blocking)",
+        err instanceof Error ? err.message : err,
+      );
     }
   };
 

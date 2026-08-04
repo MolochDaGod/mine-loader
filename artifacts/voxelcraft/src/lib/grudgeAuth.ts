@@ -153,23 +153,54 @@ function normalizeUser(raw: unknown): GrudgeUser | null {
     (root.user as Record<string, unknown> | undefined) ??
     (root.account as Record<string, unknown> | undefined) ??
     root;
+  // Grudge session JWT uses userId (not id/sub) — all ID methods mint that shape.
   const id =
     str(c.id) ??
     str(c.userId) ??
+    str(c.user_id) ??
     str(c.sub) ??
+    str(c.accountId) ??
     str(c.grudgeId) ??
-    str(c.grudge_id);
+    str(c.grudge_id) ??
+    str(root.userId) ??
+    str(root.user_id) ??
+    str(root.grudgeId) ??
+    str(root.grudge_id);
   if (!id) return null;
   return {
     id,
-    username: str(c.username) ?? null,
+    username: str(c.username) ?? str(root.username) ?? null,
     displayName:
-      str(c.displayName) ?? str(c.username) ?? str(c.grudgeId) ?? id,
-    grudgeId: str(c.grudgeId) ?? str(c.grudge_id) ?? null,
-    role: str(c.role) ?? null,
+      str(c.displayName) ??
+      str(root.displayName) ??
+      str(c.username) ??
+      str(c.grudgeId) ??
+      str(root.grudgeId) ??
+      id,
+    grudgeId:
+      str(c.grudgeId) ??
+      str(c.grudge_id) ??
+      str(root.grudgeId) ??
+      str(root.grudge_id) ??
+      null,
+    role: str(c.role) ?? str(root.role) ?? null,
     needsProfile: c.needsProfile === true,
     isNew: c.isNew === true,
   };
+}
+
+/** Decode user from a session JWT payload (userId/grudgeId/username). */
+function userFromJwt(token: string): GrudgeUser | null {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    const payload = JSON.parse(json) as Record<string, unknown>;
+    if (payload.type === "launch") return null;
+    return normalizeUser(payload);
+  } catch {
+    return null;
+  }
 }
 
 /** Pull a session token out of an exchange/login response body, field tolerant. */
@@ -201,7 +232,13 @@ function looksLikeSessionJwt(token: string): boolean {
   if (token.length < 80) return false;
   try {
     const json = atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"));
-    const payload = JSON.parse(json) as { exp?: number };
+    const payload = JSON.parse(json) as {
+      exp?: number;
+      type?: string;
+      userId?: string;
+    };
+    // Launch tokens must be exchanged — never treat as session Bearer
+    if (payload.type === "launch") return false;
     if (payload.exp && Date.now() / 1000 >= payload.exp - 30) return false;
     return true;
   } catch {
@@ -655,6 +692,9 @@ export async function fleetApiFetch(
 /**
  * Resolve a handoff token into a durable session.
  * Session JWTs (sso_token) are used directly; launch tokens are exchanged.
+ *
+ * Wallet / email / Discord / Puter all mint the same session JWT on
+ * id.grudge-studio.com — we only need to accept that handoff (Warlords pattern).
  */
 async function completeHandoff(
   token: string,
@@ -670,6 +710,8 @@ async function completeHandoff(
   } else {
     sessionToken = await exchangeLaunchToken(token);
     if (!sessionToken && looksLikeSessionJwt(token)) sessionToken = token;
+    // Last resort: keep raw token if exchange hosts are down (still try JWT claims)
+    if (!sessionToken && token.length > 40) sessionToken = token;
   }
 
   if (!sessionToken) {
@@ -679,37 +721,61 @@ async function completeHandoff(
     );
   }
 
-  let me = await fetchMe(sessionToken);
-  // If sso_token was rejected by /me but looks like a launch token was mis-detected,
-  // try one exchange as last resort.
-  if (!me && !preferAsSession && looksLikeSessionJwt(token)) {
-    // keep sessionToken
-  } else if (!me && !looksLikeSessionJwt(token)) {
+  let me: GrudgeUser | null = null;
+  try {
+    me = await fetchMe(sessionToken);
+  } catch {
+    me = null;
+  }
+  // Launch token mis-detected as session → exchange once
+  if (!me && !looksLikeSessionJwt(token) && !preferAsSession) {
     const exchanged = await exchangeLaunchToken(token);
     if (exchanged) {
       sessionToken = exchanged;
-      me = await fetchMe(sessionToken);
+      try {
+        me = await fetchMe(sessionToken);
+      } catch {
+        me = null;
+      }
     }
   }
-  let user = me ?? handoffUser;
 
-  // Decode JWT claims if profile endpoints are down
+  // Profile from /me → URL handoff hints → JWT userId claims → localStorage
+  let user =
+    me ??
+    handoffUser ??
+    userFromJwt(sessionToken) ??
+    null;
+
   if (!user || user.id === "pending") {
     try {
-      const part = sessionToken.split(".")[1];
-      const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
-      const payload = JSON.parse(json) as Record<string, unknown>;
-      user = normalizeUser(payload) ?? user;
+      const gid = localStorage.getItem("grudge_id") || localStorage.getItem("grudge_account_id");
+      const uname = localStorage.getItem("grudge_username");
+      if (gid) {
+        user = {
+          id: gid,
+          grudgeId: gid,
+          username: uname,
+          displayName: uname || gid,
+        };
+      }
     } catch {
       /* */
     }
   }
 
+  // Never drop a valid Bearer after wallet/email/discord — identity is in the JWT.
   if (!user || user.id === "pending") {
-    throw new GrudgeAuthError(
-      "Signed in, but Grudge ID did not return a profile.",
-      "exchange_failed",
-    );
+    const fromJwt = userFromJwt(sessionToken);
+    if (fromJwt) user = fromJwt;
+  }
+  if (!user || user.id === "pending") {
+    // Still accept: session works for Bearer APIs; display name improves on next /me
+    user = {
+      id: `session:${sessionToken.slice(0, 12)}`,
+      displayName: "Grudge Player",
+      grudgeId: null,
+    };
   }
 
   const session: GrudgeSession = { user, sessionToken };
@@ -933,19 +999,32 @@ function cleanHandoffParamsFromUrl(): void {
         }
         if (changed) {
           const next = hp.toString();
-          url.hash = next ? `${pathPart}?${next}` : pathPart;
+          // Keep a valid hash-router path (never leave bare query as "route")
+          const path =
+            pathPart.startsWith("/") ? pathPart : pathPart ? `/${pathPart}` : "/";
+          url.hash = next ? `${path}?${next}` : path === "/" ? "/lobby" : path;
         }
       } else if (!raw.startsWith("/")) {
+        // ID returns #sso_token=… which hijacks wouter hash routes — strip tokens
+        // and force a real SPA path so Login/Lobby can mount.
         const hp = new URLSearchParams(raw);
-        let changed = false;
+        let hadAuth = false;
         for (const k of keys) {
           if (hp.has(k)) {
             hp.delete(k);
-            changed = true;
+            hadAuth = true;
           }
         }
-        if (changed) url.hash = hp.toString() || "";
+        if (hadAuth) {
+          const leftover = hp.toString();
+          url.hash = leftover ? `/?${leftover}` : "/lobby";
+        }
       }
+    }
+
+    // If hash is empty after strip, send signed-in players to lobby path
+    if (!url.hash || url.hash === "#" || url.hash === "#/") {
+      // leave empty or / — App boot navigates via loginWithGrudge → /lobby
     }
 
     const q = url.searchParams.toString();

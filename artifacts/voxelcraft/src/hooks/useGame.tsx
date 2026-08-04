@@ -569,7 +569,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       void fetchFleetCharacters().then((roster) => {
         setFleetCharacters(roster);
         const active = pickActiveCharacter(roster, characterId);
-        if (active) {
+        if (active.id !== "guest_explorer") {
           setAccount((prev) => {
             if (!prev) return prev;
             const nextAcct = { ...prev, characterId: active.id };
@@ -829,13 +829,47 @@ export function GameProvider({ children }: { children: ReactNode }) {
     return () => setAuthTokenGetter(null);
   }, [account?.sessionToken]);
 
-  // Stay logged in: if account blob is missing/stale but Grudge session persists,
-  // rehydrate the account once on boot (covers fleet-token handoff + hard refresh).
+  // Stay logged in + consume SSO return from id.grudge-studio.com.
+  // MUST run at provider level: ID puts sso_token in the URL hash which can
+  // hijack the hash router so the Login page never mounts.
   useEffect(() => {
-    if (account?.sessionToken) return;
-    const session = loadGrudgeSession();
-    if (!session?.sessionToken || session.user.id === "pending") return;
-    loginWithGrudge(session);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { consumeRedirectHandoff } = await import("@/lib/grudgeAuth");
+        // URL handoff first (wallet / email / discord / puter all return here)
+        const fromUrl = await consumeRedirectHandoff();
+        if (cancelled) return;
+        if (fromUrl?.sessionToken) {
+          loginWithGrudge(fromUrl);
+          return;
+        }
+      } catch (err) {
+        console.warn("[useGame] SSO handoff failed", err);
+      }
+      if (cancelled) return;
+      if (account?.sessionToken) return;
+      const session = loadGrudgeSession();
+      // Accept residual fleet JWT even when profile was "pending"
+      if (!session?.sessionToken) return;
+      if (session.user.id === "pending") {
+        // Re-run profile hydrate from stored Bearer (don't discard login)
+        try {
+          const { initGrudgeAuth } = await import("@/lib/grudgeAuth");
+          const hydrated = await initGrudgeAuth();
+          if (!cancelled && hydrated?.sessionToken) {
+            loginWithGrudge(hydrated);
+            return;
+          }
+        } catch {
+          /* keep going with residual */
+        }
+      }
+      if (!cancelled) loginWithGrudge(session);
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- boot once
   }, []);
 
