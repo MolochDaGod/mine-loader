@@ -52,7 +52,14 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 | npc / boss | kinematic capsule | wall / NPC |
 | player | kinematic capsule | player_capsule |
 
-`voxelEngine.syncMeshWrappedColliders()` runs after populate + enterPlay. Debug: `?physicsDebug=1`.
+`voxelEngine.syncMeshWrappedColliders()` runs after populate + enterPlay + harvest seed. Includes:
+
+- Capsules on player / humanoids / patrols (kinematic follow each frame)
+- Harvest sensors from `HarvestDef.collider` half-extents at instance pose
+- Authored buildings/props + scene NPCs
+- Cap **96** wraps per pass for frame budget
+
+Debug: `?physicsDebug=1` (wires). API: `wrapObject`, `wrapAabb`, `followWrappedCapsule`.
 
 **Player CCT:** `worldPhysics.createPlayerController(feet)` → `movePlayer(id, wishXZ, { jump, sprint })`.
 

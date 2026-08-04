@@ -637,6 +637,52 @@ export class WorldPhysics {
     });
   }
 
+  /**
+   * Fixed cuboid / sensor from explicit pose (harvest defs, no mesh yet).
+   * Center = instance pos + def.collider.offset.
+   */
+  wrapAabb(
+    id: string,
+    center: { x: number; y: number; z: number },
+    half: { x: number; y: number; z: number },
+    opts: {
+      sensor?: boolean;
+      material?: FleetColliderRole;
+    } = {},
+  ): boolean {
+    if (!id) return false;
+    const hx = Math.max(0.08, half.x);
+    const hy = Math.max(0.08, half.y);
+    const hz = Math.max(0.08, half.z);
+    const prev = this.wrapped.get(id);
+    if (prev) {
+      // Cheap update: move existing fixed body
+      prev.rigidBody.setTranslation(
+        { x: center.x, y: center.y, z: center.z },
+        true,
+      );
+      if (this.wrapPassKeep) this.wrapPassKeep.add(id);
+      return true;
+    }
+    const material: FleetColliderRole = opts.sensor
+      ? "sensor_trigger"
+      : (opts.material ?? "wood_prop");
+    const rb = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(center.x, center.y, center.z),
+    );
+    const col = this.world.createCollider(
+      applyColliderMaterial(
+        RAPIER.ColliderDesc.cuboid(hx, hy, hz),
+        material,
+        rapierColliderBits(),
+      ),
+      rb,
+    );
+    this.wrapped.set(id, { id, rigidBody: rb, collider: col });
+    if (this.wrapPassKeep) this.wrapPassKeep.add(id);
+    return true;
+  }
+
   get wrappedCount(): number {
     return this.wrapped.size;
   }

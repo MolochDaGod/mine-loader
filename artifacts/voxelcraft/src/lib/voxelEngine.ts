@@ -7792,34 +7792,76 @@ export class VoxelEngine {
     if (!phys) return;
     phys.beginWrapPass();
     let n = 0;
-    // Humanoids (NPCs, bosses, allies from arena / scatter)
-    for (let i = 0; i < this.humanoids.length; i++) {
+    const MAX_WRAP = 96; // hard cap for frame budget
+    const seenHolders = new Set<THREE.Object3D>();
+
+    const wrapHuman = (
+      id: string,
+      holder: THREE.Object3D,
+      role: "boss" | "npc" | "player",
+    ) => {
+      if (n >= MAX_WRAP || seenHolders.has(holder)) return;
+      seenHolders.add(holder);
+      if (phys.wrapObject(id, holder, role)) n++;
+    };
+
+    // Humanoids (NPCs, bosses, allies)
+    for (let i = 0; i < this.humanoids.length && n < MAX_WRAP; i++) {
       const h = this.humanoids[i]!;
       const role =
         h.role === "boss" ? "boss" : h.role === "explorer" ? "player" : "npc";
+      wrapHuman(`humanoid_${h.holder.id ?? i}`, h.holder, role);
+    }
+    // Patrols not already covered
+    for (let i = 0; i < this.patrols.length && n < MAX_WRAP; i++) {
+      const p = this.patrols[i]!;
+      wrapHuman(
+        `patrol_${p.holder.id ?? i}`,
+        p.holder,
+        p.isBoss ? "boss" : "npc",
+      );
+    }
+    // Player third-person body
+    if (this.playerAvatar) {
+      wrapHuman("player_local", this.playerAvatar, "player");
+    }
+
+    // Harvest nodes from def collider specs (sensor AABBs at instance pose)
+    for (const inst of this.harvestWorld.alive()) {
+      if (n >= MAX_WRAP) break;
+      if (inst.state === "broken" || inst.state === "respawning") continue;
+      const def = getHarvestDef(inst.defId);
+      const col = def?.collider;
+      if (!col) continue;
+      const ox = col.offset?.x ?? 0;
+      const oy = col.offset?.y ?? col.halfExtents.y;
+      const oz = col.offset?.z ?? 0;
       if (
-        phys.wrapObject(`humanoid_${i}_${h.holder.id ?? i}`, h.holder, role)
+        phys.wrapAabb(
+          `harvest_${inst.instanceId}`,
+          {
+            x: inst.pos.x + ox,
+            y: inst.pos.y + oy,
+            z: inst.pos.z + oz,
+          },
+          col.halfExtents,
+          { sensor: !col.preferMesh, material: "wood_prop" },
+        )
       ) {
         n++;
       }
     }
-    // Patrol holders that might not be in humanoids yet
-    for (let i = 0; i < this.patrols.length; i++) {
-      const p = this.patrols[i]!;
-      const role = p.isBoss ? "boss" : p.ally ? "npc" : "npc";
-      const id = `patrol_${i}_${p.holder.id ?? i}`;
-      if (phys.wrapObject(id, p.holder, role)) n++;
-    }
-    // Player third-person body
-    if (this.playerAvatar) {
-      if (phys.wrapObject("player_local", this.playerAvatar, "player")) n++;
-    }
-    // Authored props / buildings from scene holders
-    if (this.scene_ && this.entityGroup) {
+
+    // Authored props / buildings / scene NPCs
+    if (this.scene_) {
       for (const prop of this.scene_.props ?? []) {
+        if (n >= MAX_WRAP) break;
         const node = this.findNode(prop.id);
-        if (!node) continue;
+        if (!node || seenHolders.has(node)) continue;
+        seenHolders.add(node);
         const building = looksLikeBuilding(prop.model);
+        // Skip tiny scatter-like props unless building
+        if (!building && prop.scale < 0.85) continue;
         if (
           phys.wrapObject(
             `prop_${prop.id}`,
@@ -7831,37 +7873,50 @@ export class VoxelEngine {
         }
       }
       for (const npc of this.scene_.npcs ?? []) {
+        if (n >= MAX_WRAP) break;
         const node = this.findNode(npc.id);
-        if (!node) continue;
-        const role =
-          npc.behavior === "boss" || npc.behavior === "enemy" ? "npc" : "npc";
-        if (phys.wrapObject(`scene_npc_${npc.id}`, node, role)) n++;
+        if (!node || seenHolders.has(node)) continue;
+        wrapHuman(`scene_npc_${npc.id}`, node, "npc");
       }
     }
-    // Prop group children tagged as models (procedural scatter)
-    if (this.propGroup) {
+    // Scatter buildings only
+    if (this.propGroup && n < MAX_WRAP) {
       let pi = 0;
       this.propGroup.traverse((o) => {
+        if (n >= MAX_WRAP) return;
         if (o === this.propGroup) return;
-        if (!o.userData?.modelKey && !o.name) return;
-        // Only direct-ish holders with geometry descendants
-        if (o.parent !== this.propGroup && o.parent?.parent !== this.propGroup)
-          return;
+        if (o.parent !== this.propGroup) return;
         const key = String(o.userData?.modelKey ?? o.name ?? "");
-        // Only wrap obvious buildings in scatter (avoid 100s of palm AABBs)
-        if (!looksLikeBuilding(key)) return;
-        if (
-          phys.wrapObject(`scatter_${pi++}_${o.id}`, o, "building")
-        ) {
-          n++;
-        }
+        if (!looksLikeBuilding(key) || seenHolders.has(o)) return;
+        seenHolders.add(o);
+        if (phys.wrapObject(`scatter_${pi++}_${o.id}`, o, "building")) n++;
       });
     }
     phys.endWrapPass();
     if (n > 0) {
       console.info(
-        `[WorldPhysics] mesh-wrap colliders≈${phys.wrappedCount} (pass touched ${n})`,
+        `[WorldPhysics] mesh-wrap colliders=${phys.wrappedCount} (touched ${n})`,
       );
+    }
+  }
+
+  /** Move kinematic capsules with living humanoids each play frame. */
+  private followWrappedHumanoids(): void {
+    const phys = this.worldPhysics;
+    if (!phys || this.mode !== "play") return;
+    if (this.playerAvatar) {
+      phys.followWrappedCapsule("player_local", this.playerAvatar);
+    }
+    for (let i = 0; i < this.humanoids.length; i++) {
+      const h = this.humanoids[i]!;
+      phys.followWrappedCapsule(
+        `humanoid_${h.holder.id ?? i}`,
+        h.holder,
+      );
+    }
+    for (let i = 0; i < this.patrols.length; i++) {
+      const p = this.patrols[i]!;
+      phys.followWrappedCapsule(`patrol_${p.holder.id ?? i}`, p.holder);
     }
   }
 
@@ -8701,8 +8756,8 @@ export class VoxelEngine {
     a.position.x = this.playPos.x;
     a.position.z = this.playPos.z;
     placeFeetOnTerrain(a, this.playPos.y, { regroundLocal: false });
-    // Keep Rapier player capsule on the mesh (mesh-wrap path)
-    this.worldPhysics?.followWrappedCapsule("player_local", a);
+    // Keep Rapier capsules on player + humanoids (mesh-wrap path)
+    this.followWrappedHumanoids();
     const sp2 =
       this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
     const speed = Math.sqrt(sp2);
@@ -9629,6 +9684,8 @@ export class VoxelEngine {
     this.movement = resolveMovement(this.scene_?.custom);
     // Harvest field: seed default nodes (or authored scene.harvestables)
     this.ensureHarvestField(this.lastSeed ?? 0);
+    // Sensor/solid wrap for trees/ore/etc. after harvest field exists
+    this.syncMeshWrappedColliders();
     this.reachFired.clear();
     this.reachAcc = 0;
     // rebuild beacons for all active targets (a new session refires) and show
