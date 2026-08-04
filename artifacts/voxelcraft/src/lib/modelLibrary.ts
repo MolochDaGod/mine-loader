@@ -384,9 +384,50 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
   }
 }
 
-export function getTemplate(def: ModelDef): Promise<Template | null> {
-  if (!templateCache.has(def.key)) templateCache.set(def.key, loadTemplate(def));
-  return templateCache.get(def.key)!;
+/** Default hang-break for CDN/local GLB that never call back. */
+const TEMPLATE_LOAD_TIMEOUT_MS = 12_000;
+
+/**
+ * Load + cache a model template. Never hangs forever: after timeout returns
+ * null and records a failed entry so scene apply can finish (was stuck at 85%).
+ */
+export function getTemplate(
+  def: ModelDef,
+  opts?: { timeoutMs?: number },
+): Promise<Template | null> {
+  if (!templateCache.has(def.key)) {
+    templateCache.set(def.key, loadTemplate(def));
+  }
+  const pending = templateCache.get(def.key)!;
+  const ms = opts?.timeoutMs ?? TEMPLATE_LOAD_TIMEOUT_MS;
+  if (ms <= 0) return pending;
+
+  return new Promise<Template | null>((resolve) => {
+    let settled = false;
+    const finish = (v: Template | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(v);
+    };
+    const timer = setTimeout(() => {
+      console.warn(
+        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" — skipping`,
+      );
+      // Replace hanging promise so later loads don't wait on a dead network
+      templateCache.set(def.key, Promise.resolve(null));
+      finish(null);
+    }, ms);
+    pending
+      .then((t) => {
+        clearTimeout(timer);
+        finish(t);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        templateCache.set(def.key, Promise.resolve(null));
+        finish(null);
+      });
+  });
 }
 
 /* ---------- INSTANTIATION ----------

@@ -89,7 +89,8 @@ export async function preloadProductionAssets(
         return;
       }
       try {
-        const t = await getTemplate(def);
+        // Short timeout so clearCache + CDN gaps cannot freeze the 48–60% bar
+        const t = await getTemplate(def, { timeoutMs: 8_000 });
         if (t) ok.push(key);
         else failed.push(key);
       } catch {

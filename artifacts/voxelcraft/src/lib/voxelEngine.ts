@@ -5664,7 +5664,12 @@ export class VoxelEngine {
       await this.populateModels(result, seed);
       if (this.renderCancelToken.id !== myToken) return;
       if (this.onProgress) this.onProgress(85, "APPLYING BUILDINGS & SCENE...");
-      await this.applyScene();
+      try {
+        await this.applyScene();
+      } catch (err) {
+        // Never freeze the load bar at 85% — props/CDN gaps are non-fatal
+        console.warn("[VoxelEngine] applyScene failed (continuing)", err);
+      }
       if (this.renderCancelToken.id !== myToken) return;
 
       if (this.onProgress) this.onProgress(100, "READY");
@@ -7743,8 +7748,48 @@ export class VoxelEngine {
     // bump so any in-flight spawn from a previous respawn bails out instead of
     // re-adding stale wrappers/mixers after this reset.
     const myToken = ++this.authoredToken.id;
-    for (const obj of this.scene_.props) await this.spawnAuthoredProp(obj, myToken);
-    for (const obj of this.scene_.npcs) await this.spawnAuthoredNpc(obj, myToken);
+    const props = this.scene_.props ?? [];
+    const npcs = this.scene_.npcs ?? [];
+    const total = Math.max(1, props.length + npcs.length);
+    let done = 0;
+    const tickProgress = (label: string) => {
+      done++;
+      if (this.onProgress) {
+        // 85% → 99% while scene objects load
+        const pct = 85 + Math.min(14, Math.floor((done / total) * 14));
+        this.onProgress(pct, `SCENE ${label.toUpperCase()} (${done}/${total})…`);
+      }
+    };
+    // Bounded concurrency so one hung GLB (pre-timeout) doesn't serialize forever
+    const CONC = 6;
+    const runPool = async <T>(
+      items: T[],
+      worker: (item: T) => Promise<void>,
+    ) => {
+      let i = 0;
+      const runners = Array.from({ length: Math.min(CONC, items.length) }, async () => {
+        while (i < items.length) {
+          const idx = i++;
+          const item = items[idx]!;
+          try {
+            await worker(item);
+          } catch (e) {
+            console.warn("[VoxelEngine] scene object spawn failed", e);
+          }
+        }
+      });
+      await Promise.all(runners);
+    };
+    await runPool(props, async (obj) => {
+      if (myToken !== this.authoredToken.id) return;
+      await this.spawnAuthoredProp(obj, myToken);
+      tickProgress(obj.model);
+    });
+    await runPool(npcs, async (obj) => {
+      if (myToken !== this.authoredToken.id) return;
+      await this.spawnAuthoredNpc(obj, myToken);
+      tickProgress(obj.model);
+    });
   }
 
   /* ---------- selection ---------- */
