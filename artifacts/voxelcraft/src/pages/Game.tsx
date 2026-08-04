@@ -145,6 +145,7 @@ export default function Game() {
     flushWorld,
     lastSavedAt,
     logout,
+    login,
     saveGame,
     acceptQuest,
     applyMissionUpdates,
@@ -162,6 +163,7 @@ export default function Game() {
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
+  const autoGuestRef = useRef(false);
 
   /** Active play body — MUST be pushed into VoxelEngine (was never wired). */
   const activePlayCharacter: FleetCharacter = useMemo(() => {
@@ -586,9 +588,16 @@ export default function Game() {
     eng.setMode(next);
   };
 
+  // Fleet deep links (grudox / Open → #/play) often land with no account.
+  // Auto-guest so the world + Explorer body can render — never bounce to
+  // login mid-play (that left character/allies/boss permanently empty).
   useEffect(() => {
-    if (!account) navigate("/");
-  }, [account, navigate]);
+    if (account) return;
+    if (autoGuestRef.current) return;
+    autoGuestRef.current = true;
+    const name = `Explorer_${Math.floor(Math.random() * 9000 + 1000)}`;
+    login(name, true);
+  }, [account, login]);
 
   // Show the selected hotbar item in the player's hand during Play mode; clear
   // it in any other mode. resolveHeldItem is the single source of truth for

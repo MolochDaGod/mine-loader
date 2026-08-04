@@ -4568,7 +4568,7 @@ export class VoxelEngine {
       scale: number,
     ) => {
       const inst = instantiate(def, t);
-      if (!inst.mixer || !inst.actions) return;
+      // Always show a body — clips optional (static pose still visible)
       const ix = Math.max(0, Math.min(CHUNK - 1, Math.round(cx)));
       const iz = Math.max(0, Math.min(CHUNK - 1, Math.round(cz)));
       const y = heights[iz * CHUNK + ix] + 1;
@@ -4578,16 +4578,19 @@ export class VoxelEngine {
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.scale.multiplyScalar(scale);
       inst.holder.rotation.y = rng() * Math.PI * 2;
+      inst.holder.visible = true;
       this.entityGroup!.add(inst.holder);
-      const animator = this.makeGroundedAnimator(
-        inst.holder,
-        inst.mixer,
-        inst.actions,
-      );
-      animator.setBase("Idle");
       const style: AttackStyle = isBoss ? "magic" : "sword";
-      this.humanoids.push({ holder: inst.holder, animator, role, style });
-      this.foeAnim.set(inst.holder, { animator, style });
+      if (inst.mixer && inst.actions) {
+        const animator = this.makeGroundedAnimator(
+          inst.holder,
+          inst.mixer,
+          inst.actions,
+        );
+        animator.setBase("Idle");
+        this.humanoids.push({ holder: inst.holder, animator, role, style });
+        this.foeAnim.set(inst.holder, { animator, style });
+      }
       this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
@@ -4607,7 +4610,6 @@ export class VoxelEngine {
     // (not buildFoes) turns them into friendly combat agents at Play time.
     const spawnAlly = (cx: number, cz: number, loadout: AllyLoadout) => {
       const inst = instantiate(def, t);
-      if (!inst.mixer || !inst.actions) return;
       const ix = Math.max(0, Math.min(CHUNK - 1, Math.round(cx)));
       const iz = Math.max(0, Math.min(CHUNK - 1, Math.round(cz)));
       const y = heights[iz * CHUNK + ix] + 1;
@@ -4618,16 +4620,24 @@ export class VoxelEngine {
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       if (loadout.scale) inst.holder.scale.multiplyScalar(loadout.scale);
       inst.holder.rotation.y = rng() * Math.PI * 2;
+      inst.holder.visible = true;
       this.entityGroup!.add(inst.holder);
-      const animator = this.makeGroundedAnimator(
-        inst.holder,
-        inst.mixer,
-        inst.actions,
-      );
-      animator.setBase("Idle");
       const style: AttackStyle = stats.role === "support" ? "magic" : "sword";
-      this.humanoids.push({ holder: inst.holder, animator, role: "hero", style });
-      this.foeAnim.set(inst.holder, { animator, style });
+      if (inst.mixer && inst.actions) {
+        const animator = this.makeGroundedAnimator(
+          inst.holder,
+          inst.mixer,
+          inst.actions,
+        );
+        animator.setBase("Idle");
+        this.humanoids.push({
+          holder: inst.holder,
+          animator,
+          role: "hero",
+          style,
+        });
+        this.foeAnim.set(inst.holder, { animator, style });
+      }
       this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
@@ -4811,17 +4821,22 @@ export class VoxelEngine {
     },
     seed: number,
   ) {
+    const wasPlay = this.mode === "play";
+    // clearWorldModels wipes entityGroup (player + foes). If we are mid-Play,
+    // re-bootstrap combat bodies after spawn so characters never stay empty.
     this.clearWorldModels();
     // Arena maps are fully hand-authored — skip the procedural village/animal
     // scatter so only the scene's authored villagers + animals appear.
     if (this.scene_?.map?.kind === "arena") {
       await this.spawnArenaCombatants(result, seed);
+      if (wasPlay) void this.bootstrapPlayCombat();
       return;
     }
     // Dungeon maps: hand-authored too — spawn the kit content (chest/altar/torch
     // props + enemy/boss combatants) imperatively, then skip procedural scatter.
     if (this.scene_?.map?.kind === "dungeon") {
       await this.spawnDungeonContent(result, seed);
+      if (wasPlay) void this.bootstrapPlayCombat();
       return;
     }
     const myToken = this.modelsToken.id;
@@ -5461,6 +5476,8 @@ export class VoxelEngine {
       }
 
     this.buildInstancedProps(instQueue, tmpl, defByKey, rng, myToken);
+    // World scatter wiped entityGroup — restore player / foes if Play is live
+    if (wasPlay) void this.bootstrapPlayCombat();
   }
 
   /** Build InstancedMesh batches for the bulk static scatter collected during
@@ -8079,6 +8096,7 @@ export class VoxelEngine {
     let plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
     this.avatarPlan = plan;
     if (!this.entityGroup) return;
+    if (this.mode !== "play") return;
 
     const tryLoad = async (
       p: PlayerAvatarPlan,
@@ -8142,11 +8160,17 @@ export class VoxelEngine {
     if (!loaded) {
       const def = CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
       if (!def) {
-        console.error("[PlayerAvatar] box_hero missing from catalog — no player body");
+        console.error("[PlayerAvatar] box_hero missing from catalog — emergency body");
+        this.ensureEmergencyPlayerBody(identityPlan.displayName);
         return;
       }
       const t = await getTemplate(def);
-      if (!t || this.mode !== "play" || token !== this.playerToken) return;
+      if (!t || this.mode !== "play" || token !== this.playerToken) {
+        if (this.mode === "play" && token === this.playerToken) {
+          this.ensureEmergencyPlayerBody(identityPlan.displayName);
+        }
+        return;
+      }
       loaded = {
         def,
         t,
@@ -8240,6 +8264,40 @@ export class VoxelEngine {
 
     console.info(
       `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId} h=${ground.height.toFixed(2)}m feetErr=${ground.feetError.toFixed(3)}`,
+    );
+  }
+
+  /**
+   * Last-resort visible body when every GLB path fails (CDN/local/template null).
+   * Capsule is not the production hero — only so Play is never empty.
+   */
+  private ensureEmergencyPlayerBody(displayName: string) {
+    if (!this.entityGroup || this.mode !== "play") return;
+    if (this.playerAvatar) {
+      this.playerAvatar.visible = true;
+      return;
+    }
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.35, 1.1, 4, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0x44c9a8,
+        roughness: 0.65,
+        metalness: 0.05,
+      }),
+    );
+    body.position.y = 0.9;
+    body.castShadow = true;
+    g.add(body);
+    g.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
+    g.visible = true;
+    g.name = `player_emergency_${displayName || "explorer"}`;
+    this.entityGroup.add(g);
+    this.playerAvatar = g;
+    this.camView = "third";
+    if (this.heldHolder) this.heldHolder.visible = false;
+    console.warn(
+      "[PlayerAvatar] emergency capsule body (box_hero template failed) — check GLB load",
     );
   }
 
@@ -11435,6 +11493,11 @@ export class VoxelEngine {
     // Selected 4-slot hero or default Explorer — always a wired controller body
     this.ensurePlayIdentity();
     await this.buildPlayerAvatar();
+    if (this.mode === "play" && !this.playerAvatar) {
+      this.ensureEmergencyPlayerBody(
+        this.avatarPlan?.displayName || this.fleetPlayer?.name || "Explorer",
+      );
+    }
     // Default held weapon from style when React hasn't equipped yet
     if (!this.heldKey && this.avatarPlan) {
       const key = defaultHeldForStyle(this.avatarPlan.weaponStyle);
@@ -11442,7 +11505,74 @@ export class VoxelEngine {
     }
     await this.buildFoes();
     this.buildAllies();
+    // If world had zero patrols (template miss), seed a visible boss dummy so
+    // combat is never an empty arena after fleet deep-link.
+    if (
+      this.mode === "play" &&
+      this.foes.length === 0 &&
+      this.patrols.filter((p) => !p.ally).length === 0
+    ) {
+      await this.ensureFallbackBoss();
+    }
     this.emitCombat(true);
+  }
+
+  /** Visible fallback boss when scatter produced no combatants. */
+  private async ensureFallbackBoss() {
+    if (!this.entityGroup || this.mode !== "play") return;
+    const def =
+      CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
+    if (!def) return;
+    const t = await getTemplate(def);
+    if (!t || this.mode !== "play" || !this.entityGroup) return;
+    const inst = instantiate(def, t);
+    const model = inst.holder.children[0];
+    if (model) model.rotation.y += HUMANOID_FACE_YAW;
+    this.tintHumanoid(inst.holder, "boss", ROLE_TINT.boss ?? 0xaa3344);
+    const x = this.playPos.x + 8;
+    const z = this.playPos.z + 6;
+    const y =
+      this.surfaceY(Math.floor(x), Math.floor(z)) + 1;
+    inst.holder.position.set(x, y, z);
+    inst.holder.scale.multiplyScalar(1.6);
+    inst.holder.visible = true;
+    this.entityGroup.add(inst.holder);
+    if (inst.mixer && inst.actions) {
+      const animator = this.makeGroundedAnimator(
+        inst.holder,
+        inst.mixer,
+        inst.actions,
+      );
+      animator.setBase("Idle");
+      this.humanoids.push({
+        holder: inst.holder,
+        animator,
+        role: "boss",
+        style: "magic",
+      });
+      this.foeAnim.set(inst.holder, { animator, style: "magic" });
+    }
+    this.attachStyleWeapon(inst.holder, "magic");
+    this.patrols.push({
+      holder: inst.holder,
+      homeX: x,
+      homeZ: z,
+      roam: 5,
+      speed: 1.5,
+      dir: 0,
+      timer: 2,
+      isBoss: true,
+      bossName: "Arena Warden",
+      baseScale: inst.holder.scale.x,
+    });
+    // Rebuild foes list so combat AI sees the warden
+    this.foes = [];
+    for (const p of this.patrols.filter((p) => !p.ally)) {
+      this.foes.push(
+        this.makeFoe(p.holder, false, !!p.isBoss, p.bossName ?? "Enemy", p.fixedY),
+      );
+    }
+    console.info("[PlayCombat] seeded fallback Arena Warden (no patrols)");
   }
 
   private async buildFoes() {
