@@ -185,22 +185,41 @@ export function computePlacementScale(
   return Math.min(32, Math.max(0.01, scale));
 }
 
+/**
+ * THREE.Loader always concatenates `path + url`. Never pass an absolute
+ * https:// URL while path is non-empty — that produced:
+ *   /assets/stations/https://assets.grudge-studio.com/models/grudge6/human.glb
+ * Always load full URLs with path cleared; set resourcePath only for relatives.
+ */
 async function loadGltfWithFallback(
   localDir: string,
   file: string,
   cdnUrl: string | null,
 ): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }> {
   const loader = getGltfLoader();
-  // Prefer local SPA assets; CDN is fallback for shells/landmarks with cdnKey.
-  // Epoch query busts stale browser cache after world-fleet redeploy.
-  const localFile = withAssetCacheBust(file);
+  const dir = localDir.endsWith("/") ? localDir : `${localDir}/`;
+  const localUrl = withAssetCacheBust(`${dir}${file}`);
+
+  const loadAbs = async (url: string, resourceDir: string) => {
+    loader.setPath("");
+    loader.setResourcePath(resourceDir);
+    try {
+      return await loader.loadAsync(url);
+    } finally {
+      loader.setPath("");
+      loader.setResourcePath("");
+    }
+  };
+
   try {
-    loader.setPath(localDir);
-    const gltf = await loader.loadAsync(localFile);
+    // Full local URL — do not use setPath(localDir) + relative file
+    const gltf = await loadAbs(localUrl, dir);
     return { scene: gltf.scene, animations: gltf.animations ?? [] };
   } catch (localErr) {
     if (!cdnUrl) throw localErr;
-    const gltf = await loader.loadAsync(withAssetCacheBust(cdnUrl));
+    const abs = withAssetCacheBust(cdnUrl);
+    const cdnDir = abs.replace(/[^/]+(?:\?.*)?$/, "");
+    const gltf = await loadAbs(abs, cdnDir || CDN_ASSET_BASE.replace(/\/?$/, "/"));
     return { scene: gltf.scene, animations: gltf.animations ?? [] };
   }
 }

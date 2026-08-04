@@ -8,7 +8,8 @@ import { ASSET_BASE } from "./modelLibrary";
 import { getGltfLoader } from "./renderPipeline";
 import { SEEKER_MESH_SCALE } from "./gunCombat";
 
-export const PROJECTILE_BOMB_LOCAL = `${ASSET_BASE}/models/projectilebomb.glb`;
+// ASSET_BASE already ends with /assets/ — never join with a leading slash
+export const PROJECTILE_BOMB_LOCAL = `${ASSET_BASE.replace(/\/?$/, "/")}models/projectilebomb.glb`;
 export const PROJECTILE_BOMB_CDN =
   "https://assets.grudge-studio.com/models/vfx/projectilebomb.glb";
 
@@ -29,6 +30,9 @@ function disposeObject(root: THREE.Object3D) {
 
 async function loadOnce(url: string): Promise<THREE.Object3D | null> {
   const loader = getGltfLoader();
+  // Shared loader may retain path from a prior relative load — clear it
+  loader.setPath("");
+  loader.setResourcePath("");
   try {
     const gltf = await loader.loadAsync(url);
     const root = gltf.scene || gltf.scenes?.[0];
