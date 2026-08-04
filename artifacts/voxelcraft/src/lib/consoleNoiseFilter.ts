@@ -84,18 +84,18 @@ export async function probeFleetConnections(): Promise<void> {
     }
   }
 
+  // Never hit /api/me here. Unauthenticated 401 is expected and Chrome always
+  // paints it red in Network — that is NOT a login failure. Session is proven
+  // only after Grudge ID returns sso_token (useGame handoff).
   await Promise.all([
     hit("Realms health", "/api/healthz"),
     hit("Codex SSOT", "/api/ssot"),
     hit("Blocks catalog", "/api/blocks?limit=1"),
-    hit("Session (optional)", "/api/me", true),
   ]);
 
   const failed = checks.filter((c) => !c.ok);
   if (failed.length === 0) {
-    console.info(
-      `${tag} fleet connections OK — healthz, ssot, blocks, auth gate`,
-    );
+    console.info(`${tag} fleet connections OK — healthz, ssot, blocks`);
   } else {
     console.error(
       `${tag} fleet connection failures (not wallet extension):`,
@@ -103,8 +103,9 @@ export async function probeFleetConnections(): Promise<void> {
     );
   }
 
-  // Help players who only paste inpage.js noise
+  // Help players who only paste extension / pre-login noise
   console.info(
-    `${tag} Note: "Channel secret not available yet" / inpage.js is a browser wallet extension, not Mine-Loader. Disable Phantom/MetaMask/etc. to silence it.`,
+    `${tag} Note: red /api/me without a login is normal (auth required). ` +
+      `"Channel secret" / inpage.js / ethereum redefine = browser wallet extension, not Mine-Loader.`,
   );
 }

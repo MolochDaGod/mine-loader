@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
-import { joinLobbyWorld, getMe } from "@workspace/api-client-react";
+import { joinLobbyWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import {
   consumeRedirectHandoff,
@@ -49,8 +49,13 @@ export default function Join() {
   const completeSignIn = (session: GrudgeSession) => {
     loginWithGrudge(session);
     if (session.sessionToken) {
-      void getMe({
-        headers: { Authorization: `Bearer ${session.sessionToken}` },
+      // Optional Realms player upsert — never block join on 401
+      void fetch("/api/me", {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${session.sessionToken}`,
+        },
+        credentials: "include",
       }).catch(() => {});
       void doJoin(session.sessionToken);
     }

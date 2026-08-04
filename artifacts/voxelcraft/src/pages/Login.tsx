@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { getMe, getSharedWorld } from "@workspace/api-client-react";
+import { getSharedWorld } from "@workspace/api-client-react";
 import { useGame } from "@/hooks/useGame";
 import { parseWorldFile, type WorldFile } from "@/lib/worldShare";
 import {
@@ -62,20 +62,27 @@ export default function Login() {
     };
   }, []);
 
-  // Provision Realms /api/me (Mine-Loader Postgres player row). Best effort —
-  // a 401/5xx here must NEVER block login (Grudge ID already succeeded).
+  // Provision Realms player row (Mine-Loader Postgres). Best effort only —
+  // never blocks lobby after Grudge ID. Use raw fetch so 401 does not surface
+  // as an unhandled rejection that looks like "login broken".
   const provisionPlayer = async (session: GrudgeSession) => {
     if (!session.sessionToken) return;
     try {
-      await getMe({
-        headers: { Authorization: `Bearer ${session.sessionToken}` },
+      const r = await fetch("/api/me", {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${session.sessionToken}`,
+        },
+        credentials: "include",
+        signal: AbortSignal.timeout(8000),
       });
-    } catch (err) {
-      // Expected until Realms API accepts the Bearer; solo + Builder still work.
-      console.info(
-        "[Login] Realms /api/me not ready yet (non-blocking)",
-        err instanceof Error ? err.message : err,
-      );
+      if (!r.ok) {
+        // Multiplayer lobby list needs this later; solo play does not.
+        return;
+      }
+    } catch {
+      /* offline / Realms API cold — ignore */
     }
   };
 
