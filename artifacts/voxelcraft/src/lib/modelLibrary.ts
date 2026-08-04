@@ -186,42 +186,71 @@ export function computePlacementScale(
 }
 
 /**
+ * Serialize all shared-GLTFLoader work. Concurrent setPath/loadAsync on one
+ * singleton is what produced:
+ *   /assets/stations/https:/assets.grudge-studio.com/models/grudge6/human.glb
+ */
+let _gltfLoadChain: Promise<unknown> = Promise.resolve();
+
+function enqueueGltfLoad<T>(fn: () => Promise<T>): Promise<T> {
+  const run = _gltfLoadChain.then(fn, fn);
+  // Keep chain alive even when a load fails
+  _gltfLoadChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
  * THREE.Loader always concatenates `path + url`. Never pass an absolute
- * https:// URL while path is non-empty — that produced:
- *   /assets/stations/https://assets.grudge-studio.com/models/grudge6/human.glb
- * Always load full URLs with path cleared; set resourcePath only for relatives.
+ * https:// URL while path is non-empty. Prefer CDN when catalog has cdnKey
+ * (grudge6 / fleet shells are not in the SPA /assets tree).
  */
 async function loadGltfWithFallback(
   localDir: string,
   file: string,
   cdnUrl: string | null,
 ): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }> {
-  const loader = getGltfLoader();
-  const dir = localDir.endsWith("/") ? localDir : `${localDir}/`;
-  const localUrl = withAssetCacheBust(`${dir}${file}`);
+  return enqueueGltfLoad(async () => {
+    const loader = getGltfLoader();
+    const dir = localDir.endsWith("/") ? localDir : `${localDir}/`;
+    const localUrl = withAssetCacheBust(`${dir}${file}`);
 
-  const loadAbs = async (url: string, resourceDir: string) => {
-    loader.setPath("");
-    loader.setResourcePath(resourceDir);
-    try {
-      return await loader.loadAsync(url);
-    } finally {
+    const loadAbs = async (url: string) => {
+      // Absolute URL only — path must stay empty (getGltfLoader already clears)
       loader.setPath("");
       loader.setResourcePath("");
-    }
-  };
+      return loader.loadAsync(url);
+    };
 
-  try {
-    // Full local URL — do not use setPath(localDir) + relative file
-    const gltf = await loadAbs(localUrl, dir);
-    return { scene: gltf.scene, animations: gltf.animations ?? [] };
-  } catch (localErr) {
-    if (!cdnUrl) throw localErr;
-    const abs = withAssetCacheBust(cdnUrl);
-    const cdnDir = abs.replace(/[^/]+(?:\?.*)?$/, "");
-    const gltf = await loadAbs(abs, cdnDir || CDN_ASSET_BASE.replace(/\/?$/, "/"));
-    return { scene: gltf.scene, animations: gltf.animations ?? [] };
-  }
+    // Prefer CDN first when we have a catalog CDN key — avoids guaranteed
+    // local 404 storms for grudge6 / world-fleet / nature packs.
+    if (cdnUrl) {
+      const abs = withAssetCacheBust(cdnUrl);
+      try {
+        const gltf = await loadAbs(abs);
+        return { scene: gltf.scene, animations: gltf.animations ?? [] };
+      } catch (cdnErr) {
+        // Fall through to local SPA copy if CDN fails
+        console.warn(
+          `[modelLibrary] CDN miss, try local: ${abs}`,
+          (cdnErr as Error)?.message || cdnErr,
+        );
+      }
+    }
+
+    try {
+      const gltf = await loadAbs(localUrl);
+      return { scene: gltf.scene, animations: gltf.animations ?? [] };
+    } catch (localErr) {
+      if (!cdnUrl) throw localErr;
+      // Last attempt: CDN again (in case first was flaky)
+      const abs = withAssetCacheBust(cdnUrl);
+      const gltf = await loadAbs(abs);
+      return { scene: gltf.scene, animations: gltf.animations ?? [] };
+    }
+  });
 }
 
 async function loadRaw(

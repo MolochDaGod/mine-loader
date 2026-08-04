@@ -28,9 +28,37 @@ let _gltf: GLTFLoader | null = null;
 let _draco: DRACOLoader | null = null;
 let _tex: THREE.TextureLoader | null = null;
 
+/**
+ * Repair mangled URLs from THREE.Loader path+url races:
+ *   /assets/stations/https://assets.grudge-studio.com/models/...
+ *   /assets/stations/https:/assets.grudge-studio.com/models/...
+ *   /assets/tools/https:/assets.grudge-studio.com/...
+ */
+export function repairAssetUrl(url: string): string {
+  if (!url) return url;
+  // Already a clean absolute CDN/http URL
+  if (/^https?:\/\/assets\.grudge-studio\.com\//i.test(url)) return url;
+  if (/^https?:\/\//i.test(url) && !url.includes("/assets/") ) return url;
+
+  // path-prefixed absolute CDN (single or double slash after protocol)
+  const mangled = url.match(
+    /(?:^|\/)assets\/[^?]*?(https?:\/{0,2})((?:assets\.grudge-studio\.com|\w[\w.-]+)\/.+)$/i,
+  );
+  if (mangled) {
+    const hostAndPath = mangled[2]!.replace(/^\/+/, "");
+    const fixed = `https://${hostAndPath}`;
+    if (fixed !== url) {
+      console.info("[renderPipeline] repaired mangled asset URL →", fixed);
+    }
+    return fixed;
+  }
+  return url;
+}
+
 export function getLoadingManager(): THREE.LoadingManager {
   if (!_manager) {
     _manager = new THREE.LoadingManager();
+    _manager.setURLModifier((url) => repairAssetUrl(url));
     _manager.onError = (url) => {
       console.warn("[renderPipeline] load failed:", url);
     };
@@ -41,20 +69,26 @@ export function getLoadingManager(): THREE.LoadingManager {
 /**
  * Singleton GLTFLoader with Meshopt always on and Draco on demand.
  * Callers should not construct their own loaders — share this for cache + decode workers.
+ * Always clear path/resourcePath on borrow — concurrent setPath races caused
+ * /assets/dir/https://cdn... 404s under multi-prop scene load.
  */
 export function getGltfLoader(): GLTFLoader {
-  if (_gltf) return _gltf;
-  const loader = new GLTFLoader(getLoadingManager());
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  if (!_draco) {
-    _draco = new DRACOLoader(getLoadingManager());
-    _draco.setDecoderPath(DRACO_DECODER_PATH);
-    // Prefer WASM; falls back to JS if wasm fails.
-    _draco.preload();
+  if (!_gltf) {
+    const loader = new GLTFLoader(getLoadingManager());
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    if (!_draco) {
+      _draco = new DRACOLoader(getLoadingManager());
+      _draco.setDecoderPath(DRACO_DECODER_PATH);
+      // Prefer WASM; falls back to JS if wasm fails.
+      _draco.preload();
+    }
+    loader.setDRACOLoader(_draco);
+    _gltf = loader;
   }
-  loader.setDRACOLoader(_draco);
-  _gltf = loader;
-  return loader;
+  // Every borrow: force clean path so concurrent loads cannot stick stations/tools/
+  _gltf.setPath("");
+  _gltf.setResourcePath("");
+  return _gltf;
 }
 
 export function getTextureLoader(): THREE.TextureLoader {
