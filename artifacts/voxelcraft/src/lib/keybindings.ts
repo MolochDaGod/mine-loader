@@ -1,10 +1,9 @@
 /* =====================================================
    PLAY-MODE KEYBINDINGS — canonical Grudge combat map
-   SSOT intent matches shared/definitions/canonicalCombatControls
-   (GrudgeBuilder) + Voxel Realms play mode.
+   SSOT: DEFAULT_BINDINGS below. HelpOverlay + Settings must match this.
 
    Hold Q = harvest/combat radial · Tap Q = weapon/tool swap
-   E block · C parry · F class · R ultimate · 1–5 skills
+   E interact · T block · C parry · F class · R ultimate · 1–5 skills
    AA/DD dodge · X roll · RMB focus · Tab soft-lock
    UI (not engine binds): I = Main Panel · O = Settings · V = camera
 ===================================================== */
@@ -288,7 +287,7 @@ export function canonicalPlayHelpLines(): string[] {
   return [
     "Hold Q = Combat/Harvest · Tap Q = weapon/tool swap",
     "1 standard · 2 combo/CC · 3 move · 4–5 weapon unique",
-    "F class · R ultimate · E block · C parry · Z sheath",
+    "F class · R ultimate · T block · C parry · E interact · Z sheath",
     "AA/DD dodge · X roll (XA/XD side) · RMB focus aim",
     "Tab soft-lock · Ctrl+Tab prev · Shift+Tab allies",
     "T interact · Air+Space wall grab · X release climb",

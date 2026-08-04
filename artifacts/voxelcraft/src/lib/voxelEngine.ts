@@ -452,7 +452,7 @@ export interface CombatState {
   gunCharge: number;
   /** Held weapon is the seeker bomb gun. */
   gun: boolean;
-  /** Hold-E block active */
+  /** Hold-T block active (bindings.block; E is interact) */
   blocking: boolean;
   /** Z sheath — weapons hidden */
   sheathed: boolean;
@@ -2059,7 +2059,7 @@ export class VoxelEngine {
   private focusStrafe = false;
   private rmbDownAt = 0;
   private rmbMoved = false;
-  /** Canonical combat: hold-E block, Z sheath, Q hold/tap mode */
+  /** Canonical combat: hold-T block, E interact, Z sheath, Q hold/tap mode */
   private playBlocking = false;
   private weaponsSheathed = false;
   private qDownAt = 0;

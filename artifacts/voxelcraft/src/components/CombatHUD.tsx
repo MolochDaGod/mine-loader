@@ -201,7 +201,7 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
         </div>
       )}
 
-      {/* readiness pips — canonical: E block · C parry · AA/DD dodge · X roll */}
+      {/* readiness pips — canonical: T block · C parry · AA/DD dodge · X roll */}
       <div className="pointer-events-none absolute bottom-[9.5rem] left-1/2 z-20 w-full max-w-xl -translate-x-1/2 px-4">
         <div className="mt-1 flex flex-wrap items-center justify-center gap-2 font-mono text-[10px] font-bold text-white/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
           <span
@@ -221,7 +221,7 @@ export function CombatHUD({ combat }: { combat: CombatState | null }) {
                 : "bg-black/40 text-white/40"
             }`}
           >
-            {combat.blocking ? "E BLOCKING" : "E Block"}
+            {combat.blocking ? "T BLOCKING" : "T Block"}
           </span>
           <span
             className={`rounded px-1.5 py-0.5 ${
