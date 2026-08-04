@@ -355,15 +355,32 @@ export function consumeAuthReturn(fallback = "/lobby"): string {
 // ---------------------------------------------------------------------------
 
 /**
+ * Auth return host allowlisted by Grudge ID.
+ * mine-loader.vercel.app often fails SSO return — prefer mineloader.grudge-studio.com.
+ */
+export function preferredAuthOrigin(): string {
+  if (typeof window === "undefined") {
+    return "https://mineloader.grudge-studio.com";
+  }
+  const h = window.location.hostname.toLowerCase();
+  if (
+    h === "mine-loader.vercel.app" ||
+    h.endsWith(".vercel.app") ||
+    h === "localhost" ||
+    h === "127.0.0.1"
+  ) {
+    return "https://mineloader.grudge-studio.com";
+  }
+  return window.location.origin;
+}
+
+/**
  * Canonical Grudge ID login URL.
  * Always /login — sso-check is 404 on id-gateway.
  * Dual-writes every return alias the gateway / auth-page accept.
  */
 export function buildGrudgeLoginUrl(returnTo?: string): string {
-  const origin =
-    typeof window !== "undefined"
-      ? window.location.origin
-      : "https://mineloader.grudge-studio.com";
+  const origin = preferredAuthOrigin();
   // Origin-only return so ID can append ?sso_token= without breaking hash routes
   const redirect = returnTo || `${origin}/`;
   const q = new URLSearchParams({
@@ -385,7 +402,9 @@ export function redirectToGrudge(returnTo?: string): void {
   } catch {
     stashAuthReturn();
   }
-  window.location.assign(buildGrudgeLoginUrl(returnTo));
+  const dest =
+    returnTo || `${preferredAuthOrigin()}/`;
+  window.location.assign(buildGrudgeLoginUrl(dest));
 }
 
 // ---------------------------------------------------------------------------
@@ -711,7 +730,7 @@ async function completeHandoff(
  * full redirect handoff instead of postMessage.
  */
 export function signInWithGrudge(): Promise<GrudgeSession> {
-  redirectToGrudge(`${window.location.origin}/`);
+  redirectToGrudge(`${preferredAuthOrigin()}/`);
   return Promise.reject(
     new GrudgeAuthError("Redirecting to Grudge ID…", "popup_blocked"),
   );

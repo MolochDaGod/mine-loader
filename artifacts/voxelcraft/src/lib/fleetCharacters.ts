@@ -34,6 +34,8 @@ import {
 import { getStoredBaseId } from "./playHandoff";
 
 const REALMS_NS = "realms";
+/** Stable guest id — keep in sync with playerAvatarResolve.GUEST_EXPLORER_ID */
+const GUEST_EXPLORER_ID = "guest_explorer";
 /** Cache key versioned with era so warlords-era rows never pollute Realms. */
 const ROSTER_CACHE_KEY = `grudge_realms_fleet_roster_${VOXEL_ERA}_v3`;
 
@@ -347,17 +349,33 @@ export function rosterEmptyHint(
   return "No Voxel heroes yet. Create at Character Studio with era=voxel, then refresh.";
 }
 
-/** Resolve selection for Realms: URL/storage → first **voxel** roster hero. */
+/**
+ * Resolve selection for Realms: URL/storage → first **voxel** roster hero.
+ * Never returns null — empty roster / guest → Explorer (box_hero body).
+ */
 export function pickActiveCharacter(
   roster: FleetCharacter[],
   preferredId?: string | null,
-): FleetCharacter | null {
-  if (!roster.length) return null;
+  guestName?: string | null,
+): FleetCharacter {
+  const explorer = (): FleetCharacter => ({
+    id: GUEST_EXPLORER_ID,
+    name: guestName || "Explorer",
+    raceId: "explorer",
+    classId: "explorer",
+    level: 1,
+    config: {
+      avatarKey: "box_hero",
+      pipeline: "box_hero",
+      guest: true,
+    },
+  });
+  if (!roster.length) return explorer();
   const want =
     preferredId ||
     getSelectedCharacterId() ||
     getSelectedCharacterIdForEra("voxel");
-  if (want) {
+  if (want && want !== GUEST_EXPLORER_ID) {
     const hit = roster.find((c) => c.id === want);
     if (hit) {
       setSelectedCharacterId(hit.id);
@@ -365,9 +383,10 @@ export function pickActiveCharacter(
       return hit;
     }
   }
-  setSelectedCharacterId(roster[0].id);
-  setSelectedCharacterIdForEra("voxel", roster[0].id);
-  return roster[0];
+  if (want === GUEST_EXPLORER_ID) return explorer();
+  setSelectedCharacterId(roster[0]!.id);
+  setSelectedCharacterIdForEra("voxel", roster[0]!.id);
+  return roster[0]!;
 }
 
 /** baseId for voxel body resolve (explorer default on Realms maps). */

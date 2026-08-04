@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
+import {
+  pickActiveCharacter,
+  type FleetCharacter,
+} from "@/lib/fleetCharacters";
+import { guestExplorerCharacter } from "@/lib/playerAvatarResolve";
 import { HUD } from "@/components/HUD";
 import { PlayHotbar } from "@/components/PlayHotbar";
 import { InventoryPanel } from "@/components/InventoryPanel";
@@ -153,9 +158,22 @@ export default function Game() {
     cosmetics,
     takeContainerLoot,
     currentWorld,
+    fleetCharacters,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
+
+  /** Active play body — MUST be pushed into VoxelEngine (was never wired). */
+  const activePlayCharacter: FleetCharacter = useMemo(() => {
+    if (!account || account.guest || !account.sessionToken) {
+      return guestExplorerCharacter(account?.username || player.name || "Explorer");
+    }
+    return pickActiveCharacter(
+      fleetCharacters,
+      account.characterId,
+      account.username || player.name,
+    );
+  }, [account, fleetCharacters, player.name]);
   const [tab, setTab] = useState<Tab>("world");
   const [panelOpen, setPanelOpen] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -749,6 +767,15 @@ export default function Game() {
     if (chatDisabled && tab === "chat") setTab("world");
   }, [chatDisabled, tab]);
 
+  // Bind account hero (or Explorer) into the 3D engine — without this, play
+  // never receives a fleet body and looks “empty” even when guest works.
+  useEffect(() => {
+    if (loading) return;
+    const eng = canvasRef.current?.engine;
+    if (!eng) return;
+    eng.setFleetPlayer(activePlayCharacter);
+  }, [loading, activePlayCharacter, mode]);
+
   return (
     <div className="relative h-screen w-full overflow-hidden bg-black">
       <VoxelCanvas
@@ -762,6 +789,10 @@ export default function Game() {
         onProgress={(pct, msg) => setProgress({ pct, msg })}
         onReady={() => {
           setLoading(false);
+          // Bind body as soon as engine is ready (Play can start next frame)
+          requestAnimationFrame(() => {
+            canvasRef.current?.engine?.setFleetPlayer(activePlayCharacter);
+          });
           // Auto-join the world chosen in the lobby (public or a private/friend
           // world) once the local engine is ready — the server welcome then
           // adopts the authoritative world on top. Guests have no currentWorld.
@@ -779,6 +810,7 @@ export default function Game() {
             autoPlayApplied.current = true;
             // Defer one frame so canvas handle + generate settle.
             requestAnimationFrame(() => {
+              canvasRef.current?.engine?.setFleetPlayer(activePlayCharacter);
               switchMode("play");
               showToast(modeBanner(playHandoff));
             });

@@ -9525,15 +9525,15 @@ export class VoxelEngine {
     this.camDistCur = this.camDist;
     if (this.heldHolder) this.heldHolder.visible = this.camView === "first";
     void loadProjectileBombTemplate();
+    // Always have a playable body identity before combat bootstrap
+    this.ensurePlayIdentity();
     void this.bootstrapPlayCombat();
     // Danger Room: MM combat + optional god-aspect / Namma bosses from URL
     this.setupDangerRoomPlay();
-    // Prefer third-person for danger-room / boss tests (readable telegraphs)
-    if (this.dangerRoomEnabled && this.camView !== "third") {
-      this.camView = "third";
-      if (this.heldHolder) this.heldHolder.visible = false;
-      if (this.playerAvatar) this.playerAvatar.visible = true;
-    }
+    // Default third-person so the player body is visible (V toggles FPS)
+    this.camView = "third";
+    if (this.heldHolder) this.heldHolder.visible = false;
+    if (this.playerAvatar) this.playerAvatar.visible = true;
     // entering Play is a user gesture — create/resume the audio context now so
     // the first trap/hit SFX can actually sound (autoplay policy).
     this.ensureAudio();
