@@ -9,6 +9,11 @@
  */
 
 import { findModelDef, TOOLS, WEAPONS } from "@workspace/asset-catalog";
+import {
+  VOXEL_MIGRATED_PREFABS,
+  isWarlordsClassWeaponType,
+  type VoxelMigratedPrefab,
+} from "@workspace/arsenal";
 import { BLOCK_CATALOG } from "../blockCatalogData";
 import { blockMeta } from "../blockCatalogMeta";
 import { ITEM_CATALOG, type CatalogItem } from "../itemCatalogData";
@@ -395,6 +400,10 @@ function registerRecipes() {
                   : "tool";
     const model =
       o.model ?? resolveModelKey(o.id) ?? null;
+    const iconPath =
+      o.iconUrl && o.iconUrl.startsWith("/assets/")
+        ? o.iconUrl.replace(/^\/assets\//, "")
+        : o.iconUrl?.replace(/^\//, "");
     register({
       id: o.id,
       family,
@@ -402,6 +411,7 @@ function registerRecipes() {
       emoji: o.emoji,
       kind: o.kind,
       tier: o.tier,
+      iconPath: iconPath || undefined,
       model: model && findModelDef(model) ? model : model,
       inventoriable: true,
       creatable: true,
@@ -425,6 +435,59 @@ function registerRecipes() {
       },
       trap: o.trap,
       tags: ["recipe", r.category, r.id],
+    });
+  }
+}
+
+/**
+ * Warlords → voxel migrated prefabs (codex + equip + craft + drops).
+ * Explicit register so Codex/Defs list them even if recipe merge order changes.
+ * HARD LOCK: skips any entry that looks like a Warlords class kit.
+ */
+function registerWarlordsMigratedPrefabs() {
+  for (const p of VOXEL_MIGRATED_PREFABS as VoxelMigratedPrefab[]) {
+    if (isWarlordsClassWeaponType(p.warlordsFamily)) {
+      console.error(
+        `[content] refused class kit ${p.warlordsFamily} on voxel codex: ${p.id}`,
+      );
+      continue;
+    }
+    if (
+      /grimoire|ranger.?log|battle.?dual/i.test(p.id) ||
+      /grimoire|ranger.?log|battle.?dual/i.test(p.name)
+    ) {
+      console.error(`[content] refused class-kit name on voxel codex: ${p.id}`);
+      continue;
+    }
+    const modelOk = findModelDef(p.model) ? p.model : null;
+    register({
+      id: p.id,
+      family: "weapon",
+      name: p.name,
+      emoji: p.emoji,
+      iconPath: p.iconPath,
+      pack: "warlords-migrate",
+      slug: p.id,
+      kind: "weapon",
+      tier: "iron",
+      use: p.blurb,
+      model: modelOk,
+      inventoriable: true,
+      creatable: true,
+      combat: {
+        damage: p.damage,
+        ranged: p.ranged,
+        ammo: p.ammo,
+        magic: p.magic,
+        harvestFamily: harvestFromName(p.id),
+      },
+      tags: [
+        "warlords-migrate",
+        "codex-weapon",
+        "forged",
+        p.warlordsFamily.toLowerCase(),
+        "grudox-ready",
+      ],
     });
   }
 }
@@ -472,6 +535,8 @@ export function buildContentRegistry(force = false): void {
   registerTerrainPlaceables();
   registerMaterialsAmmoCosmetics();
   registerRecipes();
+  // Explicit Warlords→voxel weapons (meshes + icons + tags) into Codex/Defs
+  registerWarlordsMigratedPrefabs();
   registerCodexBlocks();
   registerItemCatalogPromotions();
   registerOrphanModels();
@@ -518,6 +583,13 @@ export function createInventoryItem(
   const def = getContent(id);
   if (!def || !def.inventoriable) return null;
   const model = def.model ?? resolveModelKey(def.id, def.slug) ?? undefined;
+  const iconUrl = def.iconPath
+    ? def.iconPath.startsWith("http") || def.iconPath.startsWith("/")
+      ? def.iconPath.startsWith("/")
+        ? def.iconPath
+        : `/assets/${def.iconPath}`
+      : `/assets/${def.iconPath}`
+    : undefined;
   const item: InventoryItem = {
     id: def.id,
     name: def.name,
@@ -526,6 +598,7 @@ export function createInventoryItem(
     kind: def.kind,
     tier: def.tier ?? def.equip?.tier,
     model: model ?? undefined,
+    iconUrl,
     damage: def.combat?.damage,
     ranged: def.combat?.ranged,
     ammo: def.combat?.ammo,

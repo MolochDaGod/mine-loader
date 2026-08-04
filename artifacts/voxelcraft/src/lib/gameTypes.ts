@@ -49,6 +49,8 @@ export interface InventoryItem {
   /** modelLibrary key (TOOLS) for a 3D icon + held view-model; falls back to
    *  the emoji when absent or when WebGL is unavailable */
   model?: string;
+  /** Optional 2D icon URL (image of the asset / pack PNG). Prefer over emoji. */
+  iconUrl?: string;
   /** ranged weapon (bow/crossbow): drives the precise crosshair, fires
    *  projectiles on left-click, and consumes ammo instead of swinging melee */
   ranged?: boolean;

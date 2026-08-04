@@ -10100,8 +10100,16 @@ export class VoxelEngine {
 
   /** React sets Harvest / Combat HUD mode so RMB routing stays correct. */
   setPlayHudMode(mode: "harvest" | "combat") {
+    if (mode !== "harvest" && mode !== "combat") return;
     this.playHudMode = mode;
     if (mode === "combat") this.onInteractMenu?.(null);
+    // Keep React HUD + combat snapshot in lockstep (Hold-Q radial / mode chips)
+    this.onPlayHudModeChange?.(mode);
+    try {
+      this.emitCombat(true);
+    } catch {
+      /* combat listeners optional during boot */
+    }
   }
 
   /**

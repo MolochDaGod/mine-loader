@@ -502,10 +502,19 @@ const COMMON_LOOT: LootDef[] = [
 
 // Rarer, higher-value loot reserved for dungeon chests (premium tools + the
 // scarce materials needed for top-tier weapons, armor, and bombs).
+// Warlords→voxel migrated prefabs (non-class) drop here with real model attach.
+// NEVER include WAND / GRIMOIRE / RANGER_LOG / BATTLE_DUAL (Warlords class kits).
 const DUNGEON_LOOT: LootDef[] = [
   { id: "sword_gold", name: "Golden Sword", emoji: "🗡️", min: 1, max: 1, model: "sword_gold" },
   { id: "pickaxe_gold", name: "Golden Pickaxe", emoji: "⛏️", min: 1, max: 1, model: "pickaxe_gold" },
   { id: "axe_gold", name: "Golden Axe", emoji: "🪓", min: 1, max: 1, model: "axe_gold" },
+  // Migrated MagicaVoxel / forged arsenal (attach + craft + combat)
+  { id: "knight_sword", name: "Knight's Longsword", emoji: "🗡️", min: 1, max: 1, model: "knight_sword" },
+  { id: "battle_axe", name: "Twin-Bit Axe", emoji: "🪓", min: 1, max: 1, model: "battle_axe" },
+  { id: "rondel_dagger", name: "Rondel Dagger", emoji: "🔪", min: 1, max: 1, model: "rondel_dagger" },
+  { id: "war_maul", name: "War Maul", emoji: "🔨", min: 1, max: 1, model: "war_maul" },
+  { id: "longbow", name: "Hunter's Longbow", emoji: "🏹", min: 1, max: 1, model: "longbow" },
+  { id: "runed_staff", name: "Runed Staff", emoji: "🪄", min: 1, max: 1, model: "runed_staff" },
   { id: "diamond", name: "Diamond", emoji: "💎", min: 1, max: 3 },
   { id: "gold_ingot", name: "Gold Ingot", emoji: "🥇", min: 2, max: 5 },
   { id: "gunpowder", name: "Gunpowder", emoji: "💥", min: 2, max: 6 },

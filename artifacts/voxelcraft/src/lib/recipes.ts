@@ -178,7 +178,11 @@ function weaponRecipes(): Recipe[] {
 /* ---------- FORGED (premium RPG weapons) ----------
    Hand-authored, high-end weapons crafted at the blacksmith's forge. Each maps
    to a baked OBJ held model (modelLibrary WEAPONS) sharing one voxel palette.
-   The longbow is ranged (fires bolts like the crossbow). */
+   The longbow is ranged (fires arrows).
+
+   SSOT migration: @workspace/arsenal warlordsVoxelMigration.ts
+   HARD LOCK: never add WAND / GRIMOIRE / RANGER_LOG / BATTLE_DUAL here —
+   those are Warlords-era class kits only (client.grudge-studio.com/arsenal). */
 
 interface ForgedDef {
   /** matches the modelLibrary WEAPONS key + the inventory item id/model */
@@ -291,6 +295,23 @@ const FORGED_DEFS: ForgedDef[] = [
 ];
 
 function forgedRecipes(): Recipe[] {
+  // Icon images live under public/assets/item-icons (asset-derived / pack art).
+  const iconFor = (id: string): string | undefined => {
+    const map: Record<string, string> = {
+      knight_sword: "/assets/item-icons/fantasy-common/sword.png",
+      saber: "/assets/item-icons/fantasy-common/sword.png",
+      scimitar: "/assets/item-icons/fantasy-rare/stoneblade-sword.png",
+      falchion: "/assets/item-icons/fantasy-common/sword.png",
+      battle_axe: "/assets/item-icons/fantasy-common/sword.png",
+      flail: "/assets/item-icons/fantasy-common/sword.png",
+      war_maul: "/assets/item-icons/fantasy-common/sword.png",
+      rondel_dagger: "/assets/item-icons/fantasy-common/sword.png",
+      longbow: "/assets/item-icons/projectiles-fx/arrow.png",
+      runed_staff: "/assets/item-icons/fantasy-common/sword.png",
+      wizard_staff: "/assets/item-icons/fantasy-common/sword.png",
+    };
+    return map[id];
+  };
   return FORGED_DEFS.map((d) => ({
     id: `forge_${d.id}`,
     category: "forged" as const,
@@ -302,6 +323,7 @@ function forgedRecipes(): Recipe[] {
       kind: "weapon" as const,
       damage: d.damage,
       model: d.id,
+      ...(iconFor(d.id) ? { iconUrl: iconFor(d.id) } : {}),
       ...(d.ranged ? { ranged: true } : {}),
       ...(d.ammo ? { ammo: d.ammo } : {}),
       ...(d.magic ? { magic: true } : {}),

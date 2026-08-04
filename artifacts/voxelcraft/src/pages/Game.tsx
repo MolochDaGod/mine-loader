@@ -7,8 +7,6 @@ import {
   type FleetCharacter,
 } from "@/lib/fleetCharacters";
 import { guestExplorerCharacter } from "@/lib/playerAvatarResolve";
-import { HUD } from "@/components/HUD";
-import { PlayHotbar } from "@/components/PlayHotbar";
 import { InventoryPanel } from "@/components/InventoryPanel";
 import { NpcChat } from "@/components/NpcChat";
 import { QuestLog } from "@/components/QuestLog";
@@ -66,6 +64,9 @@ import {
   modeBanner,
   type PlayHandoff,
 } from "@/lib/playHandoff";
+/** DRC parity: Hold-Q combat↔harvest radial + dual HUD (same as Danger Room) */
+import { ModeRadial, type RadialMode } from "@/components/play/ModeRadial";
+import { PlayModeHud } from "@/components/play/PlayModeHud";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
@@ -234,6 +235,11 @@ export default function Game() {
   // Live combat snapshot from the engine (Play mode only). Health is mirrored
   // into the persistent player save so the hearts HUD reflects combat damage.
   const [combat, setCombat] = useState<CombatState | null>(null);
+  // Hold-Q mode radial (engine → React). Same contract as DRC playerMode.ts.
+  const [modeRadial, setModeRadial] = useState<{
+    open: boolean;
+    hover: RadialMode | null;
+  }>({ open: false, hover: null });
   // Contextual play-mode hint pushed from the engine (e.g. "Press E to board").
   const [prompt, setPrompt] = useState<string | null>(null);
   const lastHealthRef = useRef<number>(player.health);
@@ -823,12 +829,48 @@ export default function Game() {
               typeof window !== "undefined" &&
               /(?:\?|&|#).*editor=1/.test(window.location.href);
             requestAnimationFrame(() => {
-              canvasRef.current?.engine?.setFleetPlayer(activePlayCharacter);
+              const eng = canvasRef.current?.engine;
+              eng?.setFleetPlayer(activePlayCharacter);
               if (!forceEditor) {
                 switchMode("play");
+                // DRC handoff: mode=drc|combat → combat HUD; mode=harvest → harvest
+                if (playHandoff?.combatFocus) {
+                  eng?.setPlayHudMode("combat");
+                } else if (playHandoff?.harvestFocus) {
+                  eng?.setPlayHudMode("harvest");
+                } else {
+                  // Mine-Loader default: harvest world, Hold Q for combat (DRC)
+                  eng?.setPlayHudMode("harvest");
+                }
                 if (playHandoff?.autoPlay) showToast(modeBanner(playHandoff));
+                else
+                  showToast(
+                    "Hold Q — Combat ↑ · Harvest ↓ · Tap Q weapon/tool swap",
+                  );
               }
             });
+          }
+        }}
+        onPlayHudModeChange={(m) => {
+          // Keep combat snapshot badge in sync when engine confirms radial pick
+          setCombat((prev) =>
+            prev ? { ...prev, hudMode: m } : prev,
+          );
+        }}
+        onModeRadial={(state) => {
+          setModeRadial({
+            open: !!state.open,
+            hover: state.hover ?? null,
+          });
+          if (!state.open && state.confirmed) {
+            setCombat((prev) =>
+              prev ? { ...prev, hudMode: state.confirmed! } : prev,
+            );
+            showToast(
+              state.confirmed === "combat"
+                ? "⚔ COMBAT — LMB atk · RMB focus · C parry · X roll · 1–5 skills"
+                : "⛏ HARVEST — LMB node · Hold R tools · RMB context · bag craft",
+            );
           }
         }}
         onSceneChange={(s) => {
@@ -1045,9 +1087,26 @@ export default function Game() {
         </div>
       </div>
 
-      {mode === "play" && <HUD />}
-      {mode === "play" && <PlayHotbar />}
+      {/* DRC-parity play chrome: dual combat/harvest HUD + Hold-Q radial */}
+      {mode === "play" && (
+        <PlayModeHud
+          combat={combat}
+          onHudModeChange={(m) => {
+            canvasRef.current?.engine?.setPlayHudMode(m);
+            setCombat((prev) => (prev ? { ...prev, hudMode: m } : prev));
+          }}
+          worldMeta={{
+            seed: world.seed,
+            chunkIdx: world.chunkIdx,
+            name: world.name,
+          }}
+        />
+      )}
+      {/* Lightweight vitals / boss remain; action bars live on PlayModeHud */}
       {mode === "play" && <CombatHUD combat={combat} />}
+      {mode === "play" && (
+        <ModeRadial open={modeRadial.open} hover={modeRadial.hover} />
+      )}
 
       {/* Play-mode crosshair + hint */}
       {mode === "play" && (

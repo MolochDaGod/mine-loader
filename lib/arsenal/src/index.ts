@@ -995,3 +995,15 @@ export function arsenalCatalog(): ArsenalCatalogEntry[] {
     };
   });
 }
+
+// Warlords → voxel migration (non-class prefabs only). Class kits stay on Warlords.
+export {
+  WARLORDS_CLASS_WEAPON_TYPES,
+  isWarlordsClassWeaponType,
+  VOXEL_MIGRATED_PREFABS,
+  assertNoClassKitsInMigration,
+  voxelPrefabIconUrl,
+  voxelMigratedDropDefs,
+  type VoxelMigratedPrefab,
+  type WarlordsClassWeaponType,
+} from "./warlordsVoxelMigration";
