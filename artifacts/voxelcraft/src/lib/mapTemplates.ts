@@ -41,6 +41,7 @@ import {
   type MapFloor,
   type MapIdentity,
 } from "./mapIdentity";
+import { stripRealmShellProps } from "./realmShellLaw";
 
 /**
  * Pre-made maps + Minecraft-style survival seed worlds. Arena/dungeon templates
@@ -825,10 +826,9 @@ function buildPirateTestIsland(): WorldFile {
     { x: HOME.x + 10, z: HOME.z + 6, model: "lemon_tree", yaw: -0.9 },
   ];
 
+  // NO full-map shell GLBs (pirate/tropical/sector) — those were walk-through
+  // “maps on map”. Playable map = solid voxels + real water + props only.
   const props: PropObject[] = [
-    // --- Modular island shells ---
-    prop("pirate_test_island", at(HOME.x, HOME.z + 6, G - 2), 0, 1.05),
-    prop("tropical_practice_island", at(TROP.x, TROP.z, G - 1), Math.PI * 0.15, 1),
     // Shore sand mounds
     prop("sand1", at(HOME.x + 30, HOME.z + 20), 0.2, 1.1),
     prop("sand2", at(HOME.x + 34, HOME.z + 8), -0.5, 1),
@@ -871,8 +871,7 @@ function buildPirateTestIsland(): WorldFile {
     prop("dock_boat", at(130, 145, WY), Math.PI * 0.2, 1),
     // Mid-tier rowboat on ocean for comparison (friendly / practice)
     prop("rowboat", at(HOME.x + 40, HOME.z + 50, WY), 0.4, 1),
-    // Improved shells + green belt (redwood 4–8 m, plants pack)
-    prop("tropical_island", at(TROP.x + 22, TROP.z + 8, G - 1), Math.PI * 0.4, 0.85),
+    // Green belt (redwood 4–8 m, plants pack) — not full-map shells
     prop("redwood_tree", at(HOME.x - 22, HOME.z + 4), 0.2, 1),
     prop("redwood_tree", at(HOME.x + 18, HOME.z + 14), -0.8, 1),
     prop("green_plant", at(HOME.x - 8, HOME.z + 12), 0.1, 1),
@@ -927,7 +926,7 @@ function buildPirateTestIsland(): WorldFile {
     ...emptyScene(),
     map,
     npcs,
-    props,
+    props: stripRealmShellProps(props),
     harvestables,
     blockEdits,
     spawn: { x: HOME.x, y: Y, z: HOME.z - 8 },
@@ -978,11 +977,9 @@ function buildTurtleIslandEvent(): WorldFile {
     { id: "center_altar", x: 0, z: 0, treasure: 1, boss: true, nodes: ["rare_ore_node", "crystal_node", "gold_ore_node"] },
   ] as const;
 
+  // No turtle_event / arena3 full-map shells (walk-through multi-maps).
+  // Voxel arena + water bay + harvest pads are the play map.
   const props: PropObject[] = [
-    // Turtle event compound (smart meshes: turtle body, disc, water) — rises via runtime
-    prop("turtle_event", at(C, C, WY - 8), 0, 1),
-    // Sector-held arena combat pad nearby
-    prop("arena3", at(C + 48, C + 40, G - 1), Math.PI * 0.1, 1),
     prop("home_raft", at(C - 30, C + 28, WY), 0.3, 1),
     prop("dock_boat", at(C - 36, C + 32, WY), -0.5, 1),
     prop("campfire", at(C - 20, C + 18), 0),
@@ -1043,10 +1040,11 @@ function buildTurtleIslandEvent(): WorldFile {
   };
 }
 
-/* ---------------------- Sector / lobby / event shells --------------------- */
+/* ---------------------- Sector / lobby / event maps --------------------- */
 /**
- * Lightweight sandbox arenas that drop a fleet shell GLB + harvest pins.
- * Used for the 9 ocean sectors, lobby hub, events, and instances.
+ * Lightweight sandbox arenas for ocean sectors, lobby hub, events, instances.
+ * shellModel is **lobby identity only** — never placed as a play prop
+ * (walk-through “maps on map”). Play = solid genArena + voxel water + props.
  */
 function buildFleetShellMap(opts: {
   name: string;
@@ -1076,6 +1074,7 @@ function buildFleetShellMap(opts: {
   const G = 48;
   const Y = G + 1;
   const C = 64; // 128 arena center
+  void opts.shellModel; // lobby card identity — not a play prop
   const map: MapSpec = {
     kind: "arena",
     ground: G,
@@ -1163,8 +1162,8 @@ function buildFleetShellMap(opts: {
       ] as const
     : [];
 
+  // NO full-map shell prop — solid voxels are the map
   const props: PropObject[] = [
-    prop(opts.shellModel, at(C - 6, C, G - 1), 0, 1),
     ...palms.map(([x, z], i) => prop("palm", at(x, z), i * 0.7, 1)),
     ...rocks.map((r, i) => prop(r.prop, at(r.x, r.z), i, r.scale)),
     ...bushes.map(([x, z], i) => prop("woods_grass_bush", at(x, z), i * 0.4, 1)),
@@ -1279,7 +1278,7 @@ function buildFleetShellMap(opts: {
   const scene: SceneDoc = {
     ...emptyScene(),
     map,
-    props,
+    props: stripRealmShellProps(props),
     harvestables,
     npcs,
     paths,

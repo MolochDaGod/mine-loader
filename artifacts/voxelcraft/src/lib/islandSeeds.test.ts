@@ -63,14 +63,16 @@ describe("island seed system", () => {
     expect(a).not.toBe(b);
   });
 
-  it("prefab builds include shell prop and spawn", () => {
+  it("prefab builds have spawn + solid map, never full-map shell props", () => {
     for (const p of ISLAND_PREFABS.slice(0, 5)) {
       const file = buildPrefabIsland(p);
       expect(file.world.seed).toBe(p.seed);
       expect(file.scene.spawn).toBeTruthy();
+      expect(file.scene.map?.kind).toBe("arena");
       const models = (file.scene.props ?? []).map((x) => x.model);
       const shell = p.shellModel ?? ISLAND_BIOME_KITS[p.archetype].shellModel;
-      expect(models).toContain(shell);
+      // Shell is lobby identity only — must not be stacked into play props
+      expect(models).not.toContain(shell);
     }
   });
 

@@ -1,22 +1,29 @@
 /**
  * Island seed system — generative island archetypes for world map + lobby.
  *
- * Model:
+ * Model (realm shell law):
  *   IslandArchetype  →  biome kit (assets, nodes, animals, NPCs, floor)
- *   shellModel+cdnKey →  visual terrain (fleet GLB on R2)
- *   seed (number)     →  deterministic scatter of harvest / props / NPCs
- *   IslandPrefab      →  fixed seed for world-map placement & playtests
+ *   shellModel       →  **lobby / world-map identity only** (card thumbnail)
+ *   seed (number)    →  deterministic scatter of harvest / props / NPCs
+ *   CHUNK (chunkIdx) →  playable cube window (1 cube = 1 m) — genArena IS the map
+ *   water            →  real voxel bay (swim via heights < waterLevel)
+ *   IslandPrefab     →  fixed seed for world-map placement & playtests
+ *
+ * Full maps are scenes/realms on their own. Play never stacks full-map GLBs
+ * on a grass pad (walk-through “maps on map”). Multi-island packs rejected.
  *
  * Editor path: pick archetype + seed → buildWorldFile → play / export WorldFile.
  * Bake path: shells already via process-world-fleet + upload_world_fleet_r2;
  *   content (this file) is data-driven and does not re-bake GLBs.
  *
+ * @see realmShellLaw.ts
  * @see docs/ISLAND_SEEDS.md
  * @see worldFleet.ts (shell registry)
  * @see mapTemplates.ts (lobby MapTemplate export)
  */
 
 import type {
+  ColliderObject,
   HarvestableObject,
   MapSpec,
   NpcBehavior,
@@ -31,6 +38,12 @@ import {
   type WorldFile,
   type WorldFileParams,
 } from "./worldShare";
+import {
+  isMultiMapPack,
+  isRealmShellModel,
+  realmOceanWaterSpec,
+  stripRealmShellProps,
+} from "./realmShellLaw";
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
@@ -210,7 +223,8 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
     blurbDefault: "Rocky peaks, ore nodes, cave-ready pads.",
   },
   volcanic: {
-    shellModel: "chicken_gun_islands",
+    // Single-map shell only — never multi-island packs (chicken_gun / islands_pack).
+    shellModel: "sector_05_terrain",
     floor: "stone",
     greenScatter: false,
     harvestRich: true,
@@ -589,8 +603,29 @@ function harvestable(
 }
 
 /**
+ * Resolve a safe single-map shell key (never multi-island packs).
+ */
+function resolveRealmShell(
+  requested: string | undefined,
+  kitShell: string,
+): string {
+  const raw = requested ?? kitShell;
+  if (isMultiMapPack(raw)) {
+    // Fall back to kit default if that is also a pack; then tropical_island.
+    if (!isMultiMapPack(kitShell) && kitShell !== raw) return kitShell;
+    return "tropical_island";
+  }
+  return raw;
+}
+
+/**
  * Build a playable island WorldFile from archetype + seed.
  * Same seed + archetype ⇒ same layout (deterministic).
+ *
+ * Realm law: **one playable map = genArena at CHUNK×1m cubes**. Solid voxels
+ * are colliders. Voxel water bay drives swim. Full-map shell GLBs are NOT
+ * placed in the play scene (lobby identity only) — that was the stacked
+ * walk-through “maps on map” bug.
  */
 export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
   _seq = 0;
@@ -602,12 +637,35 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
   const size =
     [16, 32, 64, 96, 128, 256, 512, 1024][chunkIdx] ?? 128;
   const C = Math.floor(size / 2);
-  const shell = opts.shellModel ?? kit.shellModel;
-  const landmark = opts.landmarkModel ?? kit.landmarkModel;
+  // Keep shell key on prefab for lobby cards / map identity — never as play prop.
+  const shell = resolveRealmShell(opts.shellModel, kit.shellModel);
+  const landmarkRaw = opts.landmarkModel ?? kit.landmarkModel;
+  // Landmarks must be props/buildings — never a full map shell or pack.
+  const landmark =
+    landmarkRaw &&
+    !isRealmShellModel(landmarkRaw) &&
+    !isMultiMapPack(landmarkRaw)
+      ? landmarkRaw
+      : undefined;
 
-  // Seed-unique water pool + pillars so prefabs never share one box layout
-  const ww = Math.min(48, Math.floor(size * (0.22 + rng() * 0.2)));
-  const wl = Math.min(40, Math.floor(size * (0.18 + rng() * 0.18)));
+  // Coastal bay of real voxel water (swim). Boss / mountain keep a smaller pool.
+  const coastal =
+    kit.beach === true ||
+    opts.archetype === "home" ||
+    opts.archetype === "tropical" ||
+    opts.archetype === "plains" ||
+    opts.archetype === "event" ||
+    opts.archetype === "volcanic";
+  const water = coastal
+    ? realmOceanWaterSpec(size, rng)
+    : {
+        x: Math.floor(6 + rng() * Math.max(4, size - 48)),
+        z: Math.floor(6 + rng() * Math.max(4, size - 40)),
+        w: Math.min(48, Math.floor(size * (0.22 + rng() * 0.2))),
+        l: Math.min(40, Math.floor(size * (0.18 + rng() * 0.18))),
+        depth: 12 + Math.floor(rng() * 12),
+      };
+
   const map: MapSpec = {
     kind: "arena",
     ground: G,
@@ -617,13 +675,7 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
     bedrockLayers: 1,
     stoneLayers: opts.archetype === "mountain" || opts.archetype === "volcanic" ? 3 : 2,
     oreLayers: kit.harvestRich ? 1 : 0,
-    water: {
-      x: Math.floor(6 + rng() * (size - ww - 12)),
-      z: Math.floor(6 + rng() * (size - wl - 12)),
-      w: ww,
-      l: wl,
-      depth: 12 + Math.floor(rng() * 12),
-    },
+    water,
     floorBlock: kit.floor,
     wallBlock: opts.archetype === "volcanic" ? "stone" : "brickGrey",
     grassField: kit.greenScatter !== false && opts.archetype !== "boss",
@@ -658,17 +710,18 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
   const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
   const WY = G - 1;
 
-  // Shell at center
-  const props: PropObject[] = [
-    prop(shell, at(C - 4, C, G - 1), rng() * Math.PI * 2, 1),
-  ];
+  // Play props: stations / boats / scatter only — **no full-map shell GLB**.
+  // shellModel remains on prefab for lobby identity (mapIdentity / cards).
+  const props: PropObject[] = [];
+  void shell; // identity for fingerprint / future map card metadata
 
-  // Landmark
+  // Decorative landmark only (building/prop — never a second realm map)
   if (landmark) {
-    props.push(
-      prop(landmark, at(C + 10, C - 8), rng() * 2, 1),
-    );
+    props.push(prop(landmark, at(C + 10, C - 8), rng() * 2, 1));
   }
+
+  // No free-floating shell pad colliders — voxels own collision.
+  const colliders: ColliderObject[] = [];
 
   // Stations (home / plains / event)
   if (
@@ -696,11 +749,12 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
     }
   }
 
-  // Prop scatter from pool
+  // Prop scatter from pool — never second full-map shells or multi-map packs
   const propCount = 4 + Math.floor(rng() * 5);
   const propsPicked = pickN(rng, kit.propPool, Math.min(propCount, kit.propPool.length));
-  propsPicked.forEach((key, i) => {
+  propsPicked.forEach((key) => {
     if (key === shell || key === landmark) return;
+    if (isRealmShellModel(key) || isMultiMapPack(key)) return;
     if (
       key === "home_raft" ||
       key === "dock_boat" ||
@@ -808,13 +862,18 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
     );
   }
 
+  // Hard law: zero full-map shells / multi-packs in play props
+  const playProps = stripRealmShellProps(props);
+
   const scene: SceneDoc = {
     ...emptyScene(),
     map,
-    props,
+    props: playProps,
+    colliders,
     harvestables,
     npcs,
-    spawn: { x: C - 12, y: Y, z: C + 4 },
+    // Spawn on solid land (away from bay origin which sits on a wall edge)
+    spawn: { x: C, y: Y, z: C },
   };
 
   const world: WorldFileParams = {

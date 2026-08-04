@@ -235,6 +235,8 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/islands/shells/low_poly_island.glb",
   },
   {
+    // Multi-map pack — display/catalog only. Never a realm sole shell
+    // (realmShellLaw MULTI_MAP_PACK_KEYS). meshName isolates one island if placed.
     key: "islands_pack",
     kind: "prop",
     format: "glb",
@@ -242,9 +244,13 @@ export const PROPS: ModelDef[] = [
     file: "islands_pack.glb",
     targetHeight: 12,
     cdnKey: "models/islands/shells/islands_pack.glb",
+    meshName: "Island 1",
     meshNames: ["Island 1", "Island 2", "Island 3", "Island 4", "Island 5", "Island 6"],
+    displayOnly: true,
+    scaleBand: "display",
   },
   {
+    // Multi-map pack — display/catalog only (same law as islands_pack).
     key: "chicken_gun_islands",
     kind: "prop",
     format: "glb",
@@ -252,7 +258,10 @@ export const PROPS: ModelDef[] = [
     file: "chicken_gun_islands.glb",
     targetHeight: 14,
     cdnKey: "models/islands/shells/chicken_gun_islands.glb",
+    meshName: "island_base",
     meshNames: ["island_base", "island_small", "island_tiny", "island_vulcano", "palm", "palm_high"],
+    displayOnly: true,
+    scaleBand: "display",
   },
   {
     key: "shallowstead_pirate_tavern",

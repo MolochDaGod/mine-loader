@@ -144,6 +144,11 @@ import {
   wantsOceanPolish,
 } from "./oceanWaterPolish";
 import {
+  isMultiMapPack,
+  isRealmShellModel,
+  stripRealmShellProps,
+} from "./realmShellLaw";
+import {
   createEnemyBoatState,
   stepEnemyBoat,
   damageEnemyBoat,
@@ -5712,7 +5717,7 @@ export class VoxelEngine {
     }
   }
 
-  /** Showcase ocean plane on pirate / coastal maps. */
+  /** Showcase ocean plane on pirate / coastal / island-arena maps. */
   private setupOceanPolish(): void {
     this.disposeOceanPolish();
     if (!this.cfg.showWater) return;
@@ -5725,10 +5730,16 @@ export class VoxelEngine {
           ? "water-taiga-village"
           : name.toLowerCase().replace(/\s+/g, "-");
     const bigWater =
-      map?.water && (map.water.w ?? 0) * (map.water.l ?? 0) >= 800;
-    if (!wantsOceanPolish(mapId) && !bigWater) return;
+      map?.kind === "arena" &&
+      map.water &&
+      (map.water.w ?? 0) * (map.water.l ?? 0) >= 400;
+    // Island arenas always get a water layer visual (realm shell law)
+    const islandArena =
+      map?.kind === "arena" &&
+      (this.scene_?.props ?? []).some((p) => isRealmShellModel(p.model));
+    if (!wantsOceanPolish(mapId) && !bigWater && !islandArena) return;
     const polish = new OceanWaterPolish({
-      size: Math.max(160, this.genCHUNK * 0.95),
+      size: Math.max(160, this.genCHUNK * 1.05),
       segments: 72,
       amp: 0.2,
       opacity: 0.7,
@@ -6278,7 +6289,7 @@ export class VoxelEngine {
 
   /** Replace the working scene (called once when the editor mounts). */
   setScene(scene: SceneDoc) {
-    this.scene_ = scene;
+    this.scene_ = this.sanitizeSceneForPlay(scene);
     this.undoStack = [];
     this.redoStack = [];
   }
@@ -6288,9 +6299,32 @@ export class VoxelEngine {
     this.worldDisplayName = name || "";
   }
 
+  /**
+   * Strip full-map shell GLBs from a scene before play/generate.
+   * Those props are lobby thumbnails only — stacking them on the voxel pad
+   * is the walk-through “maps on map” bug.
+   */
+  private sanitizeSceneForPlay(scene: SceneDoc): SceneDoc {
+    const props = stripRealmShellProps(scene.props ?? []);
+    // Drop shell-bake colliders left from older builds (no longer needed)
+    const colliders = (scene.colliders ?? []).filter(
+      (c) =>
+        !c.id.startsWith("shellbake_") &&
+        !c.id.startsWith("isl_shell_"),
+    );
+    if (props.length !== (scene.props?.length ?? 0)) {
+      console.info(
+        `[VoxelEngine] stripped ${
+          (scene.props?.length ?? 0) - props.length
+        } full-map shell prop(s) — realm is voxel arena only`,
+      );
+    }
+    return { ...scene, props, colliders };
+  }
+
   /** Replace the scene and rebuild the world (import / load). */
   async loadScene(scene: SceneDoc) {
-    this.scene_ = scene;
+    this.scene_ = this.sanitizeSceneForPlay(scene);
     this.undoStack = [];
     this.redoStack = [];
     this.selectedId = null;
@@ -6307,7 +6341,7 @@ export class VoxelEngine {
     params: { seed: number; chunkIdx: number; tod: number },
     scene: SceneDoc,
   ) {
-    this.scene_ = scene;
+    this.scene_ = this.sanitizeSceneForPlay(scene);
     this.undoStack = [];
     this.redoStack = [];
     this.selectedId = null;
@@ -7450,6 +7484,13 @@ export class VoxelEngine {
 
   /* ---------- authored model spawning ---------- */
   private async spawnAuthoredProp(obj: PropObject, token?: number) {
+    // Full-map shells / multi-packs never enter play (stacked walk-through maps)
+    if (isMultiMapPack(obj.model) || isRealmShellModel(obj.model)) {
+      console.warn(
+        `[VoxelEngine] skipped realm-shell prop "${obj.model}" — play map is voxel arena only`,
+      );
+      return;
+    }
     const def =
       PROPS.find((d) => d.key === obj.model) ??
       TOOLS.find((d) => d.key === obj.model);
@@ -7468,6 +7509,7 @@ export class VoxelEngine {
       wrap.userData.kind = "prop";
       wrap.userData.propKey = obj.model;
       this.authoredGroup.add(wrap);
+
       // Home-island watercraft: boardable raft/boat + deck modules
       if (isRideableWatercraft(obj.model)) {
         this.boats.push(wrap);

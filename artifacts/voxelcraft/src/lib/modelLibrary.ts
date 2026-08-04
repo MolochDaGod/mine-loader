@@ -279,10 +279,43 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
       });
     }
 
+    // Multi-mesh packs: isolate meshName (or first of meshNames) so a realm
+    // never loads 3–6 complete maps from one GLB as a single prop.
+    if (def.meshName || (def.meshNames && def.meshNames.length > 0)) {
+      const want = new Set(
+        [def.meshName, ...(def.meshNames ?? [])].filter(Boolean) as string[],
+      );
+      // Prefer exact meshName; otherwise keep only the first listed mesh + children
+      const preferred = def.meshName ?? def.meshNames![0]!;
+      const keepRoots: THREE.Object3D[] = [];
+      obj.traverse((o) => {
+        if (want.has(o.name) || o.name === preferred) keepRoots.push(o);
+      });
+      if (keepRoots.length > 0) {
+        const keeper = keepRoots.find((k) => k.name === preferred) ?? keepRoots[0]!;
+        // Detach siblings: hide everything not under keeper
+        obj.traverse((o) => {
+          if (o === obj || o === keeper) return;
+          let p: THREE.Object3D | null = o;
+          let under = false;
+          while (p) {
+            if (p === keeper) {
+              under = true;
+              break;
+            }
+            p = p.parent;
+          }
+          if (!under && o !== keeper) o.visible = false;
+        });
+        keeper.visible = true;
+      }
+    }
+
     pixelateTextures(obj);
     obj.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
+      if (!mesh.visible) return;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       // Skinned bind-pose bounds are wrong; distance-cull at game layer.
