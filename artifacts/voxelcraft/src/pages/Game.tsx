@@ -724,7 +724,19 @@ export default function Game() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!account) return null;
+  // Never blank the whole route — deep-link #/play needs a visible boot shell
+  // while auto-guest / SSO rehydrate. Black null = "nothing renders".
+  if (!account) {
+    return (
+      <div className="relative flex h-screen w-full flex-col items-center justify-center gap-3 bg-black">
+        <div className="text-4xl opacity-70">🧊</div>
+        <p className="font-mono text-sm text-white/80">Starting Realms…</p>
+        <p className="font-mono text-[10px] text-white/40">
+          Guest session / sign-in
+        </p>
+      </div>
+    );
+  }
 
   const regenerate = (seed: number, chunkIdx: number) => {
     const eng = canvasRef.current?.engine;
@@ -1310,27 +1322,29 @@ export default function Game() {
         </div>
       )}
 
-      {/* Loading overlay — looping animation covers the scene so the 3D render
-          loop can pause and spend that power on world generation instead. */}
+      {/* Loading overlay — semi-transparent so terrain paints underneath as
+          tiles mesh (was solid black so users thought nothing rendered). */}
       {loading && (
-        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-black">
+        <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/50 backdrop-blur-[1px]">
           <img
             src={`${import.meta.env.BASE_URL}loading.gif`}
             alt=""
             aria-hidden
-            className="absolute inset-0 h-full w-full object-cover opacity-90"
+            className="relative z-10 h-14 w-14 object-contain opacity-90"
+            onError={(e) => {
+              (e.target as HTMLImageElement).style.display = "none";
+            }}
           />
-          <div className="absolute inset-0 bg-black/40" />
           <div className="relative z-10 font-mono text-sm font-bold uppercase tracking-widest text-white drop-shadow-lg">
-            {progress.msg}
+            {progress.msg || "LOADING WORLD…"}
           </div>
           <div className="relative z-10 h-2 w-64 overflow-hidden rounded-full border border-white/20 bg-white/10">
             <div
-              className="h-full bg-gradient-to-r from-chart-1 to-primary transition-all"
-              style={{ width: `${progress.pct}%` }}
+              className="h-full bg-gradient-to-r from-emerald-400 to-primary transition-all"
+              style={{ width: `${Math.min(100, Math.max(0, progress.pct))}%` }}
             />
           </div>
-          <div className="relative z-10 font-mono text-xs text-white/70">
+          <div className="relative z-10 font-mono text-xs tabular-nums text-white/70">
             {Math.round(progress.pct)}%
           </div>
         </div>

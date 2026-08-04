@@ -5611,9 +5611,20 @@ export class VoxelEngine {
     const myToken = this.renderCancelToken.id;
     const skipLoading = opts.skipLoading;
 
-    // Stop rendering the 3D scene while we build the world — the load screen is
-    // covering it anyway, so we save that GPU/CPU for terrain generation.
+    // Pause sim updates while building; still paint frames (see animate) so the
+    // canvas is not a pure black void under the load overlay.
     this.paused = true;
+    let readyFired = false;
+    const fireReady = () => {
+      if (readyFired || this.renderCancelToken.id !== myToken) return;
+      readyFired = true;
+      this.paused = false;
+      try {
+        this.onReady?.();
+      } catch (err) {
+        console.warn("[VoxelEngine] onReady threw", err);
+      }
+    };
 
     try {
       if (this.onProgress) this.onProgress(0, "BUILDING TEXTURES...");
@@ -5717,10 +5728,24 @@ export class VoxelEngine {
       this.applyTOD();
 
       this.lastPopulate = { result, seed };
-      // Rapier heightfield from surface (three.js physics_rapier_terrain)
-      this.syncWorldPhysicsColliders();
+      // Rapier heightfield + mesh wraps — never block READY if physics fails
+      try {
+        this.syncWorldPhysicsColliders();
+      } catch (err) {
+        console.warn(
+          "[VoxelEngine] physics sync failed (world still playable)",
+          err,
+        );
+      }
       if (this.onProgress) this.onProgress(65, "SPAWNING TERRAIN ENTITIES...");
-      await this.populateModels(result, seed);
+      try {
+        await this.populateModels(result, seed);
+      } catch (err) {
+        console.warn(
+          "[VoxelEngine] populateModels failed (terrain still shown)",
+          err,
+        );
+      }
       if (this.renderCancelToken.id !== myToken) return;
       if (this.onProgress) this.onProgress(85, "APPLYING BUILDINGS & SCENE...");
       try {
@@ -5734,9 +5759,8 @@ export class VoxelEngine {
       if (this.onProgress) this.onProgress(100, "READY");
       await sleep(skipLoading ? 20 : 80);
       if (this.renderCancelToken.id !== myToken) return;
-      // World + entities ready — resume rendering / drop loader.
-      this.paused = false;
-      if (this.onReady) this.onReady();
+      // World + entities ready — resume rendering / drop React loader.
+      fireReady();
 
       // Background stream: remaining tiles after READY.
       // Large windows use a live load/unload ring (updateMeshStream); only fill
@@ -5769,11 +5793,15 @@ export class VoxelEngine {
         }
         if (this.onStream) this.onStream(100);
       }
+    } catch (err) {
+      console.error("[VoxelEngine] generate failed", err);
+      if (this.onProgress) this.onProgress(100, "READY (degraded)");
+      fireReady();
     } finally {
-      // Never leave the loop stuck paused. Only the run that still owns the
-      // cancel token resumes — a superseding generate() keeps its own pause.
+      // Never leave the loop stuck paused / loader forever.
       if (this.renderCancelToken.id === myToken) {
         this.paused = false;
+        if (!readyFired && this.worldGroup) fireReady();
         this.setupOceanPolish();
         // enemy flotilla after world models exist (async populate may still run)
         queueMicrotask(() => this.seedEnemyWatercraft());
@@ -6098,9 +6126,17 @@ export class VoxelEngine {
     if (this.disposed || this.contextLost) return;
     this.rafId = requestAnimationFrame(this.animate);
 
-    // Skip all work while a load screen is up or the tab is in the background —
-    // no point spending GPU/CPU on frames nobody is looking at.
-    if (this.paused || this.tabHidden) return;
+    // While loading (paused): still paint the last/current scene so the canvas
+    // is never a pure black hole under the load GIF. Skip sim ticks only.
+    if (this.tabHidden) return;
+    if (this.paused) {
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        /* webgl edge */
+      }
+      return;
+    }
 
     this.frameCount++;
     const now = performance.now();

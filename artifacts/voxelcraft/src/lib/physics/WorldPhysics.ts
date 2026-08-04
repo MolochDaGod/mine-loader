@@ -475,14 +475,26 @@ export class WorldPhysics {
    * Build heightfield from Mine-Loader voxel surface heights (Int32Array CHUNK²).
    * Matches solidAtCell surfaceY grid: cell (ix,iz) → heights[iz*CHUNK+ix].
    * World covers [0, CHUNK] × [0, CHUNK] in XZ, SI meters.
+   *
+   * Large maps (256–1024) are **downsampled** to ≤96 samples so Rapier WASM
+   * does not freeze the main thread during generate (was a blank load forever).
    */
   setVoxelSurfaceHeightfield(chunk: number, heights: Int32Array): void {
     if (chunk < 2 || heights.length < chunk * chunk) return;
-    const samples = chunk;
+    const MAX_SAMPLES = 96;
+    const step = chunk > MAX_SAMPLES ? Math.ceil(chunk / MAX_SAMPLES) : 1;
+    const samples = Math.floor((chunk - 1) / step) + 1;
+    if (samples < 2) return;
     const nrows = samples - 1;
     const ncols = samples - 1;
     const data = new Float32Array(samples * samples);
-    for (let i = 0; i < data.length; i++) data[i] = heights[i] ?? 0;
+    for (let jz = 0; jz < samples; jz++) {
+      for (let ix = 0; ix < samples; ix++) {
+        const sx = Math.min(chunk - 1, ix * step);
+        const sz = Math.min(chunk - 1, jz * step);
+        data[jz * samples + ix] = heights[sz * chunk + sx] ?? 0;
+      }
+    }
     // Center of voxel map; scale spans full CHUNK meters in XZ (three.js pattern)
     this.setTerrainHeightfield({
       nrows,
