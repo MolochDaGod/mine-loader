@@ -119,7 +119,11 @@ import {
   type TriggerObject,
   type Vec3,
 } from "./editorTypes";
-import { WorldPhysics, wantPhysicsDebug } from "./physics";
+import {
+  WorldPhysics,
+  wantPhysicsDebug,
+  looksLikeBuilding,
+} from "./physics";
 import {
   resolveDungeon,
   dungeonColumn,
@@ -7769,11 +7773,95 @@ export class VoxelEngine {
     if (this.scene_) {
       this.worldPhysics.syncAuthoredColliders(this.scene_.colliders);
     }
+    this.syncMeshWrappedColliders();
     // In editor always show helper wires for colliders
     if (this.mode === "editor") {
       this.worldPhysics.setHelperVisible(true);
     } else {
       this.worldPhysics.setHelperVisible(wantPhysicsDebug());
+    }
+  }
+
+  /**
+   * Wrap harvestables / buildings / props / NPCs / bosses with Rapier colliders
+   * from mesh AABB (or capsule / optional trimesh) — same idea as heightfield:
+   * visual mesh → matching physics shape.
+   */
+  private syncMeshWrappedColliders(): void {
+    const phys = this.worldPhysics;
+    if (!phys) return;
+    phys.beginWrapPass();
+    let n = 0;
+    // Humanoids (NPCs, bosses, allies from arena / scatter)
+    for (let i = 0; i < this.humanoids.length; i++) {
+      const h = this.humanoids[i]!;
+      const role =
+        h.role === "boss" ? "boss" : h.role === "explorer" ? "player" : "npc";
+      if (
+        phys.wrapObject(`humanoid_${i}_${h.holder.id ?? i}`, h.holder, role)
+      ) {
+        n++;
+      }
+    }
+    // Patrol holders that might not be in humanoids yet
+    for (let i = 0; i < this.patrols.length; i++) {
+      const p = this.patrols[i]!;
+      const role = p.isBoss ? "boss" : p.ally ? "npc" : "npc";
+      const id = `patrol_${i}_${p.holder.id ?? i}`;
+      if (phys.wrapObject(id, p.holder, role)) n++;
+    }
+    // Player third-person body
+    if (this.playerAvatar) {
+      if (phys.wrapObject("player_local", this.playerAvatar, "player")) n++;
+    }
+    // Authored props / buildings from scene holders
+    if (this.scene_ && this.entityGroup) {
+      for (const prop of this.scene_.props ?? []) {
+        const node = this.findNode(prop.id);
+        if (!node) continue;
+        const building = looksLikeBuilding(prop.model);
+        if (
+          phys.wrapObject(
+            `prop_${prop.id}`,
+            node,
+            building ? "building" : "prop",
+          )
+        ) {
+          n++;
+        }
+      }
+      for (const npc of this.scene_.npcs ?? []) {
+        const node = this.findNode(npc.id);
+        if (!node) continue;
+        const role =
+          npc.behavior === "boss" || npc.behavior === "enemy" ? "npc" : "npc";
+        if (phys.wrapObject(`scene_npc_${npc.id}`, node, role)) n++;
+      }
+    }
+    // Prop group children tagged as models (procedural scatter)
+    if (this.propGroup) {
+      let pi = 0;
+      this.propGroup.traverse((o) => {
+        if (o === this.propGroup) return;
+        if (!o.userData?.modelKey && !o.name) return;
+        // Only direct-ish holders with geometry descendants
+        if (o.parent !== this.propGroup && o.parent?.parent !== this.propGroup)
+          return;
+        const key = String(o.userData?.modelKey ?? o.name ?? "");
+        // Only wrap obvious buildings in scatter (avoid 100s of palm AABBs)
+        if (!looksLikeBuilding(key)) return;
+        if (
+          phys.wrapObject(`scatter_${pi++}_${o.id}`, o, "building")
+        ) {
+          n++;
+        }
+      });
+    }
+    phys.endWrapPass();
+    if (n > 0) {
+      console.info(
+        `[WorldPhysics] mesh-wrap colliders≈${phys.wrappedCount} (pass touched ${n})`,
+      );
     }
   }
 
@@ -8613,6 +8701,8 @@ export class VoxelEngine {
     a.position.x = this.playPos.x;
     a.position.z = this.playPos.z;
     placeFeetOnTerrain(a, this.playPos.y, { regroundLocal: false });
+    // Keep Rapier player capsule on the mesh (mesh-wrap path)
+    this.worldPhysics?.followWrappedCapsule("player_local", a);
     const sp2 =
       this.playVel.x * this.playVel.x + this.playVel.z * this.playVel.z;
     const speed = Math.sqrt(sp2);
@@ -11590,6 +11680,8 @@ export class VoxelEngine {
     ) {
       await this.ensureFallbackBoss();
     }
+    // Capsules on player / NPCs / bosses after bodies exist
+    this.syncMeshWrappedColliders();
     this.emitCombat(true);
   }
 

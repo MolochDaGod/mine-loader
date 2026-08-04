@@ -76,6 +76,14 @@ import {
   type FleetPhysicsSnapshotMeta,
   type FleetPhysicsSnapshotV1,
 } from "./serializationPresets";
+import {
+  measureWorldAabb,
+  materialForWrapRole,
+  wrapKindForRole,
+  collectMeshGeometry,
+  type MeshWrapKind,
+  type MeshWrapRole,
+} from "./meshColliderWrap";
 
 /** Result of a fleet ray cast (first hit). */
 export type RayHitResult = {
@@ -153,6 +161,12 @@ export class WorldPhysics {
   /** Voxel / continuous terrain heightfield (three.js physics_rapier_terrain pattern). */
   private terrainBody: RAPIER.RigidBody | null = null;
   private terrainCollider: RAPIER.Collider | null = null;
+  /**
+   * Mesh-wrapped colliders (buildings / harvest / NPC / boss).
+   * Id → body; rebuilt each sync pass so despawns drop colliders.
+   */
+  private wrapped = new Map<string, AuthoredBody>();
+  private wrapPassKeep: Set<string> | null = null;
   private accumulated = 0;
   /** Fixed 1/60 — required for stable CCT + determinism (never use frame dt alone). */
   private readonly fixedStep = PHYSICS_FIXED_DT;
@@ -485,6 +499,146 @@ export class WorldPhysics {
       this.terrainBody = null;
       this.terrainCollider = null;
     }
+  }
+
+  // ── Mesh wrap (buildings / harvest / NPC / boss) ─────────────────────────
+  // Same spirit as three.js heightfield: visual → matching collider.
+
+  /** Start a wrap rebuild; call wrapObject for each live entity, then endWrapPass. */
+  beginWrapPass(): void {
+    this.wrapPassKeep = new Set();
+  }
+
+  /** Drop wrapped colliders not touched since beginWrapPass. */
+  endWrapPass(): void {
+    if (!this.wrapPassKeep) return;
+    for (const [id, body] of this.wrapped) {
+      if (!this.wrapPassKeep.has(id)) {
+        this.world.removeCollider(body.collider, true);
+        this.world.removeRigidBody(body.rigidBody);
+        this.wrapped.delete(id);
+      }
+    }
+    this.wrapPassKeep = null;
+  }
+
+  clearAllWrapped(): void {
+    for (const [, body] of this.wrapped) {
+      this.world.removeCollider(body.collider, true);
+      this.world.removeRigidBody(body.rigidBody);
+    }
+    this.wrapped.clear();
+    this.wrapPassKeep = null;
+  }
+
+  /**
+   * Wrap a Three.js Object3D with a Rapier collider from its world AABB
+   * (or capsule / trimesh). Fixed bodies for buildings/props/harvest;
+   * kinematic capsules for NPC/boss (move via setNextKinematicTranslation later).
+   *
+   * @returns true if a collider was created/updated
+   */
+  wrapObject(
+    id: string,
+    root: THREE.Object3D,
+    role: MeshWrapRole,
+    opts: {
+      kind?: MeshWrapKind;
+      /** Prefer solid harvest collider instead of sensor */
+      solidHarvest?: boolean;
+      /** Allow trimesh for building if poly count OK */
+      preferTrimesh?: boolean;
+    } = {},
+  ): boolean {
+    if (!id || !root) return false;
+    let kind = opts.kind ?? wrapKindForRole(role);
+    if (role === "harvestable" && opts.solidHarvest) kind = "cuboid";
+    if (role === "building" && opts.preferTrimesh) kind = "trimesh";
+
+    const measure = measureWorldAabb(root, role === "harvestable" ? 0.12 : 0.05);
+    if (!measure.ok && kind !== "trimesh") return false;
+
+    let material = materialForWrapRole(role, kind);
+    if (role === "harvestable" && opts.solidHarvest) material = "wood_prop";
+
+    // Rebuild if exists
+    const prev = this.wrapped.get(id);
+    if (prev) {
+      this.world.removeCollider(prev.collider, true);
+      this.world.removeRigidBody(prev.rigidBody);
+      this.wrapped.delete(id);
+    }
+
+    let collDesc: RAPIER.ColliderDesc | null = null;
+    let bodyDesc: RAPIER.RigidBodyDesc;
+
+    if (kind === "capsule") {
+      const cx = measure.center.x;
+      const cz = measure.center.z;
+      // Capsule center = feet + radius + halfHeight
+      const cy = measure.minY + measure.radius + measure.capsuleHalfHeight;
+      bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
+        cx,
+        cy,
+        cz,
+      );
+      collDesc = RAPIER.ColliderDesc.capsule(
+        measure.capsuleHalfHeight,
+        measure.radius,
+      );
+      material = role === "player" ? "player_capsule" : "wall";
+    } else if (kind === "trimesh") {
+      const geo = collectMeshGeometry(root);
+      if (!geo) {
+        // Fall back to cuboid if mesh too heavy/empty
+        return this.wrapObject(id, root, role, { kind: "cuboid" });
+      }
+      bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(0, 0, 0);
+      collDesc = RAPIER.ColliderDesc.trimesh(geo.vertices, geo.indices);
+      material = "wall";
+    } else {
+      // cuboid or sensor_cuboid
+      bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(
+        measure.center.x,
+        measure.center.y,
+        measure.center.z,
+      );
+      collDesc = RAPIER.ColliderDesc.cuboid(
+        measure.half.x,
+        measure.half.y,
+        measure.half.z,
+      );
+      if (kind === "sensor_cuboid") material = "sensor_trigger";
+    }
+
+    const rb = this.world.createRigidBody(bodyDesc);
+    const col = this.world.createCollider(
+      applyColliderMaterial(collDesc, material, rapierColliderBits()),
+      rb,
+    );
+    this.wrapped.set(id, { id, rigidBody: rb, collider: col });
+    if (this.wrapPassKeep) this.wrapPassKeep.add(id);
+    return true;
+  }
+
+  /**
+   * Keep kinematic NPC/boss capsule on the mesh each frame (feet → capsule center).
+   */
+  followWrappedCapsule(id: string, root: THREE.Object3D): void {
+    const w = this.wrapped.get(id);
+    if (!w) return;
+    const m = measureWorldAabb(root, 0.05);
+    if (!m.ok) return;
+    const cy = m.minY + m.radius + m.capsuleHalfHeight;
+    w.rigidBody.setNextKinematicTranslation({
+      x: m.center.x,
+      y: cy,
+      z: m.center.z,
+    });
+  }
+
+  get wrappedCount(): number {
+    return this.wrapped.size;
   }
 
   /**
@@ -1391,6 +1545,8 @@ export class WorldPhysics {
     // removeJoint (would call into old world after we swap; free cleans WASM).
     this.authored.clear();
     this.joints.clear();
+    this.wrapped.clear();
+    this.wrapPassKeep = null;
     this.groundBody = null;
     this.terrainBody = null;
     this.terrainCollider = null;
@@ -1463,6 +1619,7 @@ export class WorldPhysics {
       this.world.removeRigidBody(b.rigidBody);
     }
     this.authored.clear();
+    this.clearAllWrapped();
     if (this.groundBody) {
       this.world.removeRigidBody(this.groundBody);
       this.groundBody = null;

@@ -42,6 +42,18 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 
 **Voxel surface heightfield:** after `genWorld`, `heights[iz*CHUNK+ix]` is uploaded as a Rapier heightfield (same pattern as [three.js physics_rapier_terrain](https://threejs.org/examples/#physics_rapier_terrain) → `addHeightfield`). API: `WorldPhysics.setVoxelSurfaceHeightfield(chunk, heights)` / `setTerrainHeightfield({ nrows, ncols, heights, scale, origin })`. Flat `groundY: 0` is off when the heightfield owns the ground.
 
+**Mesh wrap (buildings / harvest / NPC / boss / player):** after spawn, `WorldPhysics.wrapObject(id, object3D, role)` builds colliders from world AABB (or capsule / optional trimesh) — same “visual → physics shape” idea as the terrain demo. Helpers: `meshColliderWrap.ts` (`measureWorldAabb`, `looksLikeBuilding`). Roles:
+
+| Role | Default shape | Material |
+|------|---------------|----------|
+| building | cuboid (trimesh optional) | wall |
+| prop | cuboid | wood_prop |
+| harvestable | sensor cuboid | sensor_trigger |
+| npc / boss | kinematic capsule | wall / NPC |
+| player | kinematic capsule | player_capsule |
+
+`voxelEngine.syncMeshWrappedColliders()` runs after populate + enterPlay. Debug: `?physicsDebug=1`.
+
 **Player CCT:** `worldPhysics.createPlayerController(feet)` → `movePlayer(id, wishXZ, { jump, sprint })`.
 
 Voxel `solidAtCell` remains the default play locomotion filter; enable CCT for authored-collider / heightfield platforming worlds.

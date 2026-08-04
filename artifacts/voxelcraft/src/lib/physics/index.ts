@@ -54,6 +54,16 @@ export {
   type ColliderShapeKind,
 } from "./colliderPresets";
 export {
+  measureWorldAabb,
+  wrapKindForRole,
+  materialForWrapRole,
+  looksLikeBuilding,
+  collectMeshGeometry,
+  type MeshWrapKind,
+  type MeshWrapRole,
+  type MeshAabbMeasure,
+} from "./meshColliderWrap";
+export {
   JOINT_PRESETS,
   JOINT_USE,
   JOINT_RULES,
