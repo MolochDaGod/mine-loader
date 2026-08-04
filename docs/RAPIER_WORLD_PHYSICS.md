@@ -40,9 +40,11 @@ Every 3D world we deploy (Mine-Loader worlds, Island3D zones, warcamp arena, Dan
 
 **Authored editor colliders** (SceneDoc `colliders[]`) are mirrored as **fixed Rapier cuboids**.
 
+**Voxel surface heightfield:** after `genWorld`, `heights[iz*CHUNK+ix]` is uploaded as a Rapier heightfield (same pattern as [three.js physics_rapier_terrain](https://threejs.org/examples/#physics_rapier_terrain) → `addHeightfield`). API: `WorldPhysics.setVoxelSurfaceHeightfield(chunk, heights)` / `setTerrainHeightfield({ nrows, ncols, heights, scale, origin })`. Flat `groundY: 0` is off when the heightfield owns the ground.
+
 **Player CCT:** `worldPhysics.createPlayerController(feet)` → `movePlayer(id, wishXZ, { jump, sprint })`.
 
-Voxel `solidAtCell` remains the default play locomotion filter; enable CCT for authored-collider / SI platforming worlds.
+Voxel `solidAtCell` remains the default play locomotion filter; enable CCT for authored-collider / heightfield platforming worlds.
 
 ### Toggle helpers
 

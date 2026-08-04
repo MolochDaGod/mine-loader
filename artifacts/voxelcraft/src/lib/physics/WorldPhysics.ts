@@ -150,6 +150,9 @@ export class WorldPhysics {
   public helper: RapierHelper | null = null;
   private authored = new Map<string, AuthoredBody>();
   private groundBody: RAPIER.RigidBody | null = null;
+  /** Voxel / continuous terrain heightfield (three.js physics_rapier_terrain pattern). */
+  private terrainBody: RAPIER.RigidBody | null = null;
+  private terrainCollider: RAPIER.Collider | null = null;
   private accumulated = 0;
   /** Fixed 1/60 — required for stable CCT + determinism (never use frame dt alone). */
   private readonly fixedStep = PHYSICS_FIXED_DT;
@@ -389,6 +392,99 @@ export class WorldPhysics {
     desc.setFriction(1.0);
     this.world.createCollider(desc, body);
     this.groundBody = body;
+  }
+
+  /**
+   * Remove flat ground plane (use when a heightfield owns walkable ground).
+   */
+  clearGroundPlane(): void {
+    if (this.groundBody) {
+      this.world.removeRigidBody(this.groundBody);
+      this.groundBody = null;
+    }
+  }
+
+  /**
+   * Rapier heightfield terrain — same pattern as three.js
+   * `examples/physics_rapier_terrain.html` → `RapierPhysics.addHeightfield`.
+   *
+   * @param nrows  subdivisions along X (samples_x - 1)
+   * @param ncols  subdivisions along Z (samples_z - 1)
+   * @param heights Float32Array length (nrows+1)*(ncols+1), row-major Z then X
+   * @param scale  world size of the field { x: width m, y: height scale, z: depth m }
+   * @param origin rigid-body translation (field is centered on this; default 0)
+   *
+   * @see https://threejs.org/examples/#physics_rapier_terrain
+   * @see https://rapier.rs/docs/user_guides/javascript/colliders#heightfield
+   */
+  setTerrainHeightfield(opts: {
+    nrows: number;
+    ncols: number;
+    heights: Float32Array;
+    scale: { x: number; y: number; z: number };
+    origin?: { x: number; y: number; z: number };
+  }): void {
+    const { nrows, ncols, heights, scale } = opts;
+    const expected = (nrows + 1) * (ncols + 1);
+    if (heights.length < expected) {
+      console.warn(
+        `[WorldPhysics] heightfield size ${heights.length} < expected ${expected}`,
+      );
+      return;
+    }
+    // Drop flat pad — heightfield is the walkable surface
+    this.clearGroundPlane();
+    if (this.terrainBody) {
+      this.world.removeRigidBody(this.terrainBody);
+      this.terrainBody = null;
+      this.terrainCollider = null;
+    }
+    const ox = opts.origin?.x ?? 0;
+    const oy = opts.origin?.y ?? 0;
+    const oz = opts.origin?.z ?? 0;
+    // Copy heights — Rapier may retain the buffer
+    const data = heights.length === expected ? heights.slice() : heights.slice(0, expected);
+    const shape = applyColliderMaterial(
+      RAPIER.ColliderDesc.heightfield(nrows, ncols, data, scale),
+      "ground",
+      rapierColliderBits(),
+    );
+    shape.setFriction(1.0);
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(ox, oy, oz),
+    );
+    this.terrainCollider = this.world.createCollider(shape, body);
+    this.terrainBody = body;
+  }
+
+  /**
+   * Build heightfield from Mine-Loader voxel surface heights (Int32Array CHUNK²).
+   * Matches solidAtCell surfaceY grid: cell (ix,iz) → heights[iz*CHUNK+ix].
+   * World covers [0, CHUNK] × [0, CHUNK] in XZ, SI meters.
+   */
+  setVoxelSurfaceHeightfield(chunk: number, heights: Int32Array): void {
+    if (chunk < 2 || heights.length < chunk * chunk) return;
+    const samples = chunk;
+    const nrows = samples - 1;
+    const ncols = samples - 1;
+    const data = new Float32Array(samples * samples);
+    for (let i = 0; i < data.length; i++) data[i] = heights[i] ?? 0;
+    // Center of voxel map; scale spans full CHUNK meters in XZ (three.js pattern)
+    this.setTerrainHeightfield({
+      nrows,
+      ncols,
+      heights: data,
+      scale: { x: chunk, y: 1, z: chunk },
+      origin: { x: chunk / 2, y: 0, z: chunk / 2 },
+    });
+  }
+
+  clearTerrainHeightfield(): void {
+    if (this.terrainBody) {
+      this.world.removeRigidBody(this.terrainBody);
+      this.terrainBody = null;
+      this.terrainCollider = null;
+    }
   }
 
   /**
@@ -1296,6 +1392,8 @@ export class WorldPhysics {
     this.authored.clear();
     this.joints.clear();
     this.groundBody = null;
+    this.terrainBody = null;
+    this.terrainCollider = null;
 
     this.world = restored;
     try {
@@ -1368,6 +1466,11 @@ export class WorldPhysics {
     if (this.groundBody) {
       this.world.removeRigidBody(this.groundBody);
       this.groundBody = null;
+    }
+    if (this.terrainBody) {
+      this.world.removeRigidBody(this.terrainBody);
+      this.terrainBody = null;
+      this.terrainCollider = null;
     }
     this.collisionListeners = [];
     this.contactForceListeners = [];

@@ -5713,6 +5713,8 @@ export class VoxelEngine {
       this.applyTOD();
 
       this.lastPopulate = { result, seed };
+      // Rapier heightfield from surface (three.js physics_rapier_terrain)
+      this.syncWorldPhysicsColliders();
       if (this.onProgress) this.onProgress(65, "SPAWNING TERRAIN ENTITIES...");
       await this.populateModels(result, seed);
       if (this.renderCancelToken.id !== myToken) return;
@@ -7739,16 +7741,18 @@ export class VoxelEngine {
 
   private async initWorldPhysics(): Promise<void> {
     try {
+      // No flat groundY — voxel surface heightfield owns walkable ground
+      // (three.js #physics_rapier_terrain). Flat y=0 would fight hills.
       this.worldPhysics = await WorldPhysics.create({
         gravity: -30,
-        groundY: 0,
+        groundY: null,
       });
       const show =
         wantPhysicsDebug() || this.mode === "editor";
       this.worldPhysics.attachHelper(this.scene, show);
       this.syncWorldPhysicsColliders();
       console.log(
-        `[VoxelEngine] Rapier WorldPhysics ready (helper=${show ? "on" : "off"}; ?physicsDebug=1)`,
+        `[VoxelEngine] Rapier WorldPhysics ready (heightfield + authored; helper=${show ? "on" : "off"}; ?physicsDebug=1)`,
       );
     } catch (err) {
       console.warn("[VoxelEngine] Rapier WorldPhysics failed", err);
@@ -7757,8 +7761,14 @@ export class VoxelEngine {
   }
 
   private syncWorldPhysicsColliders(): void {
-    if (!this.worldPhysics || !this.scene_) return;
-    this.worldPhysics.syncAuthoredColliders(this.scene_.colliders);
+    if (!this.worldPhysics) return;
+    // three.js physics_rapier_terrain pattern: heightfield from surface heights
+    if (this.heights && this.genCHUNK >= 2) {
+      this.worldPhysics.setVoxelSurfaceHeightfield(this.genCHUNK, this.heights);
+    }
+    if (this.scene_) {
+      this.worldPhysics.syncAuthoredColliders(this.scene_.colliders);
+    }
     // In editor always show helper wires for colliders
     if (this.mode === "editor") {
       this.worldPhysics.setHelperVisible(true);
