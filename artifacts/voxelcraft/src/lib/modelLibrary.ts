@@ -285,21 +285,41 @@ async function loadRaw(
     const obj = await loader.loadAsync(withAssetCacheBust(localFile));
     return { obj, animations: [] };
   }
-  // OBJ + sibling MTL
-  const mtlName = localFile.replace(/\.obj$/i, ".mtl");
-  const mtlLoader = new MTLLoader(getLoadingManager());
-  mtlLoader.setPath(localDir);
+  // OBJ + optional sibling MTL. rpg_weapons ship OBJ-only (no .mtl in public/) —
+  // probing missing MTLs floods 404s and steals bandwidth from box_hero under load.
+  const skipMtl =
+    /rpg_weapons|pixel_tools|tools[/\\]/i.test(localDir) ||
+    /rpg_weapons|pixel_tools/i.test(def.dir || "");
   let materials: MTLLoader.MaterialCreator | null = null;
-  try {
-    materials = await mtlLoader.loadAsync(withAssetCacheBust(mtlName));
-    materials.preload();
-  } catch {
-    materials = null;
+  if (!skipMtl) {
+    const mtlName = localFile.replace(/\.obj$/i, ".mtl");
+    const mtlLoader = new MTLLoader(getLoadingManager());
+    mtlLoader.setPath(localDir);
+    try {
+      materials = await mtlLoader.loadAsync(withAssetCacheBust(mtlName));
+      materials.preload();
+    } catch {
+      materials = null;
+    }
   }
   const objLoader = new OBJLoader(getLoadingManager());
   objLoader.setPath(localDir);
   if (materials) objLoader.setMaterials(materials);
   const obj = await objLoader.loadAsync(withAssetCacheBust(localFile));
+  // OBJ-only packs: ensure a visible default material (no black voids)
+  if (!materials) {
+    obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (!mesh.material) {
+        mesh.material = new THREE.MeshStandardMaterial({
+          color: 0xc0c4cc,
+          roughness: 0.55,
+          metalness: 0.15,
+        });
+      }
+    });
+  }
   return { obj, animations: [] };
 }
 

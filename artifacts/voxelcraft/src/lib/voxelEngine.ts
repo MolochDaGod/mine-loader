@@ -4844,17 +4844,53 @@ export class VoxelEngine {
     const { heights, biome } = result;
     const rng = PRNG(seed + 31415);
 
+    // CRITICAL: load box_hero first with a long timeout BEFORE the bulk catalog
+    // storm. Parallel getTemplate of every CHARACTERS+PROPS+ANIMALS used to
+    // timeout box_hero under bandwidth pressure → zero humanoids / no player.
+    const heroDef =
+      CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
+    let heroT: Awaited<ReturnType<typeof getTemplate>> = null;
+    if (heroDef) {
+      heroT = await getTemplate(heroDef, { timeoutMs: 45_000 });
+      if (!heroT) {
+        // one clean retry after cache drop
+        heroT = await getTemplate(heroDef, { timeoutMs: 45_000 });
+      }
+      if (heroT) {
+        console.info("[populateModels] box_hero ready (combat kit)");
+      } else {
+        console.error(
+          "[populateModels] box_hero FAILED — humanoids will be missing until retry",
+        );
+      }
+    }
+
     let tmpl: Map<string, Awaited<ReturnType<typeof getTemplate>>>;
     try {
+      // Batch loads (not one giant Promise.all) so hero/weapons are not starved
       const allDefs = [...CHARACTERS, ...PROPS, ...ANIMALS, ...CREATURES];
-      const entries = await Promise.all(
-        allDefs.map(async (d) => [d.key, await getTemplate(d)] as const),
-      );
-      if (this.modelsToken.id !== myToken || this.disposed) return;
-      tmpl = new Map(entries);
-    } catch {
-      return;
+      tmpl = new Map();
+      if (heroT && heroDef) tmpl.set("box_hero", heroT);
+      const BATCH = 8;
+      for (let i = 0; i < allDefs.length; i += BATCH) {
+        if (this.modelsToken.id !== myToken || this.disposed) return;
+        const slice = allDefs.slice(i, i + BATCH);
+        const entries = await Promise.all(
+          slice.map(async (d) => {
+            if (d.key === "box_hero" && heroT) return [d.key, heroT] as const;
+            return [d.key, await getTemplate(d)] as const;
+          }),
+        );
+        for (const [k, v] of entries) tmpl.set(k, v);
+      }
+      // Re-assert hero after batch (timeout poison must not wipe it)
+      if (heroT) tmpl.set("box_hero", heroT);
+    } catch (err) {
+      console.warn("[populateModels] template batch failed", err);
+      tmpl = new Map();
+      if (heroT) tmpl.set("box_hero", heroT);
     }
+    if (this.modelsToken.id !== myToken || this.disposed) return;
 
     const defByKey = (k: string) =>
       [...CHARACTERS, ...PROPS, ...ANIMALS, ...CREATURES].find((d) => d.key === k);
@@ -9585,7 +9621,18 @@ export class VoxelEngine {
     void loadProjectileBombTemplate();
     // Always have a playable body identity before combat bootstrap
     this.ensurePlayIdentity();
-    void this.bootstrapPlayCombat();
+    // Await body build so we never leave Play with an empty entityGroup while
+    // pointer-lock errors steal the console. Failures are handled inside.
+    void this.bootstrapPlayCombat().then(() => {
+      if (this.disposed || this.mode !== "play") return;
+      this.camView = "third";
+      if (this.heldHolder) this.heldHolder.visible = false;
+      if (this.playerAvatar) this.playerAvatar.visible = true;
+      const n = this.entityGroup?.children.length ?? 0;
+      console.info(
+        `[enterPlay] bodies entityGroup=${n} player=${!!this.playerAvatar} foes=${this.foes.length} allies=${this.allies.length}`,
+      );
+    });
     // Danger Room: MM combat + optional god-aspect / Namma bosses from URL
     this.setupDangerRoomPlay();
     // Default third-person so the player body is visible (V toggles FPS)
@@ -9595,9 +9642,28 @@ export class VoxelEngine {
     // entering Play is a user gesture — create/resume the audio context now so
     // the first trap/hit SFX can actually sound (autoplay policy).
     this.ensureAudio();
-    this.canvas.requestPointerLock?.();
+    // Pointer lock often rejects (iframe / no user gesture / wrong document).
+    // NEVER leave that as Uncaught (in promise) — it is not a character bug.
+    this.safeRequestPointerLock();
     if (this.onModeChange) this.onModeChange("play");
     this.emitCombat(true);
+  }
+
+  /** requestPointerLock returns a Promise in Chromium — always catch rejects. */
+  private safeRequestPointerLock() {
+    try {
+      const el = this.canvas as HTMLCanvasElement & {
+        requestPointerLock?: (opts?: unknown) => Promise<void> | void;
+      };
+      const ret = el.requestPointerLock?.();
+      if (ret != null && typeof (ret as Promise<void>).then === "function") {
+        (ret as Promise<void>).catch(() => {
+          /* WrongDocumentError / security — play continues without lock */
+        });
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   /**

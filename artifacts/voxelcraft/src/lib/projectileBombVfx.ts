@@ -69,10 +69,11 @@ export function loadProjectileBombTemplate(): Promise<THREE.Object3D | null> {
   if (template) return Promise.resolve(template);
   if (loadPromise) return loadPromise;
   loadPromise = (async () => {
-    let root = await loadOnce(PROJECTILE_BOMB_LOCAL);
-    if (!root) root = await loadOnce(PROJECTILE_BOMB_CDN);
+    // CDN first — local /assets/models/projectilebomb.glb is often missing on SPA
+    let root = await loadOnce(PROJECTILE_BOMB_CDN);
+    if (!root) root = await loadOnce(PROJECTILE_BOMB_LOCAL);
     if (!root) {
-      console.warn("[projectileBombVfx] failed to load projectilebomb.glb");
+      // Non-fatal: gun VFX falls back to procedural spheres
       return null;
     }
     template = root;

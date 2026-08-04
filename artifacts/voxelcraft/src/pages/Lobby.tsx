@@ -55,10 +55,13 @@ export default function Lobby() {
   const [handoff, setHandoff] = useState<PlayHandoff | null>(null);
   const handoffApplied = useRef(false);
 
+  // Only hit Realms lobby API when signed-in AND not guest. A bare Grudge JWT
+  // can still 401 Realms /api/lobby/worlds — never spam that for offline guests.
   const worldsQuery = useGetLobbyWorlds({
     query: {
-      enabled: !!account?.sessionToken,
+      enabled: !!account?.sessionToken && !account?.guest,
       queryKey: ["lobby", "worlds"],
+      retry: false,
     },
   });
   const createWorld = useCreateLobbyWorld();
