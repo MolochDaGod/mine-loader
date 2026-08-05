@@ -26,7 +26,7 @@ artifacts/voxelcraft/public/assets/models
 lib/**/dist
 lib/integrations-anthropic-ai
 lib/ai-prompts
-lib/arsenal
+# lib/arsenal required by voxelcraft content/registry (Warlords voxel weapon migration)
 lib/items
 lib/net-protocol
 scripts/audit-unused-content*
