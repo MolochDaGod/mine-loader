@@ -18,7 +18,11 @@ replit.md
 replit.nix
 # Large island shells live on R2 CDN (models/islands/world-fleet/**) — stamp/manifest stay.
 artifacts/voxelcraft/public/assets/islands/**/*.glb
-artifacts/voxelcraft/public/assets/models
+# Large prop/character GLBs under models → R2 only. DO ship avatarbaseraces
+# (tiny race portraits + voxel-race-defaults.json for Avatar Explorer UI).
+artifacts/voxelcraft/public/assets/models/**
+!artifacts/voxelcraft/public/assets/models/avatarbaseraces/
+!artifacts/voxelcraft/public/assets/models/avatarbaseraces/**
 # node_modules reinstalled on Vercel
 **/node_modules
 .history
