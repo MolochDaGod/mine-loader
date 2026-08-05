@@ -46,9 +46,40 @@ export default {
     url.protocol = "https:";
     url.hostname = originHost;
     url.port = "";
+    const pathname = new URL(request.url).pathname;
+    // Avatar Explorer portraits are tiny + redeploy often — never edge-cache 404s.
+    const bustCache =
+      pathname.includes("/avatarbaseraces/") ||
+      (pathname.endsWith(".png") && pathname.startsWith("/assets/models/"));
+    // Drop stale CF edge entries (e.g. 404 HIT before SPA shipped portraits).
+    if (bustCache) {
+      try {
+        await caches.default.delete(request);
+        await caches.default.delete(new Request(url.toString(), { method: "GET" }));
+      } catch {
+        /* ignore */
+      }
+    }
     // Workers derive Host/SNI from URL hostname — do not set Host manually.
-    const res = await fetch(new Request(url, request));
-    const cc = cacheControlFor(new URL(request.url).pathname);
+    const res = await fetch(new Request(url.toString(), request), {
+      cf: bustCache
+        ? { cacheTtl: 0, cacheEverything: false }
+        : undefined,
+    });
+    // Never cache misses — prior 404 HIT blocked avatarbaseraces after SPA ship.
+    if (res.status === 404 || res.status === 403) {
+      const headers = new Headers(res.headers);
+      headers.set("Cache-Control", "private, no-store, max-age=0");
+      headers.set("X-Grudge-Cache-Policy", "mine-edge-no-store-miss");
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    }
+    const cc = bustCache
+      ? "public, max-age=60, stale-while-revalidate=600"
+      : cacheControlFor(pathname);
     if (!cc) return res;
     const headers = new Headers(res.headers);
     headers.set("Cache-Control", cc);
