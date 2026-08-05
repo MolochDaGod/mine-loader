@@ -51,7 +51,11 @@
     },
     {
       "source": "/api/objectstore/:path*",
-      "destination": "https://objectstore.grudge-studio.com/api/:path*"
+      "destination": "https://info.grudge-studio.com/api/:path*"
+    },
+    {
+      "source": "/api/catalogs/:path*",
+      "destination": "https://info.grudge-studio.com/api/v1/:path*"
     },
     {
       "source": "/api/:path*",
