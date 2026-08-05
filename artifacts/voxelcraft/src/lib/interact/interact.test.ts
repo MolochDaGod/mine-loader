@@ -118,4 +118,10 @@ describe("unit orders", () => {
     expect(getOrder("ally_0")?.kind).toBe("auto_harvest");
     clearAllOrders();
   });
+
+  it("allyUnitId is stable for engine assign/tick", async () => {
+    const { allyUnitId } = await import("./unitOrders");
+    expect(allyUnitId(0, "Tank")).toBe("ally_0_Tank");
+    expect(allyUnitId(2, "Healer")).toBe("ally_2_Healer");
+  });
 });

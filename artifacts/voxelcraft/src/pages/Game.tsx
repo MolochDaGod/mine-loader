@@ -1107,6 +1107,9 @@ export default function Game() {
             canvasRef.current?.engine?.setPlayHudMode(m);
             setCombat((prev) => (prev ? { ...prev, hudMode: m } : prev));
           }}
+          onAutoHarvestChange={(on) => {
+            canvasRef.current?.engine?.setPlayerAutoHarvest(on);
+          }}
           worldMeta={{
             seed: world.seed,
             chunkIdx: world.chunkIdx,

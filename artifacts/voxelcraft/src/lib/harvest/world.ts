@@ -144,6 +144,52 @@ export class HarvestWorld {
     );
   }
 
+  /**
+   * Nearest harvestable node for auto-harvest / unit orders.
+   * Prefer exact instanceId when still swingable; else nearest within maxDist.
+   * filterDefId matches defId substring (e.g. "oak" / "hrvd_oak_tree").
+   */
+  nearestAlive(
+    x: number,
+    z: number,
+    maxDist: number,
+    opts?: { instanceId?: string; filterDefId?: string },
+  ): HarvestInstance | null {
+    const maxSq = maxDist * maxDist;
+    if (opts?.instanceId) {
+      const pinned = this.instances.get(opts.instanceId);
+      if (
+        pinned &&
+        (pinned.state === "alive" ||
+          pinned.state === "damaged" ||
+          (pinned.state === "regrowing" && pinned.regrow >= 0.99))
+      ) {
+        const d =
+          (pinned.pos.x - x) * (pinned.pos.x - x) +
+          (pinned.pos.z - z) * (pinned.pos.z - z);
+        if (d <= maxSq) return pinned;
+      }
+    }
+    const filter = opts?.filterDefId?.toLowerCase();
+    let best: HarvestInstance | null = null;
+    let bestD = maxSq;
+    for (const inst of this.alive()) {
+      if (inst.regrow < 0.99 && inst.state === "regrowing") continue;
+      if (filter) {
+        const id = inst.defId.toLowerCase();
+        if (!id.includes(filter) && id !== filter) continue;
+      }
+      const d =
+        (inst.pos.x - x) * (inst.pos.x - x) +
+        (inst.pos.z - z) * (inst.pos.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = inst;
+      }
+    }
+    return best;
+  }
+
   spawnFromDef(
     def: HarvestDef,
     pos: Vec3,

@@ -95,10 +95,42 @@ scene.harvestables = [{
 
 Profession levels surface on **Harvest / Build** plate (`PlayModeHud` + `professionLevels` until bag is fully mirrored into the plate).
 
+### Player Auto Harvest (production)
+
+| Piece | Role |
+|-------|------|
+| `PlayModeHud` ability **Auto** | Toggles React state + `onAutoHarvestChange` |
+| `VoxelEngine.setPlayerAutoHarvest(on)` | Engine flag |
+| `tickPlayerAutoHarvest` in `updatePlay` | Nearest node swing / `tryMineBlock` while **Harvest** HUD mode |
+
+Combat HUD mode does **not** auto-harvest (player is in fight mode). Manual LMB still uses `tryHarvestNodeSwing` + `tryMineBlock`.
+
+### Unit auto-harvest (allies)
+
+| Piece | Role |
+|-------|------|
+| RMB context `assign_auto_harvest` | `orderAutoHarvest(allyUnitId(i, name), …)` |
+| `updateAllies` | Orders **before** combat hold — walk + `tryHarvestToward` |
+| Loot | Same `onLoot` path as the player |
+
+Unit ids: `allyUnitId(index, name)` → `ally_${index}_${name}` (SSOT in `lib/interact/unitOrders.ts`).
+
+### Chests (deployable element)
+
+| Path | Behavior |
+|------|----------|
+| Prop `chest` / `dungeon_chest` | Registered on spawn → E / `open_chest` |
+| Raft modules with chest | `attachChestToRaft` → `registerChest` |
+| Deck `build_chest_on_deck` | Storage bag chest |
+| Bare maps | `ensureStarterChests` on `enterPlay` if zero chests |
+| API | `registerChest(holder, { dungeon?, mixer?, open? })` · `getOpenableChestCount()` |
+
+Open: walk within `CHEST_OPEN_RANGE` (~2.6 m) + **E**, or harvest RMB → Open chest. Loot via `rollChestLoot` → container UI.
+
 ## Tests
 
 ```
-pnpm exec vitest run src/lib/harvest/harvest.test.ts --pool=forks
+pnpm exec vitest run src/lib/harvest/harvest.test.ts src/lib/interact/interact.test.ts --pool=forks
 ```
 
 ## Done: TwoBone IK + debris colliders

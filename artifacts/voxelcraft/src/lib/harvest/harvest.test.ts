@@ -142,6 +142,17 @@ describe("HarvestWorld lifecycle", () => {
     }
   });
 
+  it("nearestAlive finds swingable nodes for auto-harvest", () => {
+    const w = new HarvestWorld(() => 0.1);
+    const oak = getHarvestDef("oak_tree")!;
+    const near = w.spawnFromDef(oak, { x: 2, y: 0, z: 0 }, { worldSeed: 1 });
+    w.spawnFromDef(oak, { x: 20, y: 0, z: 0 }, { worldSeed: 1 });
+    const found = w.nearestAlive(0, 0, 8);
+    expect(found?.instanceId).toBe(near.instanceId);
+    const pinned = w.nearestAlive(0, 0, 30, { instanceId: near.instanceId });
+    expect(pinned?.instanceId).toBe(near.instanceId);
+  });
+
   it("swing damages and can break with loot + profession xp", () => {
     const w = new HarvestWorld(() => 0.1);
     const oak = getHarvestDef("oak_tree")!;

@@ -177,6 +177,9 @@ import {
   orderAutoHarvest,
   orderAutoProfession,
   pickNearestUnit,
+  getOrder,
+  allyUnitId,
+  type UnitOrder,
 } from "./interact";
 import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
 import {
@@ -1546,8 +1549,13 @@ export class VoxelEngine {
   private frameCount = 0;
   private cullPos = new THREE.Vector3();
   private tabHidden = false;
+  /** GF-style fixed-step residual (seconds). */
+  private simAccum = 0;
+  private static readonly FIXED_DT = 1 / 60;
   private onVisibility = () => {
     this.tabHidden = document.hidden;
+    // Drop sim debt when hidden so resume does not explode
+    if (document.hidden) this.simAccum = 0;
   };
 
   /* ---------- EDITOR / PLAY STATE ---------- */
@@ -1633,6 +1641,11 @@ export class VoxelEngine {
   private harvestProfessions: ProfessionBag = {};
   private heldToolItemId: string | null = null;
   private harvestTickAcc = 0;
+  /** Player HUD Auto Harvest toggle — engine ticks swings without LMB. */
+  private playerAutoHarvest = false;
+  private autoHarvestCd = 0;
+  private static readonly AUTO_HARVEST_INTERVAL = 0.55;
+  private static readonly AUTO_HARVEST_RANGE = 4.2;
   private lastHarvestAnim: HarvestAnimIntent | null = null;
   /** Active two-bone IK strike (third-person arm → hit point). */
   private harvestIk: {
@@ -6121,7 +6134,7 @@ export class VoxelEngine {
     this.onContextLost?.();
   };
 
-  /* ---------- RENDER LOOP ---------- */
+  /* ---------- RENDER LOOP (GF fixed-step: FleetGameRuntime pattern) ---------- */
   private animate = () => {
     if (this.disposed || this.contextLost) return;
     this.rafId = requestAnimationFrame(this.animate);
@@ -6140,8 +6153,23 @@ export class VoxelEngine {
 
     this.frameCount++;
     const now = performance.now();
-    const dt = Math.min(0.1, (now - this.lastCloudTime) / 1000);
+    const wallDt = Math.min(0.25, (now - this.lastCloudTime) / 1000);
     this.lastCloudTime = now;
+    // Fixed timestep (1/60) with residual — matches @workspace/grudge-runtime FleetGameLoop
+    this.simAccum += wallDt;
+    const FIXED = VoxelEngine.FIXED_DT;
+    if (this.simAccum < FIXED) {
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        /* webgl edge */
+      }
+      return;
+    }
+    // One sim step per frame max (keep residual); cap spiral
+    if (this.simAccum > FIXED * 4) this.simAccum = FIXED * 4;
+    this.simAccum -= FIXED;
+    const dt = FIXED;
 
     if (this.grassField) {
       this.grassFieldTime += dt;
@@ -9720,6 +9748,8 @@ export class VoxelEngine {
     this.movement = resolveMovement(this.scene_?.custom);
     // Harvest field: seed default nodes (or authored scene.harvestables)
     this.ensureHarvestField(this.lastSeed ?? 0);
+    // Production chests: if map has none, seed starter loot near spawn
+    void this.ensureStarterChests();
     // Sensor/solid wrap for trees/ore/etc. after harvest field exists
     this.syncMeshWrappedColliders();
     this.reachFired.clear();
@@ -10149,6 +10179,48 @@ export class VoxelEngine {
   }
 
   /**
+   * PlayModeHud Auto Harvest ability — when on (Harvest HUD mode), engine
+   * swings at nearest harvest nodes / mineable blocks without LMB.
+   */
+  setPlayerAutoHarvest(on: boolean): void {
+    this.playerAutoHarvest = !!on;
+    if (!on) this.autoHarvestCd = 0;
+  }
+
+  isPlayerAutoHarvest(): boolean {
+    return this.playerAutoHarvest;
+  }
+
+  /**
+   * Deployable chest registration — props, rafts, starter spawns, Forge maps.
+   * E / open_chest use the same list. Returns false if holder already registered.
+   */
+  registerChest(
+    holder: THREE.Object3D,
+    opts?: {
+      dungeon?: boolean;
+      mixer?: THREE.AnimationMixer | null;
+      open?: THREE.AnimationAction | null;
+    },
+  ): boolean {
+    if (!holder) return false;
+    if (this.chests.some((c) => c.holder === holder)) return false;
+    this.chests.push({
+      holder,
+      dungeon: !!opts?.dungeon,
+      opened: false,
+      mixer: opts?.mixer ?? null,
+      open: opts?.open ?? null,
+    });
+    return true;
+  }
+
+  /** Unopened chest count (deploy / smoke). */
+  getOpenableChestCount(): number {
+    return this.chests.filter((c) => !c.opened && c.holder.visible).length;
+  }
+
+  /**
    * Harvest-mode RMB: raycast interactables (chest, boat, harvest, forge, …)
    * and open the context dropdown. Returns true if a menu was opened.
    */
@@ -10253,7 +10325,7 @@ export class VoxelEngine {
         score: dist,
         t: {
           kind: "unit",
-          id: `ally_${i}_${a.name}`,
+          id: allyUnitId(i, a.name),
           label: a.name || "Unit",
           pos: { x: wp.x, y: wp.y, z: wp.z },
         },
@@ -10364,7 +10436,7 @@ export class VoxelEngine {
       }
       case "assign_auto_harvest": {
         const units = this.allies.map((a, i) => ({
-          id: `ally_${i}_${a.name}`,
+          id: allyUnitId(i, a.name),
           x: a.holder.position.x,
           z: a.holder.position.z,
         }));
@@ -10378,7 +10450,7 @@ export class VoxelEngine {
       }
       case "assign_auto_profession": {
         const units = this.allies.map((a, i) => ({
-          id: `ally_${i}_${a.name}`,
+          id: allyUnitId(i, a.name),
           x: a.holder.position.x,
           z: a.holder.position.z,
         }));
@@ -10606,6 +10678,8 @@ export class VoxelEngine {
         enableWashUp: true,
       });
     }
+    // Player Auto Harvest (HUD toggle → engine, not React-only)
+    this.tickPlayerAutoHarvest(dt);
     // dungeon spike traps: damage the player standing on a spike cell, on the
     // same 0.5s DoT cadence as lava (mirrors lavaDmgAcc).
     if (this.dungeonActive && this.dungeonSpikes.length && !this.playDead) {
@@ -12228,6 +12302,18 @@ export class VoxelEngine {
         this.playPos.z - az,
       );
 
+      // RTS unit orders (auto-harvest / auto-profession) — before combat hold
+      const allyIdx = this.allies.indexOf(a);
+      const unitOrder = getOrder(allyUnitId(allyIdx, a.name));
+      if (unitOrder?.kind === "auto_harvest") {
+        this.runAllyAutoHarvest(a, unitOrder, dt);
+        continue;
+      }
+      if (unitOrder?.kind === "auto_profession") {
+        this.runAllyAutoProfession(a, unitOrder, dt);
+        continue;
+      }
+
       // support: mend the player + wounded allies on cooldown regardless of state
       if (a.heals && a.healCd <= 0) {
         let healed = false;
@@ -13716,6 +13802,44 @@ export class VoxelEngine {
       professions: this.harvestProfessions,
       worldHour: this.cfg.tod ?? 12,
     });
+    return this.consumeHarvestSwing(res, { playPlayerAnim: true });
+  }
+
+  /**
+   * Directional harvest swing (auto-harvest + ally unit orders).
+   * Wider arcDot so AFK gather does not require perfect aim.
+   */
+  tryHarvestToward(
+    origin: { x: number; y: number; z: number },
+    target: { x: number; y: number; z: number },
+    toolItemId: string,
+    opts?: { playPlayerAnim?: boolean; toolModel?: string; arcDot?: number },
+  ): boolean {
+    if (this.mode !== "play" || this.playDead) return false;
+    const dx = target.x - origin.x;
+    const dy = target.y + 0.75 - origin.y;
+    const dz = target.z - origin.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const res = this.harvestWorld.applySwing({
+      origin,
+      direction: { x: dx / len, y: dy / len, z: dz / len },
+      reach: MINE_REACH + 0.6,
+      arcDot: opts?.arcDot ?? 0.22,
+      toolItemId,
+      toolModel: opts?.toolModel ?? this.heldKey ?? undefined,
+      professions: this.harvestProfessions,
+      worldHour: this.cfg.tod ?? 12,
+    });
+    return this.consumeHarvestSwing(res, {
+      playPlayerAnim: opts?.playPlayerAnim ?? false,
+    });
+  }
+
+  /** Apply loot / FX / professions from a HarvestWorld.applySwing result. */
+  private consumeHarvestSwing(
+    res: HarvestSwingResult,
+    opts: { playPlayerAnim: boolean },
+  ): boolean {
     if (!res.hit) return false;
     if (res.professions) this.harvestProfessions = res.professions;
     this.lastHarvestAnim = res.anim ?? null;
@@ -13731,13 +13855,11 @@ export class VoxelEngine {
         })),
       );
     }
-    // Hit FX at strike point
     if (res.anim?.ik?.target) {
       const p = res.anim.ik.target;
       this.spawnHitFx(p.x, p.y, p.z, res.broken ? 0.55 : 0.28);
-      this.beginHarvestIk(res.anim.ik);
+      if (opts.playPlayerAnim) this.beginHarvestIk(res.anim.ik);
     }
-    // Debris chunk pool (instanced + sphere colliders) on break
     if (res.broken && res.anim?.chunks && res.anim.chunks.count > 0) {
       const p = res.anim.ik?.target ?? {
         x: this.playPos.x,
@@ -13746,14 +13868,214 @@ export class VoxelEngine {
       };
       this.spawnHarvestDebris(p, res.anim.chunks);
     }
-    // Avatar attack anim (tool swing) — CharacterAnimator path
-    if (this.playerAnimator && res.anim?.playerClips?.length) {
+    if (
+      opts.playPlayerAnim &&
+      this.playerAnimator &&
+      res.anim?.playerClips?.length
+    ) {
       this.playerAnimator.playOnce(res.anim.playerClips, {
         fade: 0.08,
         timeScale: res.anim.timeScale ?? 1,
       });
     }
     return true;
+  }
+
+  /**
+   * Player Auto Harvest tick — nearest node in range, else tryMineBlock.
+   * No combat lunge; light swing only.
+   */
+  private tickPlayerAutoHarvest(dt: number): void {
+    if (!this.playerAutoHarvest) return;
+    if (this.playHudMode !== "harvest") return;
+    if (this.playDead || this.mountedBoat || this.playPaused) return;
+    if (this.playAttackT > 0) return;
+    this.autoHarvestCd = Math.max(0, this.autoHarvestCd - dt);
+    if (this.autoHarvestCd > 0) return;
+
+    const toolId = this.heldToolItemId ?? this.heldKey ?? "hand";
+    const node = this.harvestWorld.nearestAlive(
+      this.playPos.x,
+      this.playPos.z,
+      VoxelEngine.AUTO_HARVEST_RANGE,
+    );
+    if (node) {
+      const hit = this.tryHarvestToward(
+        {
+          x: this.playPos.x,
+          y: this.playPos.y + 1.45,
+          z: this.playPos.z,
+        },
+        node.pos,
+        toolId,
+        { playPlayerAnim: true },
+      );
+      this.autoHarvestCd = hit
+        ? VoxelEngine.AUTO_HARVEST_INTERVAL
+        : 0.22;
+      return;
+    }
+    // Soft terrain mine under crosshair when no node nearby
+    if (this.tryMineBlock()) {
+      this.autoHarvestCd = VoxelEngine.AUTO_HARVEST_INTERVAL + 0.1;
+    } else {
+      this.autoHarvestCd = 0.35;
+    }
+  }
+
+  /** Ally with auto_harvest order: walk to node and swing. Loot → player bag. */
+  private runAllyAutoHarvest(a: Ally, order: UnitOrder, dt: number): void {
+    const ax = a.holder.position.x;
+    const az = a.holder.position.z;
+    let node = this.harvestWorld.nearestAlive(ax, az, 32, {
+      instanceId: order.targetId,
+      filterDefId: order.filter,
+    });
+    if (!node) {
+      node = this.harvestWorld.nearestAlive(
+        order.targetPos.x,
+        order.targetPos.z,
+        18,
+        { filterDefId: order.filter },
+      );
+    }
+    if (node) {
+      order.targetId = node.instanceId;
+      order.targetPos = {
+        x: node.pos.x,
+        y: node.pos.y,
+        z: node.pos.z,
+      };
+    }
+    if (!node) {
+      // Nothing left — regroup on player
+      if (
+        Math.hypot(this.playPos.x - ax, this.playPos.z - az) > a.followDist
+      ) {
+        a.state = "chase";
+        a.animator?.setBase(
+          a.style === "sword" ? ["SwordRun", "Run"] : ["Run"],
+        );
+        this.stepAllyToward(a, this.playPos.x, this.playPos.z, dt);
+      } else {
+        a.state = "idle";
+        a.animator?.setBase("Idle");
+      }
+      return;
+    }
+    const dist = Math.hypot(node.pos.x - ax, node.pos.z - az);
+    a.holder.rotation.y =
+      -Math.atan2(node.pos.z - az, node.pos.x - ax) + Math.PI / 2;
+    if (dist > 2.4) {
+      a.state = "chase";
+      a.animator?.setBase(
+        a.style === "sword" ? ["SwordRun", "Run"] : ["Run"],
+      );
+      this.stepAllyToward(a, node.pos.x, node.pos.z, dt);
+      return;
+    }
+    a.state = "idle";
+    if (a.attackCd > 0) {
+      a.animator?.setBase("Idle");
+      return;
+    }
+    a.attackCd = 0.72;
+    a.animator?.playOnce(["SwordAttack", "GreatSword", "Punch"], {
+      fit: 0.42,
+      fade: 0.08,
+    });
+    // Multi-tool-ish: pick for stone, axe for wood filters, else hand/axe
+    const filt = (order.filter ?? "").toLowerCase();
+    let toolId = "iron_axe";
+    if (
+      filt.includes("ore") ||
+      filt.includes("stone") ||
+      filt.includes("rock") ||
+      filt.includes("mine")
+    ) {
+      toolId = "iron_pickaxe";
+    } else if (
+      filt.includes("herb") ||
+      filt.includes("scrap") ||
+      filt.includes("bush")
+    ) {
+      toolId = "hand";
+    }
+    this.tryHarvestToward(
+      { x: ax, y: a.holder.position.y + 1.2, z: az },
+      node.pos,
+      toolId,
+      { playPlayerAnim: false, toolModel: toolId },
+    );
+  }
+
+  /** Ally with auto_profession: stand at station (jobs tick via workbench list). */
+  private runAllyAutoProfession(a: Ally, order: UnitOrder, dt: number): void {
+    const ax = a.holder.position.x;
+    const az = a.holder.position.z;
+    const tx = order.targetPos.x;
+    const tz = order.targetPos.z;
+    const dist = Math.hypot(tx - ax, tz - az);
+    a.holder.rotation.y = -Math.atan2(tz - az, tx - ax) + Math.PI / 2;
+    if (dist > 1.8) {
+      a.state = "chase";
+      a.animator?.setBase(
+        a.style === "sword" ? ["SwordRun", "Run"] : ["Run"],
+      );
+      this.stepAllyToward(a, tx, tz, dt);
+      return;
+    }
+    a.state = "idle";
+    a.animator?.setBase("Idle");
+  }
+
+  /**
+   * Production fallback: if the map registered zero chests, place 1–2 near spawn
+   * so E-open loot works on bare harvest seeds.
+   */
+  private async ensureStarterChests(): Promise<void> {
+    if (this.chests.length > 0) return;
+    const def =
+      findModelDef("chest") ?? PROPS.find((d) => d.key === "chest");
+    if (!def) return;
+    const tmpl = await getTemplate(def);
+    if (!tmpl || this.disposed || this.chests.length > 0) return;
+    const spots = [
+      {
+        x: this.playPos.x + 3.2,
+        y: this.playPos.y,
+        z: this.playPos.z + 1.5,
+      },
+      {
+        x: this.playPos.x - 2.4,
+        y: this.playPos.y,
+        z: this.playPos.z + 3.0,
+      },
+    ];
+    for (const p of spots) {
+      const inst = instantiate(def, tmpl);
+      // Ground: prefer surface under spot
+      let y = p.y;
+      if (this.getBlockFn) {
+        for (let dy = 8; dy >= -4; dy--) {
+          const cy = Math.floor(p.y) + dy;
+          if (this.solidAtCell(Math.floor(p.x), cy, Math.floor(p.z))) {
+            y = cy + 1;
+            break;
+          }
+        }
+      }
+      inst.holder.position.set(p.x, y, p.z);
+      inst.holder.userData.propKey = "chest";
+      inst.holder.userData.starterChest = true;
+      if (this.propGroup) this.propGroup.add(inst.holder);
+      else this.scene.add(inst.holder);
+      this.registerChest(inst.holder, {
+        dungeon: false,
+        mixer: inst.mixer ?? null,
+        open: Object.values(inst.actions ?? {})[0] ?? null,
+      });
+    }
   }
 
   /** Start two-bone IK envelope toward harvest strike point. */

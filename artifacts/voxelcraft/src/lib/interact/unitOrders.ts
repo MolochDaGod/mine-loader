@@ -26,6 +26,11 @@ export function clearAllOrders(): void {
   orders.clear();
 }
 
+/** Stable unit id for ally slot i (must match VoxelEngine assign / tick). */
+export function allyUnitId(index: number, name: string): string {
+  return `ally_${index}_${name}`;
+}
+
 export function orderAutoHarvest(
   unitId: string,
   targetPos: { x: number; y: number; z: number },

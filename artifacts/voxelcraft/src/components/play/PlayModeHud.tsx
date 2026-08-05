@@ -103,11 +103,14 @@ function SlotFace({
 export function PlayModeHud({
   combat,
   onHudModeChange,
+  onAutoHarvestChange,
   worldMeta,
 }: {
   combat: CombatState | null;
   /** Notify engine so RMB routes to context menu (harvest) vs ADS (combat). */
   onHudModeChange?: (mode: PlayHudMode) => void;
+  /** Wire Auto Harvest ability to VoxelEngine.setPlayerAutoHarvest */
+  onAutoHarvestChange?: (on: boolean) => void;
   /** Seed / window identity for playability */
   worldMeta?: {
     seed: number;
@@ -326,7 +329,12 @@ export function PlayModeHud({
                         plain: `${a.name}\n${a.blurb}`,
                       }}
                       onClick={() => {
-                        if (isAuto) setAutoHarvest((v) => !v);
+                        if (!isAuto) return;
+                        setAutoHarvest((v) => {
+                          const next = !v;
+                          onAutoHarvestChange?.(next);
+                          return next;
+                        });
                       }}
                       item={{
                         id: a.id,
