@@ -10402,8 +10402,22 @@ export class VoxelEngine {
         this.decks.set(deck.id, next);
         return `Placed ${held} on deck`;
       }
-      case "move_item":
-        return "Move item — pick destination (coming soon)";
+      case "move_item": {
+        // Minimal production path: held stack → deck storage when targeting deck/raft/boat
+        const deck = this.ensureDeckForTarget(target);
+        const held = this.heldKey;
+        if (!held) return "Nothing held to move";
+        const next = placeOnDeck(deck, {
+          itemId: held,
+          name: held,
+          emoji: "📦",
+          count: 1,
+          model: held,
+        });
+        if (!next) return "Destination full";
+        this.decks.set(deck.id, next);
+        return `Moved ${held} → deck (${next.storage.length}/${next.capacity})`;
+      }
       case "upgrade_raft":
         this.openForge();
         return "Craft raft upgrades at the forge (QuickCraft)";

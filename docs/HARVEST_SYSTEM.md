@@ -2,6 +2,8 @@
 
 **Fleet bag / camp / lockpick SSOT (Open MMO):** gameopen `docs/LOCATION_INVENTORY_LOCKPICK_SSOT.md` — this file is voxel harvest + chests only.
 
+**Fixed:** Auto Harvest HUD → `setPlayerAutoHarvest`; unit `auto_harvest` ticks; `registerChest` + starter chests; deck `move_item` places held on deck.
+
 Production contract for Mine-Loader harvestables (trees, ore, herbs, scrap, fauna, fishing).
 
 ## Identity (Grudge UUID)

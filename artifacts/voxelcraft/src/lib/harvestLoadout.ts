@@ -134,9 +134,21 @@ export function combatBarSlots(inv: InventoryItem[]): InventoryItem[] {
   for (let i = 0; i < HOTBAR_SIZE; i++) {
     slots.push(inv[i] ?? emptySlot(`hb_${i}`));
   }
-  // 3 extra class/ability placeholders at end of the 12
-  for (let i = 0; i < 3; i++) {
-    slots.push(emptySlot(`class_${i}`));
+  // Fill remaining combat bar from backpack weapons/tools (real items only)
+  for (let i = HOTBAR_SIZE; i < inv.length && slots.length < 12; i++) {
+    const it = inv[i];
+    if (!it || isEmptySlot(it)) continue;
+    if (
+      it.kind === "weapon" ||
+      it.kind === "tool" ||
+      it.magic ||
+      it.ranged
+    ) {
+      slots.push(it);
+    }
+  }
+  while (slots.length < 12) {
+    slots.push(emptySlot(`pad_${slots.length}`));
   }
   return slots.slice(0, 12);
 }
