@@ -65,14 +65,28 @@ function SlotCard({
         </div>
       )}
       <div className="relative flex h-36 items-center justify-center bg-gradient-to-b from-slate-800/80 to-slate-950">
-        <div
-          className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-white/15 text-4xl shadow-inner"
-          style={{
-            background: `radial-gradient(circle at 35% 30%, #${plan.tintHex.toString(16).padStart(6, "0")}88, #111)`,
-          }}
-        >
-          {empty ? "＋" : plan.weaponStyle === "magic" ? "🔮" : plan.weaponStyle === "bow" ? "🏹" : "⚔️"}
-        </div>
+        {empty ? (
+          <div
+            className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-white/15 text-4xl shadow-inner"
+            style={{
+              background: `radial-gradient(circle at 35% 30%, #${plan.tintHex.toString(16).padStart(6, "0")}88, #111)`,
+            }}
+          >
+            ＋
+          </div>
+        ) : (
+          <img
+            src={plan.portraitUrl}
+            alt=""
+            className="h-28 w-28 rounded-xl border-2 border-white/15 object-cover shadow-inner"
+            style={{
+              boxShadow: `0 0 24px #${plan.tintHex.toString(16).padStart(6, "0")}55`,
+            }}
+            onError={(e) => {
+              e.currentTarget.style.display = "none";
+            }}
+          />
+        )}
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <div className="font-mono text-sm font-black uppercase tracking-wide text-foreground">

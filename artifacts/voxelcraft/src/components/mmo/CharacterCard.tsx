@@ -38,7 +38,8 @@ export function CharacterCard() {
     () => skillKitForStyle(plan.weaponStyle),
     [plan.weaponStyle],
   );
-  const portrait = MMO.avatarExample;
+  // Race portraits from avatarbaseraces pack (Explorer assist), not Warlords GLB thumbs
+  const portrait = plan.portraitUrl || MMO.avatarExample;
   const classLabel = plan.classId || plan.raceId || "Explorer";
 
   return (
@@ -50,7 +51,7 @@ export function CharacterCard() {
             alt=""
             className="mmo-char-card__portrait"
             onError={(e) => {
-              e.currentTarget.src = MMO.charExample;
+              e.currentTarget.src = MMO.avatarExample || MMO.charExample;
             }}
           />
         </div>

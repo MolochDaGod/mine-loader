@@ -52,4 +52,41 @@ describe("resolvePlayerAvatar", () => {
     };
     expect(resolvePlayerAvatar(ch).pipeline).toBe("box_hero");
   });
+
+  it("never uses grudge6 pipeline for paper races (Explorer + avatarbaseraces)", () => {
+    for (const raceId of ["human", "orc", "elf", "dwarf", "undead", "barbarian"]) {
+      const ch: FleetCharacter = {
+        id: `c-${raceId}`,
+        name: raceId,
+        raceId,
+        classId: "warrior",
+        config: {
+          model3d: `models/grudge6/races/WK_Characters.glb`,
+          renderPipeline: "grudge6",
+        },
+      };
+      const plan = resolvePlayerAvatar(ch);
+      expect(plan.pipeline).not.toBe("grudge6" as never);
+      expect(plan.pipeline === "box_hero" || plan.pipeline === "voxel_tvs").toBe(
+        true,
+      );
+      expect(plan.catalogKey).not.toMatch(/grudge6/i);
+      expect(plan.portraitUrl).toContain("avatarbaseraces");
+      expect(plan.portraitUrl).toContain(`${raceId === "barbarian" ? "barbarian" : raceId}-portrait`);
+      expect(plan.heightM).toBeGreaterThan(1);
+    }
+  });
+
+  it("maps wk_ prefix race to human assist portrait", () => {
+    const ch: FleetCharacter = {
+      id: "wk1",
+      name: "Knight",
+      raceId: "wk_warrior",
+      classId: "knight",
+    };
+    const plan = resolvePlayerAvatar(ch);
+    expect(plan.raceId).toBe("human");
+    expect(plan.pipeline).toBe("box_hero");
+    expect(plan.portraitUrl).toContain("human-portrait");
+  });
 });

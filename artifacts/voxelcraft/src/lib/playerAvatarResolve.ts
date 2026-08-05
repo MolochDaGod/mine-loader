@@ -1,39 +1,54 @@
 /**
- * Resolve fleet (Builder Postgres) characters → Mine-Loader avatar load plan.
+ * Resolve fleet (Builder Postgres) characters → Mine-Loader **Avatar Explorer** plan.
  *
- * Sources:
- *  - Grudge6 / Foundry 4-slot heroes: raceId + model3d → CDN models/grudge6/*.glb
- *  - Voxel / Realms skins: config.avatarKey or class → TVS catalog keys
- *  - Guest / fallback: box_hero "Explorer" (local SPA asset + full clip set)
+ * SSOT (era=voxel / Realms only — never Warlords grudge6 play body):
+ *  1. Guest / empty → box_hero Explorer
+ *  2. Race look + portraits → public/assets/models/avatarbaseraces (Avatar Edit 6 races)
+ *  3. Mesh → box_hero (animated) OR explicit TVS catalog key — never grudge6 GLB on maps
+ *  4. Roster → fleetCharacters.ts GET /api/characters?era=voxel
  *
- * SSOT for roster: fleetCharacters.ts (Railway /api/characters).
+ * @see voxelRaceCatalog.ts · docs/WARLORDS_VOXEL_BRIDGE.md · docs/VOXEL_PLAY_BEST_PRACTICES.md
  */
 
 import { findModelDef, type ModelDef } from "@workspace/asset-catalog";
 import type { FleetCharacter } from "./fleetCharacters";
-import { CDN_ASSET_BASE } from "./renderPipeline";
+import {
+  getVoxelRaceDefault,
+  voxelRaceHeightM,
+  voxelRacePortraitUrl,
+  voxelRaceTintHex,
+} from "./voxelRaceCatalog";
 
-export type AvatarPipeline = "grudge6" | "voxel_tvs" | "box_hero";
+export type AvatarPipeline = "voxel_tvs" | "box_hero";
 
 export interface PlayerAvatarPlan {
   pipeline: AvatarPipeline;
   /** Catalog key for getTemplate / instantiate */
   catalogKey: string;
   modelDef: ModelDef | null;
-  /** Optional absolute CDN URL override */
+  /** Optional absolute CDN URL override (TVS/CDN only — not grudge6 player) */
   cdnUrl: string | null;
   raceId: string;
   classId: string;
   displayName: string;
   characterId: string | null;
-  /** Role tint when using box_hero / no textured race mesh */
+  /** Role tint when using box_hero / race default */
   tintHex: number;
   /** Beam / VFX palette key */
   vfxRole: string;
   /** Preferred weapon style for anim + skills */
   weaponStyle: "sword" | "bow" | "magic" | "gun" | "unarmed";
-  /** Prefer third-person for grudge6 readability */
   preferThirdPerson: boolean;
+  /** SI height from avatarbaseraces defaults (explorer 1.8) */
+  heightM: number;
+  /** Same-origin race portrait PNG */
+  portraitUrl: string;
+  /** Avatar Edit AV1 code when race default known */
+  avatarCode: string | null;
+  /** avatar-human style id */
+  avatarId: string | null;
+  /** Avatar Edit look blob (skin/shirt/…) for modular heads */
+  look: Record<string, unknown> | null;
 }
 
 /** Stable guest / offline id — never collides with Builder UUIDs. */
@@ -55,33 +70,14 @@ export function guestExplorerCharacter(
     config: {
       avatarKey: "box_hero",
       pipeline: "box_hero",
+      baseId: "explorer",
       guest: true,
+      renderPipeline: "voxel",
     },
   };
 }
 
-const RACE_TINT: Record<string, number> = {
-  human: 0xc4a574,
-  orc: 0x4a7c3f,
-  elf: 0x7ec8a0,
-  dwarf: 0xb08050,
-  undead: 0x8fbc8f,
-  barbarian: 0xc45c26,
-  darkelf: 0x6b5b95,
-  explorer: 0x44c9a8,
-  default: 0x44c9a8,
-};
-
-const GRUDGE6_RACES = new Set([
-  "human",
-  "orc",
-  "elf",
-  "dwarf",
-  "undead",
-  "barbarian",
-]);
-
-/** classId / config → TVS voxel character key (4-slot “voxel” heroes). */
+/** classId / config → TVS voxel character key (optional skin override). */
 const CLASS_TO_VOXEL: Record<string, string> = {
   warrior: "knight",
   fighter: "knight",
@@ -137,10 +133,11 @@ function raceFromCharacter(ch: FleetCharacter | null): string {
     ch.raceId ||
     (ch.config?.raceId as string) ||
     (ch.config?.race as string) ||
+    (ch.config?.avatarRace as string) ||
     "";
   let r = norm(raw);
-  // grudge6 prefixes
-  if (r.startsWith("wk_") || r === "wk") r = "human";
+  // grudge6 prefixes must collapse to paper race (still Explorer mesh)
+  if (r.startsWith("wk_") || r === "wk" || r === "western_kingdoms") r = "human";
   if (r.startsWith("brb_") || r === "brb") r = "barbarian";
   if (r.startsWith("orc_")) r = "orc";
   if (r.startsWith("elf_")) r = "elf";
@@ -148,6 +145,8 @@ function raceFromCharacter(ch: FleetCharacter | null): string {
   if (r.startsWith("ud_") || r.includes("undead")) r = "undead";
   if (r === "dark_elf" || r === "darkelf") r = "elf";
   if (r === "explorer" || r === "guest") r = "explorer";
+  // avatar-human style ids from Avatar Edit
+  if (r.startsWith("avatar_")) r = r.slice("avatar_".length);
   return r || "explorer";
 }
 
@@ -171,6 +170,19 @@ function avatarKeyFromConfig(ch: FleetCharacter | null): string | null {
   return typeof k === "string" && k ? norm(k) : null;
 }
 
+/** True if path/url is a grudge6 / Toon RTS kit — banned as Realms player body. */
+function isGrudge6Path(path: string | null | undefined): boolean {
+  if (!path) return false;
+  const p = path.toLowerCase();
+  return (
+    p.includes("grudge6") ||
+    p.includes("toon") ||
+    p.includes("rts_toon") ||
+    /\/models\/grudge6\//.test(p) ||
+    /wk_|brb_|dwf_|orc_|elf_|ud_characters/.test(p)
+  );
+}
+
 function model3dPath(ch: FleetCharacter | null): string | null {
   if (!ch) return null;
   const m =
@@ -182,7 +194,10 @@ function model3dPath(ch: FleetCharacter | null): string | null {
 }
 
 function boxHeroPlan(
-  base: Omit<PlayerAvatarPlan, "pipeline" | "catalogKey" | "modelDef" | "cdnUrl">,
+  base: Omit<
+    PlayerAvatarPlan,
+    "pipeline" | "catalogKey" | "modelDef" | "cdnUrl"
+  >,
 ): PlayerAvatarPlan {
   const def = findModelDef("box_hero");
   return {
@@ -195,9 +210,30 @@ function boxHeroPlan(
   };
 }
 
+function raceAssistFields(raceId: string): {
+  tintHex: number;
+  heightM: number;
+  portraitUrl: string;
+  avatarCode: string | null;
+  avatarId: string | null;
+  look: Record<string, unknown> | null;
+} {
+  const def = getVoxelRaceDefault(raceId === "explorer" ? "human" : raceId);
+  return {
+    tintHex: voxelRaceTintHex(raceId === "explorer" ? null : raceId),
+    heightM: voxelRaceHeightM(raceId === "explorer" ? null : raceId),
+    portraitUrl: voxelRacePortraitUrl(
+      raceId === "explorer" ? "human" : raceId,
+    ),
+    avatarCode: def?.code ?? null,
+    avatarId: def?.avatarId ?? (raceId === "explorer" ? "avatar-explorer" : null),
+    look: (def?.look as Record<string, unknown>) ?? null,
+  };
+}
+
 /**
  * Build load plan for the active fleet character (or guest explorer).
- * Guests and explorer class always resolve to animated box_hero.
+ * Guests and all race names resolve to Explorer mesh pipeline + race assist data.
  */
 export function resolvePlayerAvatar(
   ch: FleetCharacter | null | undefined,
@@ -208,7 +244,17 @@ export function resolvePlayerAvatar(
   const displayName = character.name || "Explorer";
   const raceId = raceFromCharacter(character);
   const classId = classFromCharacter(character);
-  const tintHex = RACE_TINT[raceId] ?? RACE_TINT.explorer;
+  const assist = raceAssistFields(raceId);
+  // Prefer saved look/tint from character config when present
+  const savedLook =
+    (character.config?.look as Record<string, unknown>) ||
+    (character.config?.voxelLook as Record<string, unknown>) ||
+    (character.saveData?.realms as { look?: Record<string, unknown> })?.look ||
+    null;
+  const tintHex =
+    typeof character.config?.tintHex === "number"
+      ? (character.config.tintHex as number)
+      : assist.tintHex;
   const weaponStyle = CLASS_WEAPON[classId] ?? "sword";
   const vfxRole =
     weaponStyle === "magic"
@@ -230,9 +276,14 @@ export function resolvePlayerAvatar(
     vfxRole,
     weaponStyle,
     preferThirdPerson: true as const,
+    heightM: assist.heightM,
+    portraitUrl: assist.portraitUrl,
+    avatarCode: assist.avatarCode,
+    avatarId: assist.avatarId,
+    look: savedLook ?? assist.look,
   };
 
-  // Guest / explorer → always animated box_hero (production-proven)
+  // Guest / explorer class → always animated box_hero
   if (
     !ch ||
     character.id === GUEST_EXPLORER_ID ||
@@ -243,51 +294,33 @@ export function resolvePlayerAvatar(
     return boxHeroPlan(base);
   }
 
-  // 1) Explicit model3d absolute/relative path from Builder / avatar editor
+  // Explicit model3d — only if NOT a grudge6 path (Warlords kits banned on Realms)
   const m3d = model3dPath(character);
-  if (m3d) {
-    const isAbs = /^https?:\/\//i.test(m3d);
-    const cdnUrl = isAbs
-      ? m3d
-      : `${CDN_ASSET_BASE.replace(/\/$/, "")}/${m3d.replace(/^\//, "")}`;
-    const raceKey = `grudge6_${raceId}`;
-    const def = findModelDef(raceKey) ?? findModelDef("box_hero");
-    return {
-      pipeline: GRUDGE6_RACES.has(raceId) ? "grudge6" : "box_hero",
-      catalogKey: def?.key ?? "box_hero",
-      modelDef: def
-        ? {
-            ...def,
-            cdnKey: isAbs ? undefined : m3d,
-            file: isAbs ? def.file : m3d.split("/").pop() || def.file,
-          }
-        : null,
-      cdnUrl,
-      ...base,
-    };
-  }
-
-  // 2) Grudge6 race CDN (Foundry / Warlords modular)
-  if (GRUDGE6_RACES.has(raceId)) {
-    const key = `grudge6_${raceId}`;
-    const def = findModelDef(key) ?? findModelDef(`race_${raceId}`);
-    if (def) {
-      return {
-        pipeline: "grudge6",
-        catalogKey: def.key,
-        modelDef: def,
-        cdnUrl: def.cdnKey
-          ? `${CDN_ASSET_BASE.replace(/\/$/, "")}/${def.cdnKey}`
-          : null,
-        ...base,
-      };
+  if (m3d && !isGrudge6Path(m3d)) {
+    const key = avatarKeyFromConfig(character);
+    if (key && key !== "box_hero") {
+      const def = findModelDef(key);
+      if (def) {
+        return {
+          pipeline: "voxel_tvs",
+          catalogKey: def.key,
+          modelDef: def,
+          cdnUrl: null,
+          ...base,
+        };
+      }
     }
   }
 
-  // 3) Voxel / TVS 4-slot skins (config.avatarKey or class map)
+  // Explicit TVS / voxel catalog skin (config.avatarKey or class map)
   const voxelKey =
     avatarKeyFromConfig(character) || CLASS_TO_VOXEL[classId] || null;
-  if (voxelKey && voxelKey !== "box_hero") {
+  if (
+    voxelKey &&
+    voxelKey !== "box_hero" &&
+    !isGrudge6Path(voxelKey) &&
+    !voxelKey.startsWith("grudge6")
+  ) {
     const def = findModelDef(voxelKey);
     if (def) {
       return {
@@ -300,7 +333,7 @@ export function resolvePlayerAvatar(
     }
   }
 
-  // 4) box_hero fallback (always works offline + has clips)
+  // Default: box_hero Explorer body + avatarbaseraces race assist (tint/portrait/look)
   return boxHeroPlan(base);
 }
 
@@ -322,6 +355,13 @@ export function defaultHeldForStyle(
   }
 }
 
-/** External avatar editor (fleet shared assets). */
+/**
+ * Open Avatar Edit / external editor for **voxel** explorers.
+ * Prefer Open Avatar surface when embedded; fall back to shared editor.
+ */
 export const AVATAR_EDITOR_URL =
+  "https://open.grudge-studio.com/?door=avatar&era=voxel";
+
+/** Legacy external editor (still valid for tools). */
+export const AVATAR_EDITOR_URL_LEGACY =
   "https://threejs-rapier-react-three-controll.vercel.app/avatar";

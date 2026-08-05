@@ -85,6 +85,9 @@ Invalid product story (do not document or implement):
 | `fleetCharacters.ts` | Fetches **voxel** era; filters out warlords rows |
 | `fleetEraBridge.ts` | Account handoff / open other game — not cross-play avatars |
 | `worldScale.ts` | Voxel cube + explorer height SSOT |
+| `voxelRaceCatalog.ts` | **avatarbaseraces** defaults + portraits (Avatar Explorer) |
+| `playerAvatarResolve.ts` | box_hero / TVS only — **never** grudge6 player body |
+| `docs/AVATAR_BASE_RACES.md` | Pack layout + Open connections |
 
 ---
 
