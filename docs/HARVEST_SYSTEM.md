@@ -1,5 +1,7 @@
 # Harvest system — colliders, UUIDs, professions, anims, respawn
 
+**Fleet bag / camp / lockpick SSOT (Open MMO):** gameopen `docs/LOCATION_INVENTORY_LOCKPICK_SSOT.md` — this file is voxel harvest + chests only.
+
 Production contract for Mine-Loader harvestables (trees, ore, herbs, scrap, fauna, fishing).
 
 ## Identity (Grudge UUID)
