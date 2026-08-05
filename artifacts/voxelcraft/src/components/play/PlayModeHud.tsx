@@ -18,7 +18,7 @@ import { resolvePlayerAvatar } from "@/lib/playerAvatarResolve";
 import {
   guestExplorerCharacter,
   GUEST_EXPLORER_ID,
-} from "@/lib/fleetCharacters";
+} from "@/lib/playerAvatarResolve";
 import {
   formatItemInfo,
   formatSkillInfo,
