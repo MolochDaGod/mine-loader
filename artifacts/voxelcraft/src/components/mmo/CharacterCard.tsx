@@ -4,8 +4,8 @@ import { totalDefense } from "@/lib/items";
 import {
   guestExplorerCharacter,
   GUEST_EXPLORER_ID,
-} from "@/lib/fleetCharacters";
-import { resolvePlayerAvatar } from "@/lib/playerAvatarResolve";
+  resolvePlayerAvatar,
+} from "@/lib/playerAvatarResolve";
 import { skillKitForStyle } from "@/lib/weaponSkills";
 import { MMO } from "@/lib/mmoUi";
 import { MmoPanel, MmoTheme } from "./MmoChrome";
