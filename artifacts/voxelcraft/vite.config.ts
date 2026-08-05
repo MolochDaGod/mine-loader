@@ -37,6 +37,25 @@ export default defineConfig({
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
       "@assets": path.resolve(import.meta.dirname, "..", "..", "attached_assets"),
+      // Workspace packages (pnpm + Vite rollup; required for Vercel SPA build)
+      "@workspace/arsenal": path.resolve(
+        import.meta.dirname,
+        "..",
+        "..",
+        "lib",
+        "arsenal",
+        "src",
+        "index.ts",
+      ),
+      "@workspace/asset-catalog": path.resolve(
+        import.meta.dirname,
+        "..",
+        "..",
+        "lib",
+        "asset-catalog",
+        "src",
+        "index.ts",
+      ),
     },
     dedupe: ["react", "react-dom", "three"],
   },
