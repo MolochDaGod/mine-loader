@@ -161,6 +161,41 @@ export const MC_CLONE_BLOCKS: McCloneBlockDef[] = [
   { cloneId: 12, cloneName: "jungleLeaves", terrainType: "leaves", materialId: null, visible: true },
   { cloneId: 13, cloneName: "cactus", terrainType: "cactus", materialId: "cactus", visible: true },
   { cloneId: 14, cloneName: "jungleGrass", terrainType: "grass", materialId: "grass_block", visible: true },
+  // Extended from minecraft_block_pack.glb (Minecraft pack codex · 2026-08)
+  {
+    cloneId: 15,
+    cloneName: "gold_ore",
+    terrainType: "stone",
+    materialId: "raw_gold",
+    visible: true,
+    resource: true,
+    scarcity: 0.92,
+    scale: { x: 45, y: 45, z: 45 },
+  },
+  {
+    cloneId: 16,
+    cloneName: "diamond_ore",
+    terrainType: "stone",
+    materialId: "diamond",
+    visible: true,
+    resource: true,
+    scarcity: 0.96,
+    scale: { x: 55, y: 55, z: 55 },
+  },
+  {
+    cloneId: 17,
+    cloneName: "redstone_ore",
+    terrainType: "stone",
+    materialId: "redstone",
+    visible: true,
+    resource: true,
+    scarcity: 0.88,
+    scale: { x: 35, y: 35, z: 35 },
+  },
+  { cloneId: 18, cloneName: "cobblestone", terrainType: "stone", materialId: "cobblestone", visible: true },
+  { cloneId: 19, cloneName: "planks", terrainType: "planks", materialId: "oak_planks", visible: true },
+  { cloneId: 20, cloneName: "brick", terrainType: "brick", materialId: "brick", visible: true },
+  { cloneId: 21, cloneName: "gravel", terrainType: "sand", materialId: "gravel", visible: true },
 ];
 
 export const MC_CLONE_RESOURCES = MC_CLONE_BLOCKS.filter((b) => b.resource);
@@ -207,20 +242,25 @@ export type FirstPersonViewConfig = {
   maxSpeed: number;
 };
 
-/** Production FPS defaults — improved over both clone and prior hardcodes. */
+/**
+ * Production FPS defaults — Minecraft first-person hybrid.
+ * Rest pose inspired by dgreenheck/minecraft-threejs-clone Player.setTool
+ * (pos 0.6,-0.3,-0.5 · scale 0.5) but shifted for combat readability + larger
+ * blocky arm viewmodel (see VoxelEngine.buildFirstPersonArm).
+ */
 export const MC_FP_VIEW: FirstPersonViewConfig = {
   fov: 72,
   fovThird: 58,
-  // Hybrid: clone's right-side tool feel + combat-readable lower placement
-  restPosition: { x: 0.38, y: -0.32, z: -0.52 },
+  // Lower-right MC fist: arm fills corner, tool tip near screen center
+  restPosition: { x: 0.42, y: -0.38, z: -0.48 },
   restRotation: {
-    x: (8 * Math.PI) / 180,
-    y: (-22 * Math.PI) / 180,
-    z: (22 * Math.PI) / 180,
+    x: (12 * Math.PI) / 180,
+    y: (-28 * Math.PI) / 180,
+    z: (28 * Math.PI) / 180,
   },
-  toolScale: 0.55,
-  swingAmp: 1.65,
-  bobAmp: 0.018,
+  toolScale: 0.62,
+  swingAmp: 1.75,
+  bobAmp: 0.022,
   blockReach: 4.5,
   sprintMult: 1.45,
   /** SI explorer (matches worldScale EXPLORER_HEIGHT_M / box_hero 1.8 m). */

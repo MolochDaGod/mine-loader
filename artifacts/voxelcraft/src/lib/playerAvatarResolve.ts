@@ -99,6 +99,13 @@ const CLASS_TO_VOXEL: Record<string, string> = {
   barbarian: "farm_hand",
   farmer: "farm_farmer",
   explorer: "box_hero",
+  // Elf_Free prefabs (CraftPix free pack → characters/elf_free)
+  elf: "elf_free",
+  fire_elf: "fire_elf",
+  ice_elf: "ice_elf",
+  firemage: "fire_elf",
+  icemage: "ice_elf",
+  frost_mage: "ice_elf",
 };
 
 const CLASS_WEAPON: Record<string, PlayerAvatarPlan["weaponStyle"]> = {
@@ -174,12 +181,25 @@ function avatarKeyFromConfig(ch: FleetCharacter | null): string | null {
 function isGrudge6Path(path: string | null | undefined): boolean {
   if (!path) return false;
   const p = path.toLowerCase();
+  // Elf_Free / free-pack keys contain "elf_" but are NOT grudge6 modular kits
+  if (
+    p === "elf_free" ||
+    p === "fire_elf" ||
+    p === "ice_elf" ||
+    p.includes("characters/elf_free") ||
+    p.includes("models/free/elf")
+  ) {
+    return false;
+  }
   return (
     p.includes("grudge6") ||
     p.includes("toon") ||
     p.includes("rts_toon") ||
     /\/models\/grudge6\//.test(p) ||
-    /wk_|brb_|dwf_|orc_|elf_|ud_characters/.test(p)
+    // grudge6 modular race prefixes (path or key) — not free-pack elf_*
+    /(?:^|\/|_)(wk_|brb_|dwf_|orc_)/.test(p) ||
+    p.includes("elf_characters") ||
+    p.includes("ud_characters")
   );
 }
 
@@ -307,6 +327,8 @@ export function resolvePlayerAvatar(
           modelDef: def,
           cdnUrl: null,
           ...base,
+          // TVS production SI (voxgrudge finalizeGameDelivery CHARACTER_HEIGHT_M)
+          heightM: 2.0,
         };
       }
     }
@@ -329,6 +351,7 @@ export function resolvePlayerAvatar(
         modelDef: def,
         cdnUrl: null,
         ...base,
+        heightM: 2.0,
       };
     }
   }

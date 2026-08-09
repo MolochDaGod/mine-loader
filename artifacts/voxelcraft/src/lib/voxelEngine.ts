@@ -85,6 +85,11 @@ import {
   type WeaponStyle as SkillWeaponStyle,
 } from "./weaponSkills";
 import {
+  deployBenderEffect,
+  effectIdForWeaponSkill,
+} from "./benderSpellVfx";
+import { tvsFoeBrain } from "./tvsRegistry";
+import {
   preloadProductionAssets,
   RACE_COMBAT_TINT,
   productionEnvSummary,
@@ -1853,6 +1858,8 @@ export class VoxelEngine {
   private camDistCur = 5.2; // smoothed distance after terrain collision pull-in
   // visible animated player body (a tinted box_hero), shown in third-person
   private playerAvatar: THREE.Group | null = null;
+  /** Throttle auto-rebuild when body is missing mid-play */
+  private avatarRebuildAcc = 0;
   private playerAnimator: CharacterAnimator | null = null;
   private playerToken = 0; // guards stale async avatar builds across enter/exit
 
@@ -4539,6 +4546,15 @@ export class VoxelEngine {
     this.parachuteMesh = null;
     this.parachuteToken++;
     this.airborneT = 0;
+    // CRITICAL: entityGroup.clear() detaches the player mesh but used to leave
+    // playerAvatar pointing at an orphan (not in scene) → third-person body
+    // "invisible" forever while updatePlayerAvatar kept driving the ghost.
+    if (this.playerAnimator) {
+      this.playerAnimator.dispose();
+      this.playerAnimator = null;
+    }
+    this.playerAvatar = null;
+    this.playerToken++; // cancel in-flight buildPlayerAvatar
     // NOTE: instances share cached template geometry/materials — only detach,
     // never dispose, or the shared templates would be corrupted.
     this.entityGroup?.clear();
@@ -4622,23 +4638,47 @@ export class VoxelEngine {
         baseScale: inst.holder.scale.x,
       });
     };
-    // Friendly NPC allies ("the team"): same animated-humanoid path as enemies,
-    // but tinted by combat role and flagged `ally` on the patrol so buildAllies
-    // (not buildFoes) turns them into friendly combat agents at Play time.
-    const spawnAlly = (cx: number, cz: number, loadout: AllyLoadout) => {
-      const inst = instantiate(def, t);
+    // Friendly NPC allies ("the team"): prefer TVS modelCatalog key from
+    // loadout.model (showcase packs); fall back to box_hero combat rig when
+    // missing or unloadable. Ally brain still drives role via loadoutToStats.
+    const spawnAlly = async (cx: number, cz: number, loadout: AllyLoadout) => {
+      const stats = loadoutToStats(loadout);
+      let allyDef = def;
+      let allyT = t;
+      const wantKey = (loadout.model || "").trim();
+      if (wantKey && wantKey !== "box_hero") {
+        const tvs = CHARACTERS.find((d) => d.key === wantKey);
+        if (tvs) {
+          const tt = await getTemplate(tvs);
+          if (
+            !this.disposed &&
+            this.modelsToken.id === myToken &&
+            tt
+          ) {
+            allyDef = tvs;
+            allyT = tt;
+          }
+        }
+      }
+      if (!allyT) return;
+      const inst = instantiate(allyDef, allyT);
       const ix = Math.max(0, Math.min(CHUNK - 1, Math.round(cx)));
       const iz = Math.max(0, Math.min(CHUNK - 1, Math.round(cz)));
       const y = heights[iz * CHUNK + ix] + 1;
       const model = inst.holder.children[0];
-      if (model) model.rotation.y += HUMANOID_FACE_YAW;
-      const stats = loadoutToStats(loadout);
-      this.tintHumanoid(inst.holder, "ally_" + stats.role, stats.tint);
+      // HUMANOID_FACE_YAW is a box_hero-rig constant; TVS GLBs are baked art-forward.
+      const isTvs = allyDef.key !== "box_hero";
+      if (model && !isTvs) model.rotation.y += HUMANOID_FACE_YAW;
+      // Soft role tint for box_hero only — TVS keeps pack textures.
+      if (!isTvs) {
+        this.tintHumanoid(inst.holder, "ally_" + stats.role, stats.tint);
+      }
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       if (loadout.scale) inst.holder.scale.multiplyScalar(loadout.scale);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       inst.holder.visible = true;
       this.entityGroup!.add(inst.holder);
+      // AttackStyle is unarmed|sword|magic — ranged uses sword telegraph + role brain for bolts
       const style: AttackStyle = stats.role === "support" ? "magic" : "sword";
       if (inst.mixer && inst.actions) {
         const animator = this.makeGroundedAnimator(
@@ -4655,6 +4695,7 @@ export class VoxelEngine {
         });
         this.foeAnim.set(inst.holder, { animator, style });
       }
+      // Held weapon only when mesh has no baked prop / for combat telegraph.
       this.attachStyleWeapon(inst.holder, style);
       this.patrols.push({
         holder: inst.holder,
@@ -4679,13 +4720,15 @@ export class VoxelEngine {
     );
     for (const m of map.minions ?? [])
       spawn(m.x, m.z, "villager", false, "Enemy", m.scale ?? 1);
-    for (const a of map.allies ?? [])
-      spawnAlly(a.x, a.z, {
+    for (const a of map.allies ?? []) {
+      await spawnAlly(a.x, a.z, {
         name: a.name ?? "Ally",
         weapon: a.weapon ?? "Sword",
         skills: a.skills ?? [],
         scale: a.scale,
+        model: a.model,
       });
+    }
   }
 
   /**
@@ -6664,8 +6707,9 @@ export class VoxelEngine {
     rot: [number, number, number];
     scale: number;
   } {
-    // grip anchored slightly into the fist (a touch forward into the fingers)
-    const pos: [number, number, number] = [0.18, -0.17, -0.16];
+    // Fist front in heldHolder (matches buildFirstPersonArm knuckle/fist blocks)
+    const pos: [number, number, number] = [0.14, -0.16, -0.22];
+    const ts = MC_FP_VIEW.toolScale;
     // swords (pixel tools + MagicaVoxel — load-time flip uprights OBJ arsenal)
     if (
       key.startsWith("sword_") ||
@@ -6674,13 +6718,13 @@ export class VoxelEngine {
       key === "scimitar" ||
       key === "falchion"
     )
-      return { pos, rot: [-12, 0, 6], scale: 0.4 };
+      return { pos, rot: [-18, 8, 12], scale: 0.48 * ts };
     // short blade — bring it up bigger so it reads in the fist
     if (key === "rondel_dagger")
-      return { pos: [0.18, -0.18, -0.16], rot: [-12, 0, 6], scale: 0.52 };
+      return { pos: [0.14, -0.17, -0.2], rot: [-16, 6, 10], scale: 0.58 * ts };
     // axes — turn the head a touch so its profile shows
     if (key.startsWith("axe_") || key === "battle_axe")
-      return { pos, rot: [-10, 10, 6], scale: 0.42 };
+      return { pos, rot: [-14, 18, 10], scale: 0.5 * ts };
     // premium meshopt packs often lie on +Z — pitch upright
     if (
       key === "mc_sword" ||
@@ -6689,50 +6733,67 @@ export class VoxelEngine {
       key === "mc_iron_spear" ||
       key === "mc_mace"
     )
-      return { pos, rot: [90, 0, 6], scale: 0.38 };
+      return { pos, rot: [90, 0, 8], scale: 0.46 * ts };
     if (key.startsWith("pickaxe_"))
-      return { pos, rot: [-10, 8, 6], scale: 0.42 };
+      return { pos, rot: [-14, 12, 10], scale: 0.5 * ts };
     if (key.startsWith("shovel_"))
-      return { pos, rot: [-10, 6, 6], scale: 0.44 };
-    // heavy two-handers — keep them a bit smaller so they don't fill the screen
+      return { pos, rot: [-14, 10, 10], scale: 0.52 * ts };
+    // heavy two-handers — slightly smaller so they don't fill the screen
     if (key === "war_maul" || key === "flail")
-      return { pos: [0.18, -0.16, -0.16], rot: [-8, 6, 6], scale: 0.36 };
+      return { pos: [0.14, -0.15, -0.2], rot: [-12, 10, 10], scale: 0.42 * ts };
     // long shafts (bow/staff) — held more upright after load-time plant
     if (key === "longbow")
-      return { pos: [0.16, -0.15, -0.18], rot: [2, 14, 4], scale: 0.34 };
+      return { pos: [0.12, -0.14, -0.24], rot: [4, 16, 6], scale: 0.4 * ts };
     if (key === "runed_staff")
-      return { pos: [0.16, -0.15, -0.18], rot: [-4, 0, 4], scale: 0.34 };
+      return { pos: [0.12, -0.14, -0.24], rot: [-6, 4, 6], scale: 0.4 * ts };
     // food in the fist — small, tipped back toward the face so it reads as edible
     if (key.startsWith("food_"))
-      return { pos: [0.19, -0.17, -0.14], rot: [-8, 10, 4], scale: 0.5 };
+      return { pos: [0.15, -0.16, -0.18], rot: [-8, 10, 4], scale: 0.55 * ts };
     // TNT crate held as a bomb — small cube resting in the palm
     if (key === "tnt")
-      return { pos: [0.19, -0.16, -0.14], rot: [0, 18, 0], scale: 0.26 };
+      return { pos: [0.15, -0.15, -0.18], rot: [0, 18, 0], scale: 0.32 * ts };
     // potion flasks — upright little bottle pinched in the fingers
     if (key.startsWith("potion_") || key === "dungeon_potion")
-      return { pos: [0.19, -0.17, -0.14], rot: [-4, 6, 4], scale: 0.44 };
+      return { pos: [0.15, -0.16, -0.18], rot: [-4, 6, 4], scale: 0.5 * ts };
+    // Voxel Free Sample — Y-up bake (weapons/voxel_free); match third-person grip
+    if (key === "vw_sword")
+      return { pos, rot: [-18, 8, 12], scale: 0.48 * ts };
+    if (key === "vw_axe")
+      return { pos, rot: [-14, 18, 10], scale: 0.48 * ts };
+    if (key === "vw_pickaxe")
+      return { pos, rot: [-14, 12, 10], scale: 0.48 * ts };
+    if (key === "vw_scythe")
+      return { pos, rot: [-14, 10, 10], scale: 0.44 * ts };
     // generic fallback for any other tool
-    return { pos, rot: [-10, 4, 8], scale: 0.42 };
+    return { pos, rot: [-14, 8, 12], scale: 0.5 * ts };
   }
 
-  /** Build the persistent first-person right arm/hand — a chunky voxel forearm
-   *  (sleeve) + hand block in our own palette, tucked into the lower-right. The
-   *  hand block lands at ~(0.19,-0.18,-0.12) in heldHolder space; held tools
-   *  anchor their grip to that point via `heldGripFor()`. Returns a group;
-   *  geometry/materials are tracked in armDisposables for teardown. */
+  /**
+   * Minecraft-style first-person right arm/hand viewmodel.
+   *
+   * Pattern (dgreenheck/minecraft-threejs-clone + classic MC FP):
+   *  - Oversized blocky arm fills lower-right of FOV (not SI body scale)
+   *  - Sleeve (shirt) + skin forearm + fist + thumb
+   *  - Tool grip anchors near fist front via heldGripFor()
+   * Geometry/materials tracked in armDisposables for teardown.
+   */
   private buildFirstPersonArm(): THREE.Group {
     const g = new THREE.Group();
+    // Steve-like palette (tunable later from race look / tint)
     const skin = new THREE.MeshStandardMaterial({
-      color: 0xd9a06b,
-      roughness: 0.85,
+      color: 0xc68642,
+      roughness: 0.92,
+      metalness: 0,
     });
     const sleeve = new THREE.MeshStandardMaterial({
-      color: 0x6f7bb0,
-      roughness: 0.8,
+      color: 0x3b6ea5,
+      roughness: 0.88,
+      metalness: 0,
     });
     const cuff = new THREE.MeshStandardMaterial({
-      color: 0x4b5488,
-      roughness: 0.8,
+      color: 0x2a4f7a,
+      roughness: 0.85,
+      metalness: 0,
     });
     this.armDisposables = [skin, sleeve, cuff];
     const add = (
@@ -6741,28 +6802,57 @@ export class VoxelEngine {
       x: number,
       y: number,
       z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
     ) => {
       this.armDisposables.push(geo);
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.frustumCulled = false;
       g.add(m);
       return m;
     };
-    // forearm sleeve receding toward the camera (+z) and trailing down-right
-    add(new THREE.BoxGeometry(0.2, 0.2, 0.66), sleeve, 0.04, -0.12, 0.34);
-    // a cuff band at the wrist
-    add(new THREE.BoxGeometry(0.22, 0.22, 0.1), cuff, 0.02, -0.05, 0.04);
-    // the hand block, near heldHolder's origin so the tool sits in the grip
-    add(new THREE.BoxGeometry(0.21, 0.2, 0.22), skin, 0.01, -0.02, -0.08);
-    // thumb nub on the inner (toward-screen-center) side
-    add(new THREE.BoxGeometry(0.07, 0.12, 0.1), skin, -0.11, 0.03, -0.08);
-    // tuck the arm into the lower-right and tilt it toward screen center
-    g.position.set(0.18, -0.16, -0.04);
-    g.rotation.set(
-      THREE.MathUtils.degToRad(-6),
-      THREE.MathUtils.degToRad(16),
-      THREE.MathUtils.degToRad(-12),
+    // MC Steve arm is 4×12×4 px; FP viewmodel is ~2–3× body scale on screen.
+    // Layout in heldHolder space: +Z toward camera, -Z into world, -Y down.
+    // Upper arm / sleeve coming from bottom-right of frame
+    add(new THREE.BoxGeometry(0.28, 0.28, 0.55), sleeve, 0.06, -0.22, 0.42);
+    // forearm skin section
+    add(new THREE.BoxGeometry(0.26, 0.26, 0.32), skin, 0.04, -0.12, 0.12);
+    // cuff band at wrist
+    add(new THREE.BoxGeometry(0.3, 0.3, 0.08), cuff, 0.03, -0.06, 0.0);
+    // fist block (tool grip target ≈ 0.18,-0.17,-0.16 in heldHolder)
+    add(new THREE.BoxGeometry(0.28, 0.26, 0.3), skin, 0.02, -0.02, -0.14);
+    // knuckles strip
+    add(new THREE.BoxGeometry(0.26, 0.08, 0.1), skin, 0.02, 0.08, -0.22);
+    // four finger nubs (blocky MC style)
+    for (let i = 0; i < 4; i++) {
+      const fx = -0.08 + i * 0.07;
+      add(new THREE.BoxGeometry(0.06, 0.08, 0.12), skin, fx, 0.02, -0.28);
+    }
+    // thumb on inner (screen-center) side
+    add(
+      new THREE.BoxGeometry(0.09, 0.12, 0.14),
+      skin,
+      -0.14,
+      0.02,
+      -0.12,
+      0,
+      0,
+      THREE.MathUtils.degToRad(25),
     );
+    // Local pose: lower-right, angled toward crosshair (clone rest is on heldHolder)
+    g.position.set(0.12, -0.14, 0.02);
+    g.rotation.set(
+      THREE.MathUtils.degToRad(-8),
+      THREE.MathUtils.degToRad(18),
+      THREE.MathUtils.degToRad(-14),
+    );
+    g.name = "fp_mc_arm_r";
+    g.frustumCulled = false;
     return g;
   }
 
@@ -8371,7 +8461,9 @@ export class VoxelEngine {
           cdnKey: p.cdnUrl.replace(/^https?:\/\/[^/]+\//, ""),
         };
       }
-      const t = await getTemplate(def);
+      // Player body is critical path — long timeout + one retry (same as populateModels)
+      let t = await getTemplate(def, { timeoutMs: 45_000 });
+      if (!t) t = await getTemplate(def, { timeoutMs: 45_000 });
       if (!t || this.mode !== "play" || token !== this.playerToken) return null;
       return { def, t, inst: instantiate(def, t), plan: p };
     };
@@ -8417,7 +8509,8 @@ export class VoxelEngine {
         this.ensureEmergencyPlayerBody(identityPlan.displayName);
         return;
       }
-      const t = await getTemplate(def);
+      let t = await getTemplate(def, { timeoutMs: 45_000 });
+      if (!t) t = await getTemplate(def, { timeoutMs: 45_000 });
       if (!t || this.mode !== "play" || token !== this.playerToken) {
         if (this.mode === "play" && token === this.playerToken) {
           this.ensureEmergencyPlayerBody(identityPlan.displayName);
@@ -8471,6 +8564,32 @@ export class VoxelEngine {
       this.tintHumanoid(inst.holder, plan.raceId || "explorer", tint);
     }
 
+    // Production visibility: skinned bind-pose bounds often frustum-cull wrong;
+    // force all meshes drawable. Match SI height from race plan when needed.
+    inst.holder.traverse((o) => {
+      o.visible = true;
+      o.frustumCulled = false;
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const mats = Array.isArray(mesh.material)
+          ? mesh.material
+          : mesh.material
+            ? [mesh.material]
+            : [];
+        for (const mat of mats) {
+          if (!mat) continue;
+          mat.visible = true;
+          const std = mat as THREE.MeshStandardMaterial;
+          if (typeof std.opacity === "number" && std.opacity < 0.05) {
+            std.opacity = 1;
+            std.transparent = false;
+          }
+        }
+      }
+    });
+
     this.beamColor = beamColorForCharacter({
       classId: plan.classId,
       raceId: plan.raceId,
@@ -8481,9 +8600,22 @@ export class VoxelEngine {
     this.playerAvatar = inst.holder;
     // Bind-pose feet on local Y=0 (never pelvis-as-feet)
     const ground = deployGroundHumanoid(inst.holder);
+    // SI race height: if measured body is way off plan.heightM, uniform re-fit
+    if (
+      plan.heightM > 0 &&
+      ground.height > 0.2 &&
+      Math.abs(ground.height - plan.heightM) > 0.35
+    ) {
+      const s = plan.heightM / ground.height;
+      if (Number.isFinite(s) && s > 0.2 && s < 4) {
+        inst.holder.scale.multiplyScalar(s);
+        deployGroundHumanoid(inst.holder);
+      }
+    }
     // Pin holder to player feet on terrain
     this.playerAvatar.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
     this.playerAvatar.rotation.y = this.playYaw;
+    this.playerAvatar.updateMatrixWorld(true);
 
     if (inst.mixer && inst.actions) {
       this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions, {
@@ -8507,6 +8639,7 @@ export class VoxelEngine {
     this.playerAvatar.userData.raceId = plan.raceId;
     this.playerAvatar.userData.classId = plan.classId;
     this.playerAvatar.userData.pipeline = plan.pipeline;
+    this.playerAvatar.userData.catalogKey = plan.catalogKey;
 
     this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
     reGroundAfterAnimSample(inst.holder, 0);
@@ -8516,7 +8649,7 @@ export class VoxelEngine {
     }
 
     console.info(
-      `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId} h=${ground.height.toFixed(2)}m feetErr=${ground.feetError.toFixed(3)}`,
+      `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId} h=${ground.height.toFixed(2)}m feetErr=${ground.feetError.toFixed(3)} parent=${!!this.playerAvatar.parent}`,
     );
   }
 
@@ -8812,8 +8945,28 @@ export class VoxelEngine {
    *  Attack/Hit/Death one-shots are fired from the combat methods.
    *  Position/facing always run — even when clips failed to load (static mesh). */
   private updatePlayerAvatar(dt: number) {
+    // Recover body if clearWorldModels / race left us body-less mid-play
+    if (!this.playerAvatar && this.mode === "play" && !this.playDead) {
+      this.avatarRebuildAcc = (this.avatarRebuildAcc ?? 0) + dt;
+      if (this.avatarRebuildAcc > 0.6) {
+        this.avatarRebuildAcc = 0;
+        void this.buildPlayerAvatar().then(() => {
+          if (this.mode === "play" && !this.playerAvatar) {
+            this.ensureEmergencyPlayerBody(
+              this.avatarPlan?.displayName || "Explorer",
+            );
+          }
+        });
+      }
+      return;
+    }
+    this.avatarRebuildAcc = 0;
     const a = this.playerAvatar;
     if (!a) return;
+    // Re-parent orphan meshes (entityGroup.clear without nulling used to leave ghosts)
+    if (this.entityGroup && a.parent !== this.entityGroup) {
+      this.entityGroup.add(a);
+    }
     const anim = this.playerAnimator;
     a.visible = this.camView === "third";
     // Capsule playPos.y is feet; mesh local feet at 0 → stand on terrain
@@ -9454,6 +9607,72 @@ export class VoxelEngine {
 
   private skillCds = new Map<string, number>();
 
+  /** Bender / vfxgrudge sandbox effect at player chest + aim point. */
+  private spawnBenderSkillFx(def: WeaponSkillDef) {
+    const effectId = def.effectId || effectIdForWeaponSkill(def.id);
+    const aim = this.aimForward();
+    const ox = this.playPos.x + aim.x * 1.2;
+    const oy = this.playPos.y + 1.1;
+    const oz = this.playPos.z + aim.z * 1.2;
+    const power =
+      def.kind === "ultimate" ? 1.2 : def.kind === "combo" ? 0.9 : 0.65;
+    const api = {
+      burst: (
+        x: number,
+        y: number,
+        z: number,
+        colors: number[],
+        count: number,
+        speed: number,
+        up?: number,
+      ) => this.spawnBurst(x, y, z, colors, count, speed, up),
+      flash: (
+        x: number,
+        y: number,
+        z: number,
+        color: number,
+        from: number,
+        to: number,
+        dur: number,
+        op?: number,
+      ) => this.spawnFlash(x, y, z, color, from, to, dur, op),
+    };
+    deployBenderEffect(api, effectId, { x: ox, y: oy, z: oz }, power);
+    if (
+      effectId === "fire_aura" ||
+      effectId === "moon_beam" ||
+      effectId === "arcane_swirl"
+    ) {
+      deployBenderEffect(
+        api,
+        effectId,
+        { x: this.playPos.x, y: this.playPos.y + 1.0, z: this.playPos.z },
+        power * 0.8,
+      );
+    }
+  }
+
+  /** TVS / foe attack bender FX at holder. */
+  private spawnTvsFoeAttackFx(modelKey: string, holder: THREE.Object3D) {
+    try {
+      const brain = tvsFoeBrain(modelKey);
+      const p = holder.position;
+      deployBenderEffect(
+        {
+          burst: (x, y, z, colors, count, speed, up) =>
+            this.spawnBurst(x, y, z, colors, count, speed, up),
+          flash: (x, y, z, color, from, to, dur, op) =>
+            this.spawnFlash(x, y, z, color, from, to, dur, op),
+        },
+        brain.effectId,
+        { x: p.x, y: p.y + 1.1, z: p.z },
+        brain.role === "boss" ? 1.15 : 0.75,
+      );
+    } catch {
+      /* optional */
+    }
+  }
+
   /** Execute a weapon skill def (stamina/mana/cd + anim + strike). */
   private castWeaponSkill(def: WeaponSkillDef) {
     if (this.mode !== "play" || this.playDead || this.mountedBoat) return;
@@ -9464,6 +9683,7 @@ export class VoxelEngine {
     this.playStamina -= def.stamina;
     this.playMana = Math.max(0, this.playMana - def.mana);
     this.skillCds.set(def.id, def.cooldown);
+    this.spawnBenderSkillFx(def);
 
     // Class barrier / mend
     if (def.id === "unique_barrier" || def.id.includes("barrier")) {
@@ -12070,8 +12290,16 @@ export class VoxelEngine {
     name: string,
     groundY?: number,
   ): Foe {
-    // Pure brain: role/stats/style from name + boss flag (voxel AI practice)
-    const brain = foeBrainFromLoadout({ name, isBoss, stage: 1 });
+    // Pure brain: TVS unit keys use tvsRegistry (classHint + bender effect);
+    // other names use foeBrains token map.
+    const n = String(name || "").toLowerCase();
+    const tvsish =
+      /wizard|witch|warlock|knight|ranger|archer|crusader|priest|monk|nun|farmer|village_|farm_|palace|champion|commander|captain|hooded|guard/.test(
+        n,
+      );
+    const brain = tvsish
+      ? tvsFoeBrain(name, { isBoss, stage: 1 })
+      : foeBrainFromLoadout({ name, isBoss, stage: 1 });
     const styleMap: Record<string, AttackStyle> = {
       sword: "sword",
       magic: "magic",
@@ -16210,9 +16438,11 @@ export class VoxelEngine {
     const pack = foeClipPack(
       f.style === "magic"
         ? "magic"
-        : f.style === "sword"
-          ? "sword"
-          : "punch",
+        : f.style === "bow"
+          ? "bow"
+          : f.style === "sword"
+            ? "sword"
+            : "punch",
     );
     const names: string[] = f.aoe
       ? ["MagicArea", "GreatSword", ...pack.strike]
@@ -16226,6 +16456,12 @@ export class VoxelEngine {
           ? f.windup * 0.7
           : f.windup;
     f.animator.playOnce(names, { fit: windup + 0.7, fade: 0.08 });
+    // TVS / bender spell FX on strike telegraph (wizard fireball, ranger frost, etc.)
+    const modelKey =
+      (f as { modelKey?: string }).modelKey ||
+      f.name ||
+      (f.style === "magic" ? "wizard" : f.style === "bow" ? "knight_archer" : "knight");
+    this.spawnTvsFoeAttackFx(String(modelKey), f.holder);
   }
 
   private damageFoe(
