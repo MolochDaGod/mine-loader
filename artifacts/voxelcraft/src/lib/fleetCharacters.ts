@@ -21,6 +21,7 @@ import {
   getSelectedCharacterId,
   setSelectedCharacterId,
   loadGrudgeSession,
+  clearGrudgeSession,
 } from "./grudgeAuth";
 import {
   APP_ROSTER_FETCH_ERAS,
@@ -172,16 +173,24 @@ export function fourSlotRoster(
   return slots;
 }
 
-async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacter[]> {
+/** Result of one era list attempt — distinguishes auth fail from empty roster. */
+type EraListResult =
+  | { ok: true; characters: FleetCharacter[] }
+  | { ok: false; unauthorized: true }
+  | { ok: false; unauthorized: false };
+
+async function fetchEraList(
+  era: FleetEraId | "unscoped",
+): Promise<EraListResult> {
   const pathLists =
     era === "unscoped"
       ? [
-          [`/api/characters?era=${VOXEL_ERA}`],
-          [`/api/characters?gameEra=${VOXEL_ERA}`],
-          // unscoped last — still filtered to non-warlords below
+          // Unscoped bare list only — do NOT re-hit ?era=voxel (that double-fires 401 in console)
           ["/api/characters"],
         ]
       : [characterListPathsForEra(era)];
+
+  let sawUnauthorized = false;
 
   for (const base of BUILDER_API_BASES) {
     for (const paths of pathLists) {
@@ -191,11 +200,16 @@ async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacte
           const r = base
             ? await fetch(url, {
                 headers: authHeaders(),
-                credentials: "include",
+                // Absolute Builder: Bearer only (no cookie CORS dependency)
+                credentials: "omit",
                 signal: AbortSignal.timeout(12000),
               })
             : await fleetApiFetch(path, { method: "GET" });
-          if (r.status === 401 || r.status === 403) return [];
+          // Auth fail is definitive — stop all path/base retries (no 401 storm)
+          if (r.status === 401 || r.status === 403) {
+            sawUnauthorized = true;
+            return { ok: false, unauthorized: true };
+          }
           if (!r.ok) continue;
           const data = await r.json();
           const list = Array.isArray(data)
@@ -205,7 +219,7 @@ async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacte
               : Array.isArray(data?.results)
                 ? data.results
                 : [];
-          return list
+          const characters = list
             .map((c: Record<string, unknown>) =>
               mapCharacter(c, era === "unscoped" ? "unscoped" : era),
             )
@@ -220,13 +234,15 @@ async function fetchEraList(era: FleetEraId | "unscoped"): Promise<FleetCharacte
                   c.gameEra === VOXEL_ERA ||
                   c.gameEra === "game"),
             );
+          return { ok: true, characters };
         } catch {
           /* try next */
         }
       }
     }
   }
-  return [];
+  if (sawUnauthorized) return { ok: false, unauthorized: true };
+  return { ok: true, characters: [] };
 }
 
 function authHeaders(): HeadersInit {
@@ -275,23 +291,43 @@ export async function fetchFleetCharactersDetailed(): Promise<FleetRosterResult>
   const batches: FleetCharacter[][] = [];
   const erasLoaded: string[] = [];
   let sawEmptyOk = false;
+  let unauthorized = false;
 
   for (const era of APP_ROSTER_FETCH_ERAS) {
-    const list = await fetchEraList(era);
-    if (list.length) {
-      batches.push(list);
+    const res = await fetchEraList(era);
+    if (!res.ok && res.unauthorized) {
+      unauthorized = true;
+      break;
+    }
+    if (res.ok && res.characters.length) {
+      batches.push(res.characters);
       erasLoaded.push(String(era));
-    } else {
+    } else if (res.ok) {
       sawEmptyOk = true;
     }
   }
-  // Fallback: unscoped, still filtered away from warlords
-  if (!batches.some((b) => b.length)) {
+
+  // Fallback: unscoped bare list only when we got a clean empty (not 401)
+  if (!unauthorized && !batches.some((b) => b.length)) {
     const bare = await fetchEraList("unscoped");
-    if (bare.length) {
-      batches.push(bare);
+    if (!bare.ok && bare.unauthorized) {
+      unauthorized = true;
+    } else if (bare.ok && bare.characters.length) {
+      batches.push(bare.characters);
       erasLoaded.push("unscoped");
     }
+  }
+
+  if (unauthorized) {
+    // Stale JWT left in localStorage after expiry — stop hammering Builder
+    clearGrudgeSession();
+    const cached = readRosterCache();
+    return {
+      characters: cached,
+      status: "unauthorized",
+      erasLoaded: [],
+      fromCache: cached.length > 0,
+    };
   }
 
   if (batches.length) {

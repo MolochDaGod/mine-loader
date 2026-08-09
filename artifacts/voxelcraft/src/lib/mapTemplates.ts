@@ -224,12 +224,17 @@ function buildWaterTaigaVillageLobby(): WorldFile {
     prop("taiga_house", at(VX - 22, VZ - 14, G), Math.PI * 0.15, 1),
     prop("wood_shop", at(VX + 20, VZ - 10, G), -Math.PI * 0.2, 1),
     prop("survival_house", at(VX - 18, VZ + 16, G), Math.PI * 0.9, 1),
-    // —— Craft / storage (E interact) ——
+    // —— Craft / storage (E interact) — blacksmith pack vox→glb deployables ——
     prop("forge", at(VX - 6, VZ - 8), Math.PI / 2),
     prop("anvil", at(VX - 4, VZ - 8), Math.PI / 2),
+    prop("workbench", at(VX - 2, VZ - 8), 0),
     prop("workbench_advanced", at(VX - 2, VZ - 6), 0),
     prop("grindstone", at(VX - 8, VZ - 8), Math.PI / 2),
+    prop("bellow", at(VX - 7, VZ - 6), Math.PI / 2),
     prop("weapon_rack", at(VX + 4, VZ - 7), 0),
+    prop("blacksmith_stand", at(VX + 6, VZ - 8), 0),
+    prop("crate", at(VX + 3, VZ - 5), 0.2),
+    prop("shelving_unit", at(VX + 8, VZ - 7), -0.2),
     prop("chest", at(VX + 2, VZ - 5), 0.4),
     prop("chest", at(VX - 10, VZ + 4), -0.3),
     prop("campfire", at(VX, VZ - 4), 0),
@@ -415,8 +420,8 @@ function buildStarterVillage(): WorldFile {
     npc("box_hero", at(44, 72), { npcId: "explorer", yaw: 0 }),
     npc("box_hero", at(56, 74), { npcId: "witch", yaw: Math.PI / 2 }),
     // Village guards (static villager models, no chat).
-    npc("villager_knight", at(34, 64), { yaw: Math.PI / 2 }),
-    npc("villager_archer", at(60, 64), { yaw: -Math.PI / 2 }),
+    npc("knight", at(34, 64), { yaw: Math.PI / 2 }),
+    npc("knight_archer", at(60, 64), { yaw: -Math.PI / 2 }),
 
     // Farm animals on land.
     npc("pig", at(46, 58), { yaw: 0.4 }),
@@ -437,14 +442,16 @@ function buildStarterVillage(): WorldFile {
   ];
 
   const props: PropObject[] = [
-    // Working blacksmith by the spawn (forge + anvil are usable in Play mode).
+    // Working blacksmith by the spawn (vox→glb pack; forge/anvil/bench usable).
     prop("forge", at(36, 60), Math.PI / 2),
     prop("anvil", at(38, 60), Math.PI / 2),
-    // Advanced voxel workbench (Minecraft-style station GLB)
-    prop("workbench_advanced", at(40, 58), 0),
+    prop("workbench", at(40, 60), 0),
+    prop("workbench_advanced", at(42, 58), 0),
     prop("grindstone", at(34, 60), Math.PI / 2),
+    prop("bellow", at(35, 58), Math.PI / 2),
     prop("weapon_rack", at(36, 58), 0),
-    prop("barrel_water", at(40, 58), 0),
+    prop("crate", at(39, 58), 0.2),
+    prop("barrel_water", at(41, 60), 0),
     // Homes + village flavour.
     prop("survival_house", at(30, 50), Math.PI / 4),
     prop("taiga_house", at(30, 78), -Math.PI / 4),
@@ -898,20 +905,21 @@ function buildPirateTestIsland(): WorldFile {
 
   const npcs: NpcObject[] = [
     // Grudge / RTS stand-ins on home pad
+    // TVS showcase packs (same keys as modelCatalog / villagers VILLAGER_MODELS)
     npc("crusader", at(HOME.x, HOME.z - 6), { yaw: Math.PI, behavior: "idle" }),
     npc("ranger_captain", at(HOME.x + 4, HOME.z - 6), {
       yaw: Math.PI,
       behavior: "idle",
     }),
-    npc("villager_knight", at(HOME.x - 10, HOME.z), {
+    npc("knight", at(HOME.x - 10, HOME.z), {
       yaw: Math.PI / 2,
       behavior: "idle",
     }),
-    npc("villager_archer", at(HOME.x + 10, HOME.z - 2), {
+    npc("knight_archer", at(HOME.x + 10, HOME.z - 2), {
       yaw: -Math.PI / 2,
       behavior: "idle",
     }),
-    npc("box_hero", at(HOME.x, HOME.z - 10), {
+    npc("village_butcher", at(HOME.x, HOME.z - 10), {
       npcId: "blacksmith",
       yaw: 0,
       behavior: "idle",
@@ -1179,18 +1187,26 @@ function buildFleetShellMap(opts: {
     prop("nature_tree_vol1", at(C - 20, C + 4), 0.5, 1),
     prop("nature_tree_vol1", at(C + 14, C + 6), -0.3, 1),
     prop("gameready_ivy", at(C - 13, C + 3), 0.2, 1),
-    // Faction blacksmith yard (smeltery setup)
-    prop("smeltery_setup", at(C - 16, C + 6), Math.PI / 4, 0.9),
+    // Faction blacksmith yard — local blacksmith pack only.
+    // (smeltery_setup CDN GLB not on R2 yet — do not request missing assets)
+    prop("blacksmith", at(C - 16, C + 6), Math.PI / 4, 0.9),
     prop("forge", at(C - 14, C + 2), Math.PI / 2),
-    prop("workbench_advanced", at(C - 12, C + 4), 0),
+    prop("forge_02", at(C - 18, C + 2), -Math.PI / 2),
+    prop("workbench", at(C - 13, C + 4), 0),
+    prop("workbench_advanced", at(C - 11, C + 4), 0),
+    prop("anvil", at(C - 14, C + 4), Math.PI / 2),
+    prop("grindstone", at(C - 16, C + 3), Math.PI / 2),
+    prop("weapon_rack", at(C - 10, C + 5), 0),
+    prop("shelving_unit", at(C - 9, C + 3), -0.3),
     prop("campfire", at(C - 12, C)),
     prop("chest", at(C - 10, C + 2), 0.3),
+    prop("crate", at(C - 11, C + 1), 0.2),
   ];
   if (opts.beach) {
-    // Underwater / shallow coral scatter near water
-    props.push(prop("alien_plant", at(C + 16, C + 18), 0.1, 0.9));
-    props.push(prop("alien_plant", at(C + 20, C + 14), 1.2, 1.1));
-    props.push(prop("alien_plant", at(C + 12, C + 22), 2.0, 0.85));
+    // Shallow beach flora — use shipped Florida pack (alien_plants_kit not on CDN)
+    props.push(prop("florida_fern", at(C + 16, C + 18), 0.1, 0.9));
+    props.push(prop("florida_palm_plant", at(C + 20, C + 14), 1.2, 1.1));
+    props.push(prop("florida_fern", at(C + 12, C + 22), 2.0, 0.85));
   }
   if (opts.landmarkModel) {
     props.push(prop(opts.landmarkModel, at(C + 6, C + 2), -Math.PI / 5, 1));
@@ -1237,7 +1253,7 @@ function buildFleetShellMap(opts: {
       behavior: "idle",
     }),
   ];
-  const hostileModels = ["box_hero", "villager_knight", "villager_archer"];
+  const hostileModels = ["box_hero", "knight_helm_down", "knight_archer"];
   for (let h = 0; h < id.hostiles; h++) {
     const ang = (h / Math.max(1, id.hostiles)) * Math.PI * 2 + opts.seed * 0.01;
     const dist = 14 + h * 3;

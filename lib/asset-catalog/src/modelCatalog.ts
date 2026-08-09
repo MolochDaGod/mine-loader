@@ -75,8 +75,9 @@ export interface ModelDef {
 
 /* ---------- CATALOG ---------- */
 export const CHARACTERS: ModelDef[] = [
-  { key: "hero", kind: "character", format: "fbx", dir: "characters", file: "Character_Hero.fbx", targetHeight: 2.6 },
-  { key: "zombie", kind: "character", format: "fbx", dir: "characters", file: "Character_Zombie.fbx", targetHeight: 2.6 },
+  // paletteOverride: FBX embeds VoxelApocalypse_Character.png path — we ship an alias of DungeonCrawler palette
+  { key: "hero", kind: "character", format: "fbx", dir: "characters", file: "Character_Hero.fbx", targetHeight: 2.6, paletteOverride: "VoxelApocalypse_Character.png" },
+  { key: "zombie", kind: "character", format: "fbx", dir: "characters", file: "Character_Zombie.fbx", targetHeight: 2.6, paletteOverride: "VoxelApocalypse_Character.png" },
   { key: "villager0", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character.fbx", targetHeight: 1.8, paletteOverride: "DungeonCrawler_Character.png" },
   { key: "villager1", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character01.fbx", targetHeight: 1.8, paletteOverride: "DungeonCrawler_Character.png" },
   { key: "villager2", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character02.fbx", targetHeight: 1.8, paletteOverride: "DungeonCrawler_Character.png" },
@@ -103,6 +104,36 @@ export const CHARACTERS: ModelDef[] = [
   { key: "race_dwarf", kind: "character", format: "glb", dir: "models/races", file: "dwarf.glb", targetHeight: 1.55, cdnKey: "models/races/dwarf.glb" },
   { key: "race_undead", kind: "character", format: "glb", dir: "models/races", file: "undead.glb", targetHeight: 1.85, cdnKey: "models/races/undead.glb" },
   { key: "race_barbarian", kind: "character", format: "glb", dir: "models/races", file: "barbarian.glb", targetHeight: 2.0, cdnKey: "models/races/barbarian.glb" },
+  // Elf_Free (CraftPix-style free pack) — grudge-convert fbx2gltf+glb2glb @ 1.8 m.
+  // Source: D:\Games\Models\_extract\Elf_Free\Elf_Free (0 embedded clips →
+  // .anims.json semantic aliases; combat loco still uses box_hero when needed).
+  {
+    key: "elf_free",
+    kind: "character",
+    format: "glb",
+    dir: "characters/elf_free",
+    file: "elf.glb",
+    targetHeight: 1.8,
+    cdnKey: "models/free/elf/characters/elf.glb",
+  },
+  {
+    key: "fire_elf",
+    kind: "character",
+    format: "glb",
+    dir: "characters/elf_free",
+    file: "fire_elf.glb",
+    targetHeight: 1.8,
+    cdnKey: "models/free/elf/characters/fire_elf.glb",
+  },
+  {
+    key: "ice_elf",
+    kind: "character",
+    format: "glb",
+    dir: "characters/elf_free",
+    file: "ice_elf.glb",
+    targetHeight: 1.8,
+    cdnKey: "models/free/elf/characters/ice_elf.glb",
+  },
   // TVS voxel packs (Village/Knights/Farm/Palace/Cathedral/Wizards/Rangers),
   // baked offline by voxelcraft/scripts/bake_tvs_packs.mjs (FBX -> meshopt GLB,
   // per-model webp texture, rig-shared Human_* clips bound by name). Dims &
@@ -151,6 +182,179 @@ export const PROPS: ModelDef[] = [
   // beach / tropical / village
   { key: "palm", kind: "prop", format: "fbx", dir: "props", file: "PalmTree.fbx", targetHeight: 9 },
   { key: "rock4", kind: "prop", format: "fbx", dir: "props", file: "Rock_4.fbx", targetHeight: 3 },
+  // ── Kenney world (fleet CDN models/world/kenney/* · 2026-08) ─────────────
+  // Single-file GLBs — no multipack isolate. SI modular; trees use canopy targetHeight.
+  {
+    key: "kenney_oak_tree",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "tree_oak.glb",
+    targetHeight: 3.2,
+    cdnKey: "models/world/kenney/nature-kit/tree_oak.glb",
+  },
+  {
+    key: "kenney_default_tree",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "tree_default.glb",
+    targetHeight: 3.1,
+    cdnKey: "models/world/kenney/nature-kit/tree_default.glb",
+  },
+  {
+    key: "kenney_pine_tree",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "tree_pineDefaultA.glb",
+    targetHeight: 3.4,
+    cdnKey: "models/world/kenney/nature-kit/tree_pineDefaultA.glb",
+  },
+  {
+    key: "kenney_detailed_tree",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "tree_detailed.glb",
+    targetHeight: 3.0,
+    cdnKey: "models/world/kenney/nature-kit/tree_detailed.glb",
+  },
+  {
+    key: "kenney_nature_palm",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "tree_palm.glb",
+    targetHeight: 3.5,
+    cdnKey: "models/world/kenney/nature-kit/tree_palm.glb",
+  },
+  {
+    key: "kenney_cliff_rock",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "cliff_blockCave_rock.glb",
+    targetHeight: 1.2,
+    cdnKey: "models/world/kenney/nature-kit/cliff_blockCave_rock.glb",
+  },
+  {
+    key: "kenney_flower",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/nature-kit",
+    file: "flower_purpleA.glb",
+    targetHeight: 0.35,
+    cdnKey: "models/world/kenney/nature-kit/flower_purpleA.glb",
+  },
+  {
+    key: "kenney_palm",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/pirate-kit",
+    file: "palm-straight.glb",
+    targetHeight: 4.2,
+    cdnKey: "models/world/kenney/pirate-kit/palm-straight.glb",
+  },
+  {
+    key: "kenney_boat_row",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/pirate-kit",
+    file: "boat-row-large.glb",
+    targetHeight: 1.6,
+    cdnKey: "models/world/kenney/pirate-kit/boat-row-large.glb",
+  },
+  {
+    key: "kenney_boat_sail",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/watercraft-pack",
+    file: "boat-sail-a.glb",
+    targetHeight: 2.4,
+    cdnKey: "models/world/kenney/watercraft-pack/boat-sail-a.glb",
+  },
+  {
+    key: "kenney_fence",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/fantasy-town-kit",
+    file: "fence.glb",
+    targetHeight: 1.2,
+    cdnKey: "models/world/kenney/fantasy-town-kit/fence.glb",
+  },
+  {
+    key: "kenney_cart",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/fantasy-town-kit",
+    file: "cart.glb",
+    targetHeight: 1.4,
+    cdnKey: "models/world/kenney/fantasy-town-kit/cart.glb",
+  },
+  {
+    key: "kenney_tower_base",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/castle-kit",
+    file: "tower-base.glb",
+    targetHeight: 3.5,
+    cdnKey: "models/world/kenney/castle-kit/tower-base.glb",
+  },
+  {
+    key: "kenney_gate",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/castle-kit",
+    file: "gate.glb",
+    targetHeight: 2.5,
+    cdnKey: "models/world/kenney/castle-kit/gate.glb",
+  },
+  {
+    key: "kenney_build_wall",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/prototype-kit",
+    file: "wall.glb",
+    targetHeight: 1.0,
+    cdnKey: "models/world/kenney/prototype-kit/wall.glb",
+  },
+  {
+    key: "kenney_build_floor",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/prototype-kit",
+    file: "floor-square.glb",
+    targetHeight: 0.2,
+    cdnKey: "models/world/kenney/prototype-kit/floor-square.glb",
+  },
+  {
+    key: "kenney_dungeon_wall",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/kenney/mini-dungeon",
+    file: "wall.glb",
+    targetHeight: 2.0,
+    cdnKey: "models/world/kenney/mini-dungeon/wall.glb",
+  },
+  {
+    key: "world_anvil",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/props",
+    file: "anvil_blender_guru.glb",
+    targetHeight: 0.9,
+    cdnKey: "models/world/props/anvil_blender_guru.glb",
+  },
+  {
+    key: "trailer_ores",
+    kind: "prop",
+    format: "glb",
+    dir: "models/world/harvest",
+    file: "trailer_style_ores.glb",
+    targetHeight: 1.2,
+    cdnKey: "models/world/harvest/trailer_style_ores.glb",
+  },
   // Stylized rock multipack (CDN) — isolate meshName Plain_Rock* / Mossy_Rock*
   {
     key: "stylised_rocks",
@@ -339,7 +543,8 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/nature/stylized/harvest/plant_generation_only_leaves.glb",
     meshNames: Array.from({ length: 24 }, (_, i) => `gwIvy001_mesh_2_${i}`),
   },
-  // Underwater coral / alien plants
+  // Underwater coral / alien plants — CDN key not published yet (404).
+  // Keep catalog entry for future upload; maps/harvest use florida_* until then.
   {
     key: "alien_plant",
     kind: "prop",
@@ -347,7 +552,7 @@ export const PROPS: ModelDef[] = [
     dir: "nature/stylized/underwater",
     file: "alien_plants_kit.glb",
     targetHeight: 1.2,
-    cdnKey: "models/nature/stylized/underwater/alien_plants_kit.glb",
+    // No cdnKey until R2 has the binary (avoids double CDN+local 404 storm)
     meshNames: Array.from({ length: 11 }, (_, i) => {
       const n = String(i + 1).padStart(3, "0");
       return `Alien Plant_${n}_gameasset`;
@@ -364,7 +569,7 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/nature/stylized/biome/stylized_nature_pack_vol1.glb",
     meshNames: ["Object_2", "Object_3", "Object_4", "Object_5", "Object_6"],
   },
-  // Faction smeltery / blacksmith yard
+  // Faction smeltery — CDN key not published yet (404). Maps use blacksmith pack.
   {
     key: "smeltery_setup",
     kind: "prop",
@@ -372,7 +577,6 @@ export const PROPS: ModelDef[] = [
     dir: "buildings/smeltery",
     file: "stylized_smeltery_setup.glb",
     targetHeight: 6,
-    cdnKey: "models/buildings/smeltery/stylized_smeltery_setup.glb",
   },
   // Placeable / drape / grow ivy
   {
@@ -533,14 +737,26 @@ export const PROPS: ModelDef[] = [
   { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
   /** Hinged leaf for dungeon door cells — wall-mounted; engine swings open on E. */
   { key: "door", kind: "prop", format: "obj", dir: "dungeon", file: "door.obj", targetHeight: 3.2 },
-  // blacksmith station (MagicaVoxel OBJ + per-prop textures) — placed in villages
-  { key: "forge", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.4 },
-  { key: "anvil", kind: "prop", format: "obj", dir: "blacksmith", file: "anvil.obj", targetHeight: 1.1 },
-  { key: "grindstone", kind: "prop", format: "obj", dir: "blacksmith", file: "grindstone.obj", targetHeight: 1.3 },
-  { key: "bellow", kind: "prop", format: "obj", dir: "blacksmith", file: "bellow.obj", targetHeight: 1.1 },
-  { key: "blacksmith_stand", kind: "prop", format: "obj", dir: "blacksmith", file: "blacksmith_stand.obj", targetHeight: 1.6 },
-  { key: "weapon_rack", kind: "prop", format: "obj", dir: "blacksmith", file: "weapon_rack.obj", targetHeight: 2.2 },
-  { key: "barrel_water", kind: "prop", format: "obj", dir: "blacksmith", file: "barrel_water.obj", targetHeight: 1.2 },
+  // blacksmith pack — MagicaVoxel .vox → production GLB via grudge-convert vox2glb
+  // Source: D:\Games\Models\_codex_ingest_2026-07-24\blacksmith\blacksmith_asset_pack\vox
+  // Deployables / benches (E-interact stations + yard props). Prefer GLB over legacy OBJ.
+  { key: "forge", kind: "prop", format: "glb", dir: "blacksmith", file: "forge.glb", targetHeight: 2.4 },
+  { key: "forge_01", kind: "prop", format: "glb", dir: "blacksmith", file: "forge_01.glb", targetHeight: 2.4 },
+  { key: "forge_02", kind: "prop", format: "glb", dir: "blacksmith", file: "forge_02.glb", targetHeight: 2.6 },
+  { key: "anvil", kind: "prop", format: "glb", dir: "blacksmith", file: "anvil.glb", targetHeight: 1.1 },
+  { key: "grindstone", kind: "prop", format: "glb", dir: "blacksmith", file: "grindstone.glb", targetHeight: 1.3 },
+  { key: "bellow", kind: "prop", format: "glb", dir: "blacksmith", file: "bellow.glb", targetHeight: 1.1 },
+  { key: "blacksmith_stand", kind: "prop", format: "glb", dir: "blacksmith", file: "blacksmith_stand.glb", targetHeight: 1.6 },
+  { key: "weapon_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "weapon_rack_02.glb", targetHeight: 2.0 },
+  { key: "weapon_rack_02", kind: "prop", format: "glb", dir: "blacksmith", file: "weapon_rack_02.glb", targetHeight: 2.0 },
+  { key: "barrel_water", kind: "prop", format: "glb", dir: "blacksmith", file: "barrel_water.glb", targetHeight: 1.2 },
+  { key: "crate", kind: "prop", format: "glb", dir: "blacksmith", file: "crate.glb", targetHeight: 0.9 },
+  { key: "stump", kind: "prop", format: "glb", dir: "blacksmith", file: "stump.glb", targetHeight: 0.8 },
+  { key: "meat_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "meat_rack.glb", targetHeight: 1.6 },
+  { key: "fur_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "fur_rack.glb", targetHeight: 1.8 },
+  { key: "shelving_unit", kind: "prop", format: "glb", dir: "blacksmith", file: "shelving_unit.glb", targetHeight: 2.0 },
+  // Blacksmith yard bench (vox) — craft station interact; advanced craft UI stays on workbench_advanced
+  { key: "blacksmith_workbench", kind: "prop", format: "glb", dir: "blacksmith", file: "workbench.glb", targetHeight: 1.1 },
 
   // decorative GLB props (self-contained, embedded textures)
   { key: "bear_trap", kind: "prop", format: "glb", dir: "props", file: "bear_trap.glb", targetHeight: 0.7 },
@@ -564,13 +780,13 @@ export const PROPS: ModelDef[] = [
     file: "workbench_advanced.glb",
     targetHeight: 1.1,
   },
-  // alias used by interact / job systems
+  // Default workbench key → blacksmith pack bench (vox2glb); advanced craft UI stays workbench_advanced
   {
     key: "workbench",
     kind: "prop",
     format: "glb",
-    dir: "stations",
-    file: "workbench_advanced.glb",
+    dir: "blacksmith",
+    file: "workbench.glb",
     targetHeight: 1.1,
   },
   // onboarded hero structures — editor-placeable landmark builds
@@ -611,6 +827,7 @@ export const PROPS: ModelDef[] = [
   { key: "kit_wall_window", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_window.glb", targetHeight: 3 },
   { key: "kit_roof", kind: "prop", format: "glb", dir: "kit", file: "kit_roof.glb", targetHeight: 1.78 },
   // TNT crate — doubles as the bomb's held/thrown view-model (SMART_HELD_MODEL)
+  // Updated from minecraft_block_tnt.glb pack (2026-08)
   { key: "tnt", kind: "prop", format: "glb", dir: "props", file: "tnt.glb", targetHeight: 1 },
   // flat minecart rail tile (1.6:0.2 W:H — targetHeight 0.25 ≈ a 2-block tile)
   { key: "rail", kind: "prop", format: "glb", dir: "props", file: "rail.glb", targetHeight: 0.25 },
@@ -618,6 +835,121 @@ export const PROPS: ModelDef[] = [
   { key: "blocks_pack_ores", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_ores.glb", targetHeight: 3, displayOnly: true },
   { key: "blocks_collection", kind: "prop", format: "glb", dir: "props", file: "blocks_collection.glb", targetHeight: 3, displayOnly: true },
   { key: "blocks_pack_2", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_2.glb", targetHeight: 3, displayOnly: true },
+  // ── Minecraft pack intake (D:\Games\Models · 2026-08) — seed/codex props ──
+  // Placeable/interact: boat, minecarts, medkit, arrow, tnt. Display-only: block atlases.
+  // Full map: minecraft_arena_map.glb (~118MB) is NOT vendored — seed shell optional later.
+  {
+    key: "mc_boat",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "boat.glb",
+    targetHeight: 1.2,
+  },
+  {
+    key: "mc_minecarts",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "minecarts.glb",
+    targetHeight: 1.5,
+  },
+  {
+    key: "mc_medkit",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "medkit.glb",
+    targetHeight: 0.45,
+  },
+  {
+    key: "mc_arrow",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "arrow.glb",
+    targetHeight: 0.35,
+  },
+  {
+    key: "mc_tnt",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "tnt_mc.glb",
+    targetHeight: 1,
+  },
+  {
+    key: "mc_adventure_kit",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "adventure_start_kit.glb",
+    targetHeight: 2.4,
+    displayOnly: true,
+  },
+  {
+    key: "mc_block_pack",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "block_pack.glb",
+    targetHeight: 3,
+    displayOnly: true,
+  },
+  {
+    key: "mc_blocks_collection",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "blocks_collection.glb",
+    targetHeight: 3,
+    displayOnly: true,
+  },
+  {
+    key: "mc_blocks_low_poly",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "blocks_pack_low_poly.glb",
+    targetHeight: 3,
+    displayOnly: true,
+  },
+  {
+    key: "mc_blocks_normal",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "blocks_with_normal_map.glb",
+    targetHeight: 3,
+    displayOnly: true,
+  },
+  {
+    key: "mc_six_sided_blocks",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "six_sided_blocks.glb",
+    targetHeight: 4,
+    displayOnly: true,
+  },
+  {
+    key: "mc_assets_voxel",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "assets_voxel.glb",
+    targetHeight: 3,
+    displayOnly: true,
+  },
+  {
+    key: "mc_block_assets",
+    kind: "prop",
+    format: "glb",
+    dir: "props/minecraft",
+    file: "block_assets.glb",
+    targetHeight: 4,
+    displayOnly: true,
+  },
   // decorative weapon-rack display (merged spear pack, not a held weapon)
   { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2, displayOnly: true },
   { key: "dungeon_potion", kind: "prop", format: "glb", dir: "props", file: "dungeon_potion.glb", targetHeight: 0.6 },
@@ -770,6 +1102,15 @@ export const ANIMALS: ModelDef[] = [
   { key: "crocodile", kind: "animal", format: "glb", dir: "animals", file: "Crocodile.glb", targetHeight: 0.8 },
   { key: "rhino", kind: "animal", format: "glb", dir: "animals", file: "Rhinoceros.glb", targetHeight: 1.9 },
   { key: "owl", kind: "animal", format: "glb", dir: "animals", file: "Owl.glb", targetHeight: 0.7 },
+  // Blockbench multi-animal pack (display / seed ambient — not single-species isolate)
+  {
+    key: "mc_animals_pack",
+    kind: "animal",
+    format: "glb",
+    dir: "animals",
+    file: "minecraft_animals.glb",
+    targetHeight: 1.6,
+  },
   // onboarded wildlife (meshopt-compressed GLB via scripts/optimize_models.mjs)
   { key: "buffalo", kind: "animal", format: "glb", dir: "animals", file: "Buffalo.glb", targetHeight: 1.7 },
   { key: "axolotl", kind: "animal", format: "glb", dir: "animals", file: "Axolotl.glb", targetHeight: 0.6 },
@@ -812,6 +1153,15 @@ export const CREATURES: ModelDef[] = [
   { key: "ender_dragon", kind: "character", format: "glb", dir: "creatures", file: "EnderDragon.glb", targetHeight: 5.0 },
   { key: "ender_dragon_vox", kind: "character", format: "glb", dir: "creatures", file: "ender-dragon.glb", targetHeight: 5.0 },
   { key: "dragonkin", kind: "character", format: "glb", dir: "creatures", file: "Dragonkin.glb", targetHeight: 2.8 },
+  // Minecraft mutant drowned (animated) — seed/dungeon coastal foe
+  {
+    key: "mc_drowned",
+    kind: "character",
+    format: "glb",
+    dir: "creatures",
+    file: "minecraft_drowned.glb",
+    targetHeight: 1.9,
+  },
   // voxgrudge Blockbench pack (models/creatures/*.glb)
   { key: "cheetah", kind: "character", format: "glb", dir: "creatures", file: "cheetah.glb", targetHeight: 1.3 },
   { key: "owl", kind: "character", format: "glb", dir: "creatures", file: "owl.glb", targetHeight: 0.9 },
@@ -860,6 +1210,40 @@ export const TOOLS: ModelDef[] = [
   { key: "sword_stone", kind: "tool", format: "glb", dir: "tools", file: "sword_stone.glb", targetHeight: 1.6 },
   { key: "sword_gold", kind: "tool", format: "glb", dir: "tools", file: "sword_gold.glb", targetHeight: 1.6 },
   { key: "sword_diamond", kind: "tool", format: "glb", dir: "tools", file: "sword_diamond.glb", targetHeight: 1.6 },
+  // Glitch voxel weapons (OBJ→GLB bake) — copper/silver/gold/diamond tool set
+  // Source: D:\Games\Models\_codex_prod\raw\glitch-weapons\weapons
+  // Icons: item-icons/glitch/{tier}_{tool}.png (1024→staged PNG)
+  { key: "copper_axe", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_axe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/copper_axe.glb" },
+  { key: "copper_pickaxe", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_pickaxe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/copper_pickaxe.glb" },
+  { key: "copper_shovel", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_shovel.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/copper_shovel.glb" },
+  { key: "copper_sword", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_sword.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/copper_sword.glb" },
+  { key: "copper_scythe", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_scythe.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/copper_scythe.glb" },
+  { key: "silver_axe", kind: "tool", format: "glb", dir: "tools/glitch", file: "silver_axe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/silver_axe.glb" },
+  { key: "silver_pickaxe", kind: "tool", format: "glb", dir: "tools/glitch", file: "silver_pickaxe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/silver_pickaxe.glb" },
+  { key: "silver_shovel", kind: "tool", format: "glb", dir: "tools/glitch", file: "silver_shovel.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/silver_shovel.glb" },
+  { key: "silver_sword", kind: "tool", format: "glb", dir: "tools/glitch", file: "silver_sword.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/silver_sword.glb" },
+  { key: "silver_scythe", kind: "tool", format: "glb", dir: "tools/glitch", file: "silver_scythe.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/silver_scythe.glb" },
+  { key: "glitch_gold_axe", kind: "tool", format: "glb", dir: "tools/glitch", file: "gold_axe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/gold_axe.glb" },
+  { key: "glitch_gold_pickaxe", kind: "tool", format: "glb", dir: "tools/glitch", file: "gold_pickaxe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/gold_pickaxe.glb" },
+  { key: "glitch_gold_shovel", kind: "tool", format: "glb", dir: "tools/glitch", file: "gold_shovel.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/gold_shovel.glb" },
+  { key: "glitch_gold_sword", kind: "tool", format: "glb", dir: "tools/glitch", file: "gold_sword.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/gold_sword.glb" },
+  { key: "glitch_gold_scythe", kind: "tool", format: "glb", dir: "tools/glitch", file: "gold_scythe.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/gold_scythe.glb" },
+  { key: "glitch_diamond_axe", kind: "tool", format: "glb", dir: "tools/glitch", file: "diamond_axe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/diamond_axe.glb" },
+  { key: "glitch_diamond_pickaxe", kind: "tool", format: "glb", dir: "tools/glitch", file: "diamond_pickaxe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/diamond_pickaxe.glb" },
+  { key: "glitch_diamond_shovel", kind: "tool", format: "glb", dir: "tools/glitch", file: "diamond_shovel.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/diamond_shovel.glb" },
+  { key: "glitch_diamond_sword", kind: "tool", format: "glb", dir: "tools/glitch", file: "diamond_sword.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/diamond_sword.glb" },
+  { key: "glitch_diamond_scythe", kind: "tool", format: "glb", dir: "tools/glitch", file: "diamond_scythe.glb", targetHeight: 1.6, cdnKey: "models/free/glitch-weapons/diamond_scythe.glb" },
+  // Elf_Free held weapons
+  { key: "elf_sword", kind: "tool", format: "glb", dir: "weapons/elf_free", file: "elf_sword.glb", targetHeight: 1.2, cdnKey: "models/free/elf/weapons/elf_sword.glb" },
+  { key: "elf_crystal_spear", kind: "tool", format: "glb", dir: "weapons/elf_free", file: "elf_crystal_spear.glb", targetHeight: 1.4, cdnKey: "models/free/elf/weapons/elf_crystal_spear.glb" },
+  { key: "elf_magma_staff", kind: "tool", format: "glb", dir: "weapons/elf_free", file: "elf_magma_staff.glb", targetHeight: 1.4, cdnKey: "models/free/elf/weapons/elf_magma_staff.glb" },
+  // Voxel Free Sample (OBJ+PNG → production GLB) — Fantasy Weapon Source pack
+  // Source: D:\Games\Models\_codex_ingest_2026-07-24\voxelweapons\Free Sample
+  // Bake: grudge-convert obj2glb + glb2glb --height 1.2 (Y-up, textures embedded)
+  { key: "vw_pickaxe", kind: "tool", format: "glb", dir: "weapons/voxel_free", file: "vw_pickaxe.glb", targetHeight: 1.2 },
+  { key: "vw_axe", kind: "tool", format: "glb", dir: "weapons/voxel_free", file: "vw_axe.glb", targetHeight: 1.2 },
+  { key: "vw_scythe", kind: "tool", format: "glb", dir: "weapons/voxel_free", file: "vw_scythe.glb", targetHeight: 1.2 },
+  { key: "vw_sword", kind: "tool", format: "glb", dir: "weapons/voxel_free", file: "vw_sword.glb", targetHeight: 1.2 },
   // onboarded premium weapons (self-contained, meshopt-compressed GLB via
   // scripts/optimize_models.mjs). Editor-placeable + held-model / recipe-linkable.
   { key: "mc_sword", kind: "tool", format: "glb", dir: "weapons", file: "mc_sword.glb", targetHeight: 1.6 },
