@@ -1189,7 +1189,7 @@ function buildFleetShellMap(opts: {
     prop("gameready_ivy", at(C - 13, C + 3), 0.2, 1),
     // Faction blacksmith yard — local blacksmith pack only.
     // (smeltery_setup CDN GLB not on R2 yet — do not request missing assets)
-    prop("blacksmith", at(C - 16, C + 6), Math.PI / 4, 0.9),
+    prop("blacksmith_stand", at(C - 16, C + 6), Math.PI / 4, 0.9),
     prop("forge", at(C - 14, C + 2), Math.PI / 2),
     prop("forge_02", at(C - 18, C + 2), -Math.PI / 2),
     prop("workbench", at(C - 13, C + 4), 0),
