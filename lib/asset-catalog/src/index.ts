@@ -28,6 +28,15 @@ export {
 } from "./propOrganization";
 
 export {
+  type ResourceStage,
+  type LpResourceEntry,
+  LP_RESOURCE_STAGES,
+  lpResourcesByStage,
+  lpResourcesByFamily,
+  lpIngotKeyForQty,
+} from "./lpResourceStages";
+
+export {
   type AssetKind,
   type AssetCategory,
   type AssetSource,

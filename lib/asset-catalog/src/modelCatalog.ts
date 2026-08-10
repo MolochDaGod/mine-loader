@@ -789,6 +789,29 @@ export const PROPS: ModelDef[] = [
     file: "workbench.glb",
     targetHeight: 1.1,
   },
+
+  // Free Low Poly Resources Pack (d1mee) — FBX→GLB vertex-color props for craft
+  // stages: raw coal → ore → ingot. Dir: public/assets/resources/lp/
+  // NOT tools/weapons (see TOOLS) and NOT avatar anims (static meshes only).
+  { key: "lp_coal_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Coal_1.glb", targetHeight: 0.35 },
+  { key: "lp_coal_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Coal_2.glb", targetHeight: 0.35 },
+  { key: "lp_ore_coal_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Coal_1.glb", targetHeight: 0.55 },
+  { key: "lp_ore_coal_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Coal_2.glb", targetHeight: 0.55 },
+  { key: "lp_ore_copper_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Copper_1.glb", targetHeight: 0.55 },
+  { key: "lp_ore_copper_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Copper_2.glb", targetHeight: 0.55 },
+  { key: "lp_ore_iron_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Iron_1.glb", targetHeight: 0.55 },
+  { key: "lp_ore_iron_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Iron_2.glb", targetHeight: 0.55 },
+  { key: "lp_ore_gold_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Gold_1.glb", targetHeight: 0.55 },
+  { key: "lp_ore_gold_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ore_Gold_2.glb", targetHeight: 0.55 },
+  { key: "lp_ingot_copper_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Copper_1.glb", targetHeight: 0.18 },
+  { key: "lp_ingot_copper_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Copper_2.glb", targetHeight: 0.22 },
+  { key: "lp_ingot_copper_3", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Copper_3.glb", targetHeight: 0.28 },
+  { key: "lp_ingot_iron_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Iron_1.glb", targetHeight: 0.18 },
+  { key: "lp_ingot_iron_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Iron_2.glb", targetHeight: 0.22 },
+  { key: "lp_ingot_iron_3", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Iron_3.glb", targetHeight: 0.28 },
+  { key: "lp_ingot_gold_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Gold_1.glb", targetHeight: 0.18 },
+  { key: "lp_ingot_gold_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Gold_2.glb", targetHeight: 0.22 },
+  { key: "lp_ingot_gold_3", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Gold_3.glb", targetHeight: 0.28 },
   // onboarded hero structures — editor-placeable landmark builds
   // footprints below were measured offline from each GLB's bounds (scaled by
   // targetHeight / bboxHeight) and rounded up to whole voxels; door sides are
