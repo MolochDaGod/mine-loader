@@ -752,12 +752,13 @@ export const PROPS: ModelDef[] = [
   { key: "weapon_rack_02", kind: "prop", format: "obj", dir: "blacksmith", file: "weapon_rack.obj", targetHeight: 2.0 },
   { key: "barrel_water", kind: "prop", format: "obj", dir: "blacksmith", file: "barrel_water.obj", targetHeight: 1.2 },
   { key: "crate", kind: "prop", format: "obj", dir: "blacksmith", file: "crate.obj", targetHeight: 0.9 },
-  { key: "stump", kind: "prop", format: "glb", dir: "blacksmith", file: "stump.glb", targetHeight: 0.8 },
-  { key: "meat_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "meat_rack.glb", targetHeight: 1.6 },
-  { key: "fur_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "fur_rack.glb", targetHeight: 1.8 },
-  { key: "shelving_unit", kind: "prop", format: "glb", dir: "blacksmith", file: "shelving_unit.glb", targetHeight: 2.0 },
-  // Blacksmith yard bench (vox) ΓÇö craft station interact; advanced craft UI stays on workbench_advanced
-  { key: "blacksmith_workbench", kind: "prop", format: "glb", dir: "blacksmith", file: "workbench.glb", targetHeight: 1.1 },
+  // stump / racks / shelves GLBs are not on Vercel (404). Use shipped crate.obj.
+  { key: "stump", kind: "prop", format: "obj", dir: "blacksmith", file: "crate.obj", targetHeight: 0.8 },
+  { key: "meat_rack", kind: "prop", format: "obj", dir: "blacksmith", file: "crate.obj", targetHeight: 1.6 },
+  { key: "fur_rack", kind: "prop", format: "obj", dir: "blacksmith", file: "crate.obj", targetHeight: 1.8 },
+  { key: "shelving_unit", kind: "prop", format: "obj", dir: "blacksmith", file: "crate.obj", targetHeight: 2.0 },
+  // workbench.glb is not shipped — use the live stations bench (maps place this).
+  { key: "blacksmith_workbench", kind: "prop", format: "glb", dir: "stations", file: "workbench_advanced.glb", targetHeight: 1.1 },
 
   // decorative GLB props (self-contained, embedded textures)
   { key: "bear_trap", kind: "prop", format: "glb", dir: "props", file: "bear_trap.glb", targetHeight: 0.7 },
@@ -781,13 +782,13 @@ export const PROPS: ModelDef[] = [
     file: "workbench_advanced.glb",
     targetHeight: 1.1,
   },
-  // Default workbench key ΓåÆ blacksmith pack bench (vox2glb); advanced craft UI stays workbench_advanced
+  // Default workbench key — blacksmith/workbench.glb is 404 on Vercel.
   {
     key: "workbench",
     kind: "prop",
     format: "glb",
-    dir: "blacksmith",
-    file: "workbench.glb",
+    dir: "stations",
+    file: "workbench_advanced.glb",
     targetHeight: 1.1,
   },
 
