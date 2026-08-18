@@ -82,6 +82,15 @@ import {
   type ProfessionBag,
 } from "@/lib/harvest";
 import type { HarvestWorldSnapshot } from "@/lib/harvest";
+import {
+  bannedRecipeIdsFromScene,
+  mergeLearned,
+} from "@/lib/recipeBookLaw";
+import {
+  fetchAccountRecipes,
+  fetchWorldBannedRecipes,
+  postAccountRecipes,
+} from "@/lib/accountRecipes";
 
 /** The localStorage save id for an account: Grudge accounts key by stable id
  *  (`grudge:<id>`), offline accounts reproduce the legacy lowercased username. */
@@ -133,6 +142,8 @@ interface GameContextValue {
   craftItem: (recipe: Recipe) => void;
   /** grid-crafting recipe ids the player has learned (drives the ??? recipe book) */
   discovered: string[];
+  /** This server's banned recipe ids (account still knows them). */
+  bannedRecipeIds: string[];
   /** Mark a recipe learned (e.g. a found/looted blueprint). Persists. */
   discoverRecipe: (recipeId: string) => void;
   /** Craft from the 5x5 bench board. Consumes the board's ingredients, adds the
@@ -209,6 +220,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   );
   const [fleetCharacters, setFleetCharacters] = useState<FleetCharacter[]>([]);
   const [heldSlot, setHeldSlot] = useState(0);
+  const [lobbyBannedRecipeIds, setLobbyBannedRecipeIds] = useState<string[]>([]);
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -397,8 +409,18 @@ export function GameProvider({ children }: { children: ReactNode }) {
       saveRef.current = merged;
       setSave(merged);
       persist(merged);
+      if (account && !account.guest) {
+        void postAccountRecipes([recipeId]).then((remote) => {
+          if (!remote.length) return;
+          const nextIds = mergeLearned(saveRef.current.discovered ?? [], remote);
+          const stamped = { ...saveRef.current, discovered: nextIds };
+          saveRef.current = stamped;
+          setSave(stamped);
+          persist(stamped);
+        });
+      }
     },
-    [persist],
+    [account, persist],
   );
 
   // Craft from the 5x5 bench board. Mirrors craftItem's synchronous persist +
@@ -407,7 +429,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
     (grid: Grid): GridCraftResult | null => {
       const cur = saveRef.current;
       const learned = cur.discovered ?? [];
-      const res = craftFromGrid(grid, cur.inventory, learned);
+      const banned = [
+        ...bannedRecipeIdsFromScene(cur.scene),
+        ...lobbyBannedRecipeIds,
+      ];
+      const res = craftFromGrid(grid, cur.inventory, learned, banned);
       if (!res) return null;
       const out = res.result.recipe.output;
       const handUsable =
@@ -432,9 +458,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
       saveRef.current = merged;
       setSave(merged);
       persist(merged);
+      if (res.result.newlyDiscovered && account && !account.guest) {
+        void postAccountRecipes([res.result.recipe.id]);
+      }
       return res.result;
     },
-    [heldSlot, persist],
+    [account, heldSlot, lobbyBannedRecipeIds, persist],
   );
 
   // Take looted stacks into the save in ONE atomic transaction. Mixing per-stack
@@ -470,9 +499,13 @@ export function GameProvider({ children }: { children: ReactNode }) {
       saveRef.current = merged;
       setSave(merged);
       persist(merged);
+      const gained = learned.filter((id) => !(cur.discovered ?? []).includes(id));
+      if (gained.length && account && !account.guest) {
+        void postAccountRecipes(gained);
+      }
       return { bolts, arrows };
     },
-    [persist],
+    [account, persist],
   );
 
   // Apply a (possibly shared) initial world onto a save, in place.
@@ -487,6 +520,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
           seed: initialWorld.world.seed,
           chunkIdx: initialWorld.world.chunkIdx,
           tod: initialWorld.world.tod,
+          loreSky: initialWorld.world.loreSky,
         };
         next.scene = normalizeScene(initialWorld.scene);
       }
@@ -497,6 +531,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const setCurrentWorld = useCallback((world: CurrentWorld | null) => {
     writeCurrentWorld(world);
     setCurrentWorldState(world);
+    if (!world?.id) {
+      setLobbyBannedRecipeIds([]);
+      return;
+    }
+    void fetchWorldBannedRecipes(world.id).then(setLobbyBannedRecipeIds);
   }, []);
 
   const login = useCallback(
@@ -565,6 +604,18 @@ export function GameProvider({ children }: { children: ReactNode }) {
       writeSaveByKey(saveKey, { ...next, savedAt: Date.now() });
       setLastSavedAt(Date.now());
 
+      void fetchAccountRecipes().then((remote) => {
+        const local = saveRef.current.discovered ?? [];
+        const mergedIds = mergeLearned(local, remote);
+        if (mergedIds.join("\0") !== local.join("\0")) {
+          const stamped = { ...saveRef.current, discovered: mergedIds };
+          saveRef.current = stamped;
+          setSave(stamped);
+          persist(stamped);
+        }
+        if (mergedIds.length) void postAccountRecipes(mergedIds);
+      });
+
       // Pull Builder Postgres roster (async; does not block play)
       void fetchFleetCharacters().then((roster) => {
         setFleetCharacters(roster);
@@ -583,7 +634,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         }
       });
     },
-    [applyInitialWorld],
+    [applyInitialWorld, persist],
   );
 
   const refreshFleetCharacters = useCallback(async () => {
@@ -907,6 +958,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
       unequipCosmetic,
       craftItem,
       discovered: save.discovered ?? [],
+      bannedRecipeIds: [
+        ...bannedRecipeIdsFromScene(save.scene),
+        ...lobbyBannedRecipeIds,
+      ],
       discoverRecipe,
       craftGrid,
       takeContainerLoot,
@@ -933,7 +988,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setProfessions,
       setHarvestWorldSnapshot,
     }),
-    [account, save, lastSavedAt, currentWorld, setCurrentWorld, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, fleetCharacters, refreshFleetCharacters, selectFleetCharacter, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame, grantContent, professions, setProfessions, setHarvestWorldSnapshot],
+    [account, save, lastSavedAt, currentWorld, setCurrentWorld, lobbyBannedRecipeIds, heldSlot, crosshair, setCrosshair, keybindings, setBinding, setBindings, resetBindings, equipment, totalDefenseVal, equipArmor, unequipArmor, cosmetics, equipCosmetic, unequipCosmetic, craftItem, discoverRecipe, craftGrid, takeContainerLoot, login, loginWithGrudge, logout, fleetCharacters, refreshFleetCharacters, selectFleetCharacter, setPlayer, setWorld, setInventory, setScene, flushScene, flushWorld, acceptQuest, completeQuest, applyMissionUpdates, saveGame, grantContent, professions, setProfessions, setHarvestWorldSnapshot],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

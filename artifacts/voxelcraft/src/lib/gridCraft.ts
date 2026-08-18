@@ -342,6 +342,8 @@ export const GRID_RECIPES: GridRecipe[] = [
   },
 ];
 
+export const GRID_RECIPE_IDS: string[] = GRID_RECIPES.map((r) => r.id);
+
 export function getGridRecipe(id: string): GridRecipe | undefined {
   return GRID_RECIPES.find((r) => r.id === id);
 }
@@ -417,6 +419,10 @@ export function isUnlocked(recipe: GridRecipe, discovered: string[]): boolean {
   return !recipe.blueprint || discovered.includes(recipe.id);
 }
 
+export function isBannedOnServer(recipeId: string, banned: string[] = []): boolean {
+  return banned.includes(recipeId);
+}
+
 /** Per-id ingredient counts a board (or pattern) requires. */
 export function ingredientCounts(rows: Cell[][]): Map<string, number> {
   const need = new Map<string, number>();
@@ -439,15 +445,18 @@ export interface GridCraftResult {
  *   - "ok": matches an unlocked recipe and ingredients are present
  *   - "short": right shape + unlocked, but not enough materials
  *   - "locked": right shape, but blueprint not yet discovered
+ *   - "banned": known or matching, but this server forbids the recipe
  *   - "none": no matching shape
  */
 export function inspectGrid(
   grid: Grid,
   inv: InventoryItem[],
   discovered: string[],
-): { status: "ok" | "short" | "locked" | "none"; recipe: GridRecipe | null } {
+  banned: string[] = [],
+): { status: "ok" | "short" | "locked" | "none" | "banned"; recipe: GridRecipe | null } {
   const recipe = matchGrid(grid);
   if (!recipe) return { status: "none", recipe: null };
+  if (isBannedOnServer(recipe.id, banned)) return { status: "banned", recipe };
   if (!isUnlocked(recipe, discovered)) return { status: "locked", recipe };
   const need = ingredientCounts(normalizeShape(gridToRows(grid)));
   for (const [id, n] of need) {
@@ -463,8 +472,9 @@ export function craftFromGrid(
   grid: Grid,
   inv: InventoryItem[],
   discovered: string[],
+  banned: string[] = [],
 ): { inv: InventoryItem[]; result: GridCraftResult } | null {
-  const { status, recipe } = inspectGrid(grid, inv, discovered);
+  const { status, recipe } = inspectGrid(grid, inv, discovered, banned);
   if (status !== "ok" || !recipe) return null;
   const need = ingredientCounts(normalizeShape(gridToRows(grid)));
   let next = inv;
@@ -487,6 +497,8 @@ export interface BookEntry {
   id: string;
   known: boolean;
   blueprint: boolean;
+  /** this server forbids the recipe; account may still know it */
+  banned: boolean;
   /** revealed recipe (only when known); null while still ??? */
   recipe: GridRecipe | null;
   /** hint to show — recipe.hint when known, a discovery nudge while ??? */
@@ -496,22 +508,23 @@ export interface BookEntry {
 /** Project the catalog into book entries for the given discovery state. Known
  *  entries (experiment-discovered or blueprint-found) reveal their recipe; the
  *  rest show as ??? with a nudge toward how to learn them. */
-export function recipeBook(discovered: string[]): BookEntry[] {
+export function recipeBook(discovered: string[], banned: string[] = []): BookEntry[] {
   return GRID_RECIPES.map((r) => {
-    // Both experiment + blueprint recipes are "known" once their id lands in the
-    // discovered list (crafting reveals experiments; finding a blueprint reveals
-    // the locked ones).
     const known = discovered.includes(r.id);
+    const isBanned = banned.includes(r.id);
     return {
       id: r.id,
       known,
       blueprint: !!r.blueprint,
+      banned: isBanned,
       recipe: known ? r : null,
-      hint: known
-        ? r.hint
-        : r.blueprint
-          ? "Find or loot this blueprint to learn it."
-          : "Experiment on the bench to discover this.",
+      hint: isBanned
+        ? "Banned on this server."
+        : known
+          ? r.hint
+          : r.blueprint
+            ? "Find or loot this blueprint to learn it."
+            : "Experiment on the bench to discover this.",
     };
   });
 }

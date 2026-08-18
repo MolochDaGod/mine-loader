@@ -95,6 +95,26 @@ describe("recipe book", () => {
     const sticks = known.find((e) => e.id === "sticks")!;
     expect(sticks.known).toBe(true);
     expect(sticks.recipe?.id).toBe("sticks");
+    expect(sticks.banned).toBe(false);
+  });
+
+  it("paints banned recipes even when the account knows them", () => {
+    const book = recipeBook(["sticks"], ["sticks"]);
+    const sticks = book.find((e) => e.id === "sticks")!;
+    expect(sticks.known).toBe(true);
+    expect(sticks.banned).toBe(true);
+    expect(sticks.hint).toMatch(/Banned/);
+  });
+});
+
+describe("server ban overlay", () => {
+  it("inspects and refuses craft when the server bans the recipe", () => {
+    const r = getGridRecipe("sticks")!;
+    const board = place(r.pattern);
+    const bag = inv(["oak_log", 4]);
+    expect(inspectGrid(board, bag, [], ["sticks"]).status).toBe("banned");
+    expect(craftFromGrid(board, bag, [], ["sticks"])).toBeNull();
+    expect(craftFromGrid(board, bag, [], [])!.result.recipe.id).toBe("sticks");
   });
 });
 

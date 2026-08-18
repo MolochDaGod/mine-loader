@@ -45,6 +45,39 @@ await check("SPA root", async () => {
   return `edge=${edge || "(none)"}`;
 });
 
+await check("api/ssot recipe endpoints", async () => {
+  const { status, json } = await getJson("/api/ssot");
+  if (status !== 200) throw new Error(`status ${status}`);
+  const rest = json?.rest || json?.api || json;
+  const book = rest?.playRecipeBook || json?.rest?.playRecipeBook;
+  const checkUrl = rest?.playCraftCheck || json?.rest?.playCraftCheck;
+  const acct = rest?.accountRecipes || json?.rest?.accountRecipes;
+  if (!book || !checkUrl || !acct) {
+    throw new Error("ssot missing playRecipeBook / playCraftCheck / accountRecipes");
+  }
+  return "book+check+account";
+});
+
+await check("api/account/recipes (auth gate)", async () => {
+  const { status } = await getJson("/api/account/recipes");
+  if (status !== 401 && status !== 403) {
+    throw new Error(`expected 401/403, got ${status}`);
+  }
+  return String(status);
+});
+
+await check("api/play/craft-check (auth gate)", async () => {
+  const r = await fetch(`${BASE}/api/play/craft-check`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ recipeId: "sticks" }),
+  });
+  if (r.status !== 401 && r.status !== 403) {
+    throw new Error(`expected 401/403, got ${r.status}`);
+  }
+  return String(r.status);
+});
+
 await check("api/healthz", async () => {
   const { status, json } = await getJson("/api/healthz");
   if (status !== 200) throw new Error(`status ${status}`);

@@ -212,6 +212,8 @@ export interface SceneDoc {
    *  never customized (the classic default cast applies); [] = deliberately
    *  no named villagers. */
   villagers?: VillagerEntry[] | null;
+  /** Per-server overlay. Account still owns learned recipes. */
+  rules?: { bannedRecipeIds?: string[] } | null;
 }
 
 export type SceneObject =
@@ -237,6 +239,7 @@ export function emptyScene(): SceneDoc {
     custom: null,
     content: null,
     villagers: null,
+    rules: null,
   };
 }
 
@@ -368,6 +371,20 @@ export function normalizeScene(raw: unknown): SceneDoc {
     custom: normalizeCustom((r as { custom?: unknown }).custom),
     content: normalizeContent((r as { content?: unknown }).content),
     villagers: normalizeVillagers((r as { villagers?: unknown }).villagers),
+    rules: normalizeSceneRules((r as { rules?: unknown }).rules),
+  };
+}
+
+function normalizeSceneRules(raw: unknown): SceneDoc["rules"] {
+  if (!raw || typeof raw !== "object") return null;
+  const banned = (raw as { bannedRecipeIds?: unknown }).bannedRecipeIds;
+  if (!Array.isArray(banned)) return { bannedRecipeIds: [] };
+  return {
+    bannedRecipeIds: banned
+      .filter((id): id is string => typeof id === "string")
+      .map((id) => id.trim().toLowerCase())
+      .filter((id) => /^[a-z0-9_]{2,64}$/.test(id))
+      .slice(0, 256),
   };
 }
 

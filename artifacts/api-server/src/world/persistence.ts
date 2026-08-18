@@ -282,6 +282,50 @@ export async function rotateInviteCode(
   return rows.length ? code : null;
 }
 
+/** Load a persistent world row by id. */
+export async function getWorldById(
+  worldId: string,
+): Promise<typeof persistentWorldsTable.$inferSelect | null> {
+  const [row] = await db
+    .select()
+    .from(persistentWorldsTable)
+    .where(eq(persistentWorldsTable.id, worldId))
+    .limit(1);
+  return row ?? null;
+}
+
+export function bannedRecipeIdsFromScene(scene: unknown): string[] {
+  if (!scene || typeof scene !== "object") return [];
+  const rules = (scene as { rules?: { bannedRecipeIds?: unknown } }).rules;
+  if (!Array.isArray(rules?.bannedRecipeIds)) return [];
+  return rules.bannedRecipeIds
+    .filter((id): id is string => typeof id === "string")
+    .map((id) => id.trim().toLowerCase())
+    .filter((id) => /^[a-z0-9_]{2,64}$/.test(id))
+    .slice(0, 256);
+}
+
+export async function setWorldBannedRecipes(
+  worldId: string,
+  ownerId: string,
+  bannedRecipeIds: string[],
+): Promise<string[] | null> {
+  const world = await getWorldById(worldId);
+  if (!world || world.ownerId !== ownerId) return null;
+  const cleaned = [...new Set(bannedRecipeIds.map((id) => id.trim().toLowerCase()))]
+    .filter((id) => /^[a-z0-9_]{2,64}$/.test(id))
+    .slice(0, 256);
+  const scene = {
+    ...((world.scene && typeof world.scene === "object" ? world.scene : {}) as Record<string, unknown>),
+    rules: { bannedRecipeIds: cleaned },
+  };
+  await db
+    .update(persistentWorldsTable)
+    .set({ scene, updatedAt: new Date() })
+    .where(eq(persistentWorldsTable.id, worldId));
+  return cleaned;
+}
+
 /** Look up a private world by its invite code (null if none matches). */
 export async function getWorldByInviteCode(
   code: string,
