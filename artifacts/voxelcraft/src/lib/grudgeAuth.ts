@@ -545,21 +545,13 @@ async function fetchMe(token: string | null): Promise<GrudgeUser | null> {
   return null;
 }
 
-/** Best-effort logout on the Grudge backend. */
-export async function grudgeLogout(token: string | null): Promise<void> {
-  for (const base of GRUDGE_API_FALLBACKS) {
-    try {
-      await fetch(`${base}/api/auth/logout`, {
-        method: "POST",
-        headers: authHeaders(token),
-        credentials: "include",
-        signal: AbortSignal.timeout(5000),
-      });
-      return;
-    } catch {
-      /* try next */
-    }
-  }
+/**
+ * Clear local fleet tokens. ID + Railway have no live `/api/auth/logout`
+ * (probed 2026-08-18: both 404). Posting it only noise-404s the console.
+ * `/api/auth/me` 401 after this is the login page with no session — expected.
+ */
+export async function grudgeLogout(_token: string | null): Promise<void> {
+  void _token;
 }
 
 /** Paths that live on Builder Postgres (not Realms world API). */

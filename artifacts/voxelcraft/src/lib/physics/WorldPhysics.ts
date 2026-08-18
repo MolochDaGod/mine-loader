@@ -189,7 +189,7 @@ export class WorldPhysics {
   }
 
   static async create(config: WorldPhysicsConfig = {}): Promise<WorldPhysics> {
-    await RAPIER.init();
+    await RAPIER.init({});
     // SI gravity (m/s²). Non-zero required for dynamic bodies to fall.
     const g = config.gravity ?? PHYSICS_GRAVITY_Y;
     const world = new RAPIER.World({ x: 0, y: g, z: 0 });

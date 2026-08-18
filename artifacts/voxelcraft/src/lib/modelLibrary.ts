@@ -22,6 +22,7 @@ import {
   type ModelDef,
 } from "@workspace/asset-catalog";
 import { prepareClipsForGroundedKit } from "./animGrounding";
+import { rematchClipTracks } from "./animRetarget";
 import { isBipedLocomotion, locomotionClassFor } from "./locomotionClass";
 import { buildGrudgeExplorerTemplate } from "./grudgeExplorerRig";
 
@@ -93,6 +94,7 @@ export function withAssetCacheBust(url: string): string {
  */
 export function clearModelTemplateCache(): void {
   templateCache.clear();
+  gltfSourceCache.clear();
   for (const tex of textureCache.values()) {
     try {
       tex.dispose();
@@ -203,6 +205,18 @@ function enqueueGltfLoad<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** One parse per CDN/local file — mossy_rock + woods_* share huge pack GLBs. */
+const gltfSourceCache = new Map<
+  string,
+  Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>
+>();
+
+function gltfSourceKey(localDir: string, file: string, cdnUrl: string | null): string {
+  return cdnUrl
+    ? `cdn:${cdnUrl.replace(/\?.*$/, "")}`
+    : `local:${localDir}${file}`;
+}
+
 /**
  * THREE.Loader always concatenates `path + url`. Never pass an absolute
  * https:// URL while path is non-empty. Prefer CDN when catalog has cdnKey
@@ -272,12 +286,18 @@ async function loadRaw(
   }
   if (def.format === "glb" || def.format === "gltf") {
     // Shared GLTFLoader: Meshopt + DRACO (renderPipeline). Uncompressed OK.
-    const { scene, animations } = await loadGltfWithFallback(
-      localDir,
-      localFile,
-      cdnUrl,
-    );
-    return { obj: scene, animations };
+    // Clone per catalog key so mesh isolation cannot hide siblings' meshes.
+    const srcKey = gltfSourceKey(localDir, localFile, cdnUrl);
+    let pending = gltfSourceCache.get(srcKey);
+    if (!pending) {
+      pending = loadGltfWithFallback(localDir, localFile, cdnUrl).catch((err) => {
+        gltfSourceCache.delete(srcKey);
+        throw err;
+      });
+      gltfSourceCache.set(srcKey, pending);
+    }
+    const { scene, animations } = await pending;
+    return { obj: cloneSkeleton(scene), animations };
   }
   if (def.format === "fbx") {
     const loader = new FBXLoader(getLoadingManager());
@@ -456,8 +476,9 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
   }
 }
 
-/** Default hang-break for CDN/local GLB that never call back. */
+/** Hang-break for local files. CDN nature packs are large — give them longer. */
 const TEMPLATE_LOAD_TIMEOUT_MS = 12_000;
+const TEMPLATE_CDN_TIMEOUT_MS = 30_000;
 
 /**
  * Load + cache a model template. Never hangs forever: after timeout returns
@@ -471,7 +492,9 @@ export function getTemplate(
     templateCache.set(def.key, loadTemplate(def));
   }
   const pending = templateCache.get(def.key)!;
-  const ms = opts?.timeoutMs ?? TEMPLATE_LOAD_TIMEOUT_MS;
+  const ms =
+    opts?.timeoutMs ??
+    (def.cdnKey ? TEMPLATE_CDN_TIMEOUT_MS : TEMPLATE_LOAD_TIMEOUT_MS);
   if (ms <= 0) return pending;
 
   return new Promise<Template | null>((resolve) => {
@@ -483,13 +506,10 @@ export function getTemplate(
     };
     const timer = setTimeout(() => {
       console.warn(
-        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" ΓÇö will retry next call`,
+        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" — still loading, not restarting`,
       );
-      // Drop the hanging entry so the next getTemplate re-fetches (do NOT
-      // poison cache with permanent null ΓÇö that left players body-less).
-      if (templateCache.get(def.key) === pending) {
-        templateCache.delete(def.key);
-      }
+      // Keep the in-flight promise. Deleting it restarted the same 20–40 MB
+      // nature pack and stacked 12s timeouts (mossy_rock / redwood_tree / …).
       finish(null);
     }, ms);
     pending
@@ -548,7 +568,8 @@ export function instantiate(def: ModelDef, template: Template): Instance {
       : template.animations;
     const actions: Record<string, THREE.AnimationAction> = {};
     for (const clip of clips) {
-      actions[clip.name] = mixer.clipAction(clip);
+      const bound = rematchClipTracks(clip, model);
+      actions[clip.name] = mixer.clipAction(bound);
     }
     return { holder, mixer, actions };
   }

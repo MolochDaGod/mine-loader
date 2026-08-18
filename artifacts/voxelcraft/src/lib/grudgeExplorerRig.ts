@@ -2,10 +2,13 @@
  * GRUDOX explorer play body — Mixamo skeleton + voxel boxes (tvs-explorer-skeleton).
  * CDN: assets.grudge-studio.com/voxgrudge/models/anims/*
  * Scale 0.028 (author cm→m). SI fit to 1.8 m. One mixer. Not box_hero.
+ *
+ * Mixer must bind to the FBX group (Mixamo bones as descendants), not a
+ * wrapper Group — clip tracks are `mixamorigHips.*`. See tvs-explorer-skeleton.
  */
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
-import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { rematchClipTracks } from "./animRetarget";
 
 export const EXPLORER_CDN = "https://assets.grudge-studio.com/voxgrudge/models/anims";
 export const EXPLORER_SKEL_SCALE = 0.028;
@@ -24,7 +27,8 @@ const ANIM_FILES: Record<string, string> = {
   Climb: "climb.fbx",
 };
 
-const CORE = ["Idle", "Walk", "Run", "Jump", "Dodge", "Attack"] as const;
+/** Loco only at template time — extra FBX clips starve nature getTemplate. */
+const CORE = ["Idle", "Walk", "Run"] as const;
 
 function loadFbx(url: string): Promise<THREE.Group> {
   return new Promise((resolve, reject) => {
@@ -95,6 +99,39 @@ function stripHipPosition(clip: THREE.AnimationClip): THREE.AnimationClip {
   return clip;
 }
 
+/** FBX AmbientColor / empty slots trip "Texture marked for update but no image data". */
+function stripEmptyMaps(obj: THREE.Object3D): void {
+  obj.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material)
+      ? mesh.material
+      : mesh.material
+        ? [mesh.material]
+        : [];
+    for (const mat of mats) {
+      const m = mat as THREE.MeshStandardMaterial & Record<string, unknown>;
+      for (const key of [
+        "map",
+        "normalMap",
+        "emissiveMap",
+        "aoMap",
+        "roughnessMap",
+        "metalnessMap",
+        "alphaMap",
+        "bumpMap",
+        "specularMap",
+      ]) {
+        const tex = m[key] as THREE.Texture | undefined;
+        if (tex && !tex.image) {
+          m[key] = null;
+          mat.needsUpdate = true;
+        }
+      }
+    }
+  });
+}
+
 let skelPromise: Promise<THREE.Group> | null = null;
 
 function ensureSkeleton(): Promise<THREE.Group> {
@@ -102,6 +139,7 @@ function ensureSkeleton(): Promise<THREE.Group> {
     skelPromise = loadFbx(`${EXPLORER_CDN}/idle.fbx`)
       .then((fbx) => {
         fbx.scale.setScalar(EXPLORER_SKEL_SCALE);
+        stripEmptyMaps(fbx);
         fbx.traverse((c) => {
           if ((c as THREE.Mesh).isMesh) c.visible = false;
         });
@@ -138,7 +176,11 @@ export async function buildGrudgeExplorerTemplate(opts?: {
     const bulk =
       raceId === "orc" ? 1.12 : raceId === "dwarf" ? 1.15 : raceId === "elf" ? 0.92 : 1;
 
-    const skel = cloneSkeleton(skelTpl);
+    // Same as tvs-explorer-skeleton: Object3D.clone, not SkeletonUtils.
+    // instantiate() will SkeletonUtils.clone this FBX group and bind the mixer
+    // on that clone so mixamorig* tracks resolve.
+    const skel = skelTpl.clone(true);
+    skel.name = `GrudgeExplorer_${raceId}`;
     skel.traverse((c) => {
       if ((c as THREE.Mesh).isMesh) c.visible = false;
     });
@@ -158,26 +200,29 @@ export async function buildGrudgeExplorerTemplate(opts?: {
     if (bones.armL) bones.armL.add(boxMesh(0.4 * bulk, 1.1, 0.4 * bulk, shirt));
     if (bones.armR) bones.armR.add(boxMesh(0.4 * bulk, 1.1, 0.4 * bulk, shirt));
 
-    const root = new THREE.Group();
-    root.name = `GrudgeExplorer_${raceId}`;
-    root.add(skel);
-    root.updateMatrixWorld(true);
-    const box0 = new THREE.Box3().setFromObject(root);
+    // instantiate() overwrites model.scale / position — bake SI into those.
+    skel.updateMatrixWorld(true);
+    const box0 = new THREE.Box3().setFromObject(skel);
     const size0 = box0.getSize(new THREE.Vector3());
-    if (size0.y > 1e-4) {
-      root.scale.setScalar(heightM / size0.y);
-      root.updateMatrixWorld(true);
-      const box1 = new THREE.Box3().setFromObject(root);
-      root.position.y -= box1.min.y;
-    }
+    const combined =
+      size0.y > 1e-4 ? EXPLORER_SKEL_SCALE * (heightM / size0.y) : EXPLORER_SKEL_SCALE;
+    skel.scale.setScalar(combined);
+    skel.updateMatrixWorld(true);
+    const box1 = new THREE.Box3().setFromObject(skel);
+    const center = box1.getCenter(new THREE.Vector3());
+    const offset = new THREE.Vector3(-center.x, -box1.min.y, -center.z);
+    skel.scale.setScalar(1);
+    skel.position.set(0, 0, 0);
+
+    const bindClip = (clip: THREE.AnimationClip, name: string) => {
+      const c = rematchClipTracks(clip.clone(), skel);
+      c.name = name;
+      return stripHipPosition(c);
+    };
 
     const animations: THREE.AnimationClip[] = [];
     const idleClips = (skelTpl as THREE.Group).animations;
-    if (idleClips?.[0]) {
-      const c = idleClips[0].clone();
-      c.name = "Idle";
-      animations.push(stripHipPosition(c));
-    }
+    if (idleClips?.[0]) animations.push(bindClip(idleClips[0], "Idle"));
 
     await Promise.all(
       CORE.filter((n) => n !== "Idle").map(async (name) => {
@@ -185,11 +230,10 @@ export async function buildGrudgeExplorerTemplate(opts?: {
         if (!file) return;
         try {
           const fbx = await loadFbx(`${EXPLORER_CDN}/${file}`);
+          stripEmptyMaps(fbx);
           const raw = fbx.animations?.[0];
           if (!raw) return;
-          const clip = raw.clone();
-          clip.name = name;
-          animations.push(stripHipPosition(clip));
+          animations.push(bindClip(raw, name));
         } catch {
           /* clip optional */
         }
@@ -197,9 +241,9 @@ export async function buildGrudgeExplorerTemplate(opts?: {
     );
 
     return {
-      raw: root,
-      scale: 1,
-      offset: new THREE.Vector3(0, 0, 0),
+      raw: skel,
+      scale: combined,
+      offset,
       animations,
     };
   } catch (err) {

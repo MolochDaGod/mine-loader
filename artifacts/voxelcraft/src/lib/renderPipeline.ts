@@ -119,7 +119,7 @@ export function configureGameRenderer(
   // Slightly below 1 so emissive telegraphs / fire FX pop without washing terrain.
   renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   // Avoid auto-clear fighting the sky canvas underlay when alpha is used.
   renderer.setClearColor(0x000000, 0);
 }
