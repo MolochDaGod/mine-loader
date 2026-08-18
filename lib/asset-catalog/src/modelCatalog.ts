@@ -571,13 +571,13 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/nature/stylized/biome/stylized_nature_pack_vol1.glb",
     meshNames: ["Object_2", "Object_3", "Object_4", "Object_5", "Object_6"],
   },
-  // Faction smeltery ΓÇö CDN key not published yet (404). Maps use blacksmith pack.
+  // Faction smeltery GLB is not on R2 / Vercel (404). Use shipped forge.obj.
   {
     key: "smeltery_setup",
     kind: "prop",
-    format: "glb",
-    dir: "buildings/smeltery",
-    file: "stylized_smeltery_setup.glb",
+    format: "obj",
+    dir: "blacksmith",
+    file: "forge.obj",
     targetHeight: 6,
   },
   // Placeable / drape / grow ivy
@@ -739,20 +739,19 @@ export const PROPS: ModelDef[] = [
   { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
   /** Hinged leaf for dungeon door cells ΓÇö wall-mounted; engine swings open on E. */
   { key: "door", kind: "prop", format: "obj", dir: "dungeon", file: "door.obj", targetHeight: 3.2 },
-  // blacksmith pack ΓÇö MagicaVoxel .vox ΓåÆ production GLB via grudge-convert vox2glb
+  // blacksmith pack — live Vercel ships MagicaVoxel OBJ (+ MTL), not GLB.
   // Source: D:\Games\Models\_codex_ingest_2026-07-24\blacksmith\blacksmith_asset_pack\vox
-  // Deployables / benches (E-interact stations + yard props). Prefer GLB over legacy OBJ.
-  { key: "forge", kind: "prop", format: "glb", dir: "blacksmith", file: "forge.glb", targetHeight: 2.4 },
-  { key: "forge_01", kind: "prop", format: "glb", dir: "blacksmith", file: "forge_01.glb", targetHeight: 2.4 },
-  { key: "forge_02", kind: "prop", format: "glb", dir: "blacksmith", file: "forge_02.glb", targetHeight: 2.6 },
-  { key: "anvil", kind: "prop", format: "glb", dir: "blacksmith", file: "anvil.glb", targetHeight: 1.1 },
-  { key: "grindstone", kind: "prop", format: "glb", dir: "blacksmith", file: "grindstone.glb", targetHeight: 1.3 },
-  { key: "bellow", kind: "prop", format: "glb", dir: "blacksmith", file: "bellow.glb", targetHeight: 1.1 },
-  { key: "blacksmith_stand", kind: "prop", format: "glb", dir: "blacksmith", file: "blacksmith_stand.glb", targetHeight: 1.6 },
-  { key: "weapon_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "weapon_rack_02.glb", targetHeight: 2.0 },
-  { key: "weapon_rack_02", kind: "prop", format: "glb", dir: "blacksmith", file: "weapon_rack_02.glb", targetHeight: 2.0 },
-  { key: "barrel_water", kind: "prop", format: "glb", dir: "blacksmith", file: "barrel_water.glb", targetHeight: 1.2 },
-  { key: "crate", kind: "prop", format: "glb", dir: "blacksmith", file: "crate.glb", targetHeight: 0.9 },
+  { key: "forge", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.4 },
+  { key: "forge_01", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.4 },
+  { key: "forge_02", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.6 },
+  { key: "anvil", kind: "prop", format: "obj", dir: "blacksmith", file: "anvil.obj", targetHeight: 1.1 },
+  { key: "grindstone", kind: "prop", format: "obj", dir: "blacksmith", file: "grindstone.obj", targetHeight: 1.3 },
+  { key: "bellow", kind: "prop", format: "obj", dir: "blacksmith", file: "bellow.obj", targetHeight: 1.1 },
+  { key: "blacksmith_stand", kind: "prop", format: "obj", dir: "blacksmith", file: "blacksmith_stand.obj", targetHeight: 1.6 },
+  { key: "weapon_rack", kind: "prop", format: "obj", dir: "blacksmith", file: "weapon_rack.obj", targetHeight: 2.0 },
+  { key: "weapon_rack_02", kind: "prop", format: "obj", dir: "blacksmith", file: "weapon_rack.obj", targetHeight: 2.0 },
+  { key: "barrel_water", kind: "prop", format: "obj", dir: "blacksmith", file: "barrel_water.obj", targetHeight: 1.2 },
+  { key: "crate", kind: "prop", format: "obj", dir: "blacksmith", file: "crate.obj", targetHeight: 0.9 },
   { key: "stump", kind: "prop", format: "glb", dir: "blacksmith", file: "stump.glb", targetHeight: 0.8 },
   { key: "meat_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "meat_rack.glb", targetHeight: 1.6 },
   { key: "fur_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "fur_rack.glb", targetHeight: 1.8 },

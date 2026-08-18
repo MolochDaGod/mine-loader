@@ -9,6 +9,7 @@
  * 4. Attach weapons via bone candidates, never hard-coded single names
  * 5. One-shots (Attack/Hit/Death) overlay locomotion; never replace mixer
  */
+import * as THREE from "three";
 
 /** Canonical clip ids every player/AI humanoid should answer. */
 export const CANON_LOCO = [
@@ -226,6 +227,50 @@ export function resolveClipName(
     if (has(c)) return c;
   }
   return null;
+}
+
+/**
+ * Rebind Mixamo clip tracks to the names actually on `root`.
+ * FBXLoader often authors tracks as `mixamorigHips` while the bone graph
+ * is `mixamorig:Hips` (or the reverse). PropertyBinding is exact-name only.
+ */
+export function rematchClipTracks(
+  clip: THREE.AnimationClip,
+  root: THREE.Object3D,
+): THREE.AnimationClip {
+  const byLower = new Map<string, string>();
+  const add = (name: string) => {
+    if (!name) return;
+    const lower = name.toLowerCase();
+    if (!byLower.has(lower)) byLower.set(lower, name);
+    const noColon = name.replace(/mixamorig:/i, "mixamorig");
+    const withColon = name.replace(/mixamorig(?!:)/i, "mixamorig:");
+    if (noColon !== name && !byLower.has(noColon.toLowerCase())) {
+      byLower.set(noColon.toLowerCase(), name);
+    }
+    if (withColon !== name && !byLower.has(withColon.toLowerCase())) {
+      byLower.set(withColon.toLowerCase(), name);
+    }
+  };
+  root.traverse((o) => {
+    add(o.name);
+    const sk = (o as THREE.SkinnedMesh).skeleton;
+    if (sk?.bones) for (const b of sk.bones) add(b.name);
+  });
+
+  const out = clip.clone();
+  for (const track of out.tracks) {
+    const dot = track.name.lastIndexOf(".");
+    if (dot <= 0) continue;
+    const node = track.name.slice(0, dot);
+    const prop = track.name.slice(dot);
+    if (root.getObjectByName(node)) continue;
+    const hit =
+      byLower.get(node.toLowerCase()) ||
+      byLower.get(node.replace(/:/g, "").toLowerCase());
+    if (hit && hit !== node) track.name = `${hit}${prop}`;
+  }
+  return out;
 }
 
 /** Target bind height for humanoids (player + AI). */
