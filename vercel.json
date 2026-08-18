@@ -4,6 +4,13 @@
   "outputDirectory": "artifacts/voxelcraft/dist/public",
   "installCommand": "corepack enable && corepack prepare pnpm@10.26.1 --activate && pnpm install --no-frozen-lockfile",
   "framework": null,
+  "redirects": [
+    { "source": "/lobby", "destination": "/#/lobby", "permanent": false },
+    { "source": "/characters", "destination": "/#/characters", "permanent": false },
+    { "source": "/play", "destination": "/#/play", "permanent": false },
+    { "source": "/setup", "destination": "/#/setup", "permanent": false },
+    { "source": "/defs", "destination": "/#/defs", "permanent": false }
+  ],
   "rewrites": [
     {
       "source": "/auth/callback",
