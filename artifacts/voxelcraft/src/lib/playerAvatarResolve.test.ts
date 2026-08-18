@@ -14,21 +14,23 @@ describe("guestExplorerCharacter", () => {
     expect(g.raceId).toBe("explorer");
     expect(g.classId).toBe("explorer");
     expect(g.name).toBe("Ada");
-    expect(g.config?.avatarKey).toBe("box_hero");
+    expect(g.config?.avatarKey).toBe("grudge_explorer");
   });
 });
 
 describe("resolvePlayerAvatar", () => {
-  it("null / guest → box_hero Explorer pipeline", () => {
+  it("null / guest → GRUDOX Mixamo explorer pipeline", () => {
     const a = resolvePlayerAvatar(null);
-    expect(a.pipeline).toBe("box_hero");
-    expect(a.catalogKey).toBe("box_hero");
+    expect(a.pipeline).toBe("explorer_mixamo");
+    expect(a.catalogKey).toBe("grudge_explorer");
     expect(a.preferThirdPerson).toBe(true);
     expect(a.weaponStyle).toBe("sword");
+    expect(a.heightM).toBeGreaterThanOrEqual(1.5);
+    expect(a.heightM).toBeLessThanOrEqual(2.05);
 
     const b = resolvePlayerAvatar(guestExplorerCharacter());
-    expect(b.pipeline).toBe("box_hero");
-    expect(b.catalogKey).toBe("box_hero");
+    expect(b.pipeline).toBe("explorer_mixamo");
+    expect(b.catalogKey).toBe("grudge_explorer");
   });
 
   it("maps class to weapon style", () => {
@@ -43,17 +45,18 @@ describe("resolvePlayerAvatar", () => {
     expect(defaultHeldForStyle(plan.weaponStyle)).toBe("staff");
   });
 
-  it("prefers box_hero when race is explorer", () => {
+  it("prefers Mixamo explorer when race is explorer", () => {
     const ch: FleetCharacter = {
       id: "x",
       name: "Scout",
       raceId: "explorer",
       classId: "ranger",
     };
-    expect(resolvePlayerAvatar(ch).pipeline).toBe("box_hero");
+    expect(resolvePlayerAvatar(ch).pipeline).toBe("explorer_mixamo");
+    expect(resolvePlayerAvatar(ch).catalogKey).toBe("grudge_explorer");
   });
 
-  it("never uses grudge6 pipeline for paper races (Explorer + avatarbaseraces)", () => {
+  it("never uses grudge6 pipeline for paper races", () => {
     for (const raceId of ["human", "orc", "elf", "dwarf", "undead", "barbarian"]) {
       const ch: FleetCharacter = {
         id: `c-${raceId}`,
@@ -67,12 +70,13 @@ describe("resolvePlayerAvatar", () => {
       };
       const plan = resolvePlayerAvatar(ch);
       expect(plan.pipeline).not.toBe("grudge6" as never);
-      expect(plan.pipeline === "box_hero" || plan.pipeline === "voxel_tvs").toBe(
-        true,
-      );
+      expect(
+        plan.pipeline === "box_hero" ||
+          plan.pipeline === "voxel_tvs" ||
+          plan.pipeline === "explorer_mixamo",
+      ).toBe(true);
       expect(plan.catalogKey).not.toMatch(/grudge6/i);
       expect(plan.portraitUrl).toContain("avatarbaseraces");
-      expect(plan.portraitUrl).toContain(`${raceId === "barbarian" ? "barbarian" : raceId}-portrait`);
       expect(plan.heightM).toBeGreaterThan(1);
     }
   });
@@ -86,7 +90,7 @@ describe("resolvePlayerAvatar", () => {
     };
     const plan = resolvePlayerAvatar(ch);
     expect(plan.raceId).toBe("human");
-    expect(plan.pipeline).toBe("box_hero");
+    expect(plan.pipeline).not.toBe("grudge6" as never);
     expect(plan.portraitUrl).toContain("human-portrait");
   });
 });

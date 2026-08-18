@@ -2,12 +2,13 @@
  * Resolve fleet (Builder Postgres) characters → Mine-Loader **Avatar Explorer** plan.
  *
  * SSOT (era=voxel / Realms only — never Warlords grudge6 play body):
- *  1. Guest / empty → box_hero Explorer
+ *  1. Guest / empty → GRUDOX Mixamo explorer (CDN idle.fbx + bone boxes, 1.8 m)
  *  2. Race look + portraits → public/assets/models/avatarbaseraces (Avatar Edit 6 races)
- *  3. Mesh → box_hero (animated) OR explicit TVS catalog key — never grudge6 GLB on maps
+ *  3. Mesh → grudge_explorer (default) OR explicit TVS catalog key — never grudge6 GLB
  *  4. Roster → fleetCharacters.ts GET /api/characters?era=voxel
  *
  * @see voxelRaceCatalog.ts · docs/WARLORDS_VOXEL_BRIDGE.md · docs/VOXEL_PLAY_BEST_PRACTICES.md
+ * @see ~/.grok/skills/voxel-explorer-combat-hud (TvsExplorerSkeleton)
  */
 
 import { findModelDef, type ModelDef } from "@workspace/asset-catalog";
@@ -19,7 +20,7 @@ import {
   voxelRaceTintHex,
 } from "./voxelRaceCatalog";
 
-export type AvatarPipeline = "voxel_tvs" | "box_hero";
+export type AvatarPipeline = "voxel_tvs" | "box_hero" | "explorer_mixamo";
 
 export interface PlayerAvatarPlan {
   pipeline: AvatarPipeline;
@@ -55,8 +56,7 @@ export interface PlayerAvatarPlan {
 export const GUEST_EXPLORER_ID = "guest_explorer";
 
 /**
- * Default Explorer — guests, empty roster, and proven animated mesh fallback.
- * box_hero ships with Idle/Walk/Run/Attack clips under /assets/characters/.
+ * Default Explorer — guests, empty roster, and GRUDOX Mixamo explorer fallback.
  */
 export function guestExplorerCharacter(
   displayName = "Explorer",
@@ -68,8 +68,8 @@ export function guestExplorerCharacter(
     classId: "explorer",
     level: 1,
     config: {
-      avatarKey: "box_hero",
-      pipeline: "box_hero",
+      avatarKey: "grudge_explorer",
+      pipeline: "explorer_mixamo",
       baseId: "explorer",
       guest: true,
       renderPipeline: "voxel",
@@ -98,8 +98,7 @@ const CLASS_TO_VOXEL: Record<string, string> = {
   assassin: "ranger_hooded",
   barbarian: "farm_hand",
   farmer: "farm_farmer",
-  explorer: "box_hero",
-  // Elf_Free prefabs (CraftPix free pack → characters/elf_free)
+  explorer: "grudge_explorer",
   elf: "elf_free",
   fire_elf: "fire_elf",
   ice_elf: "ice_elf",
@@ -143,7 +142,6 @@ function raceFromCharacter(ch: FleetCharacter | null): string {
     (ch.config?.avatarRace as string) ||
     "";
   let r = norm(raw);
-  // grudge6 prefixes must collapse to paper race (still Explorer mesh)
   if (r.startsWith("wk_") || r === "wk" || r === "western_kingdoms") r = "human";
   if (r.startsWith("brb_") || r === "brb") r = "barbarian";
   if (r.startsWith("orc_")) r = "orc";
@@ -152,7 +150,6 @@ function raceFromCharacter(ch: FleetCharacter | null): string {
   if (r.startsWith("ud_") || r.includes("undead")) r = "undead";
   if (r === "dark_elf" || r === "darkelf") r = "elf";
   if (r === "explorer" || r === "guest") r = "explorer";
-  // avatar-human style ids from Avatar Edit
   if (r.startsWith("avatar_")) r = r.slice("avatar_".length);
   return r || "explorer";
 }
@@ -177,11 +174,9 @@ function avatarKeyFromConfig(ch: FleetCharacter | null): string | null {
   return typeof k === "string" && k ? norm(k) : null;
 }
 
-/** True if path/url is a grudge6 / Toon RTS kit — banned as Realms player body. */
 function isGrudge6Path(path: string | null | undefined): boolean {
   if (!path) return false;
   const p = path.toLowerCase();
-  // Elf_Free / free-pack keys contain "elf_" but are NOT grudge6 modular kits
   if (
     p === "elf_free" ||
     p === "fire_elf" ||
@@ -196,7 +191,6 @@ function isGrudge6Path(path: string | null | undefined): boolean {
     p.includes("toon") ||
     p.includes("rts_toon") ||
     /\/models\/grudge6\//.test(p) ||
-    // grudge6 modular race prefixes (path or key) — not free-pack elf_*
     /(?:^|\/|_)(wk_|brb_|dwf_|orc_)/.test(p) ||
     p.includes("elf_characters") ||
     p.includes("ud_characters")
@@ -213,20 +207,21 @@ function model3dPath(ch: FleetCharacter | null): string | null {
   return m.replace(/^\//, "");
 }
 
-function boxHeroPlan(
+function explorerPlan(
   base: Omit<
     PlayerAvatarPlan,
     "pipeline" | "catalogKey" | "modelDef" | "cdnUrl"
   >,
 ): PlayerAvatarPlan {
-  const def = findModelDef("box_hero");
+  const def = findModelDef("grudge_explorer");
   return {
     ...base,
-    pipeline: "box_hero",
-    catalogKey: "box_hero",
+    pipeline: "explorer_mixamo",
+    catalogKey: "grudge_explorer",
     modelDef: def ?? null,
-    cdnUrl: null,
+    cdnUrl: "https://assets.grudge-studio.com/voxgrudge/models/anims/idle.fbx",
     preferThirdPerson: true,
+    heightM: base.heightM > 0.5 ? base.heightM : 1.8,
   };
 }
 
@@ -251,10 +246,6 @@ function raceAssistFields(raceId: string): {
   };
 }
 
-/**
- * Build load plan for the active fleet character (or guest explorer).
- * Guests and all race names resolve to Explorer mesh pipeline + race assist data.
- */
 export function resolvePlayerAvatar(
   ch: FleetCharacter | null | undefined,
 ): PlayerAvatarPlan {
@@ -265,7 +256,6 @@ export function resolvePlayerAvatar(
   const raceId = raceFromCharacter(character);
   const classId = classFromCharacter(character);
   const assist = raceAssistFields(raceId);
-  // Prefer saved look/tint from character config when present
   const savedLook =
     (character.config?.look as Record<string, unknown>) ||
     (character.config?.voxelLook as Record<string, unknown>) ||
@@ -303,22 +293,21 @@ export function resolvePlayerAvatar(
     look: savedLook ?? assist.look,
   };
 
-  // Guest / explorer class → always animated box_hero
   if (
     !ch ||
     character.id === GUEST_EXPLORER_ID ||
     raceId === "explorer" ||
     classId === "explorer" ||
-    avatarKeyFromConfig(character) === "box_hero"
+    avatarKeyFromConfig(character) === "grudge_explorer" ||
+    avatarKeyFromConfig(character) === "explorer"
   ) {
-    return boxHeroPlan(base);
+    return explorerPlan(base);
   }
 
-  // Explicit model3d — only if NOT a grudge6 path (Warlords kits banned on Realms)
   const m3d = model3dPath(character);
   if (m3d && !isGrudge6Path(m3d)) {
     const key = avatarKeyFromConfig(character);
-    if (key && key !== "box_hero") {
+    if (key && key !== "box_hero" && key !== "grudge_explorer") {
       const def = findModelDef(key);
       if (def) {
         return {
@@ -327,19 +316,18 @@ export function resolvePlayerAvatar(
           modelDef: def,
           cdnUrl: null,
           ...base,
-          // TVS production SI (voxgrudge finalizeGameDelivery CHARACTER_HEIGHT_M)
           heightM: 2.0,
         };
       }
     }
   }
 
-  // Explicit TVS / voxel catalog skin (config.avatarKey or class map)
   const voxelKey =
     avatarKeyFromConfig(character) || CLASS_TO_VOXEL[classId] || null;
   if (
     voxelKey &&
     voxelKey !== "box_hero" &&
+    voxelKey !== "grudge_explorer" &&
     !isGrudge6Path(voxelKey) &&
     !voxelKey.startsWith("grudge6")
   ) {
@@ -356,11 +344,9 @@ export function resolvePlayerAvatar(
     }
   }
 
-  // Default: box_hero Explorer body + avatarbaseraces race assist (tint/portrait/look)
-  return boxHeroPlan(base);
+  return explorerPlan(base);
 }
 
-/** Map weapon style → held catalog key for skills/VFX. */
 export function defaultHeldForStyle(
   style: PlayerAvatarPlan["weaponStyle"],
 ): string | null {
@@ -378,13 +364,8 @@ export function defaultHeldForStyle(
   }
 }
 
-/**
- * Open Avatar Edit / external editor for **voxel** explorers.
- * Prefer Open Avatar surface when embedded; fall back to shared editor.
- */
 export const AVATAR_EDITOR_URL =
   "https://open.grudge-studio.com/?door=avatar&era=voxel";
 
-/** Legacy external editor (still valid for tools). */
 export const AVATAR_EDITOR_URL_LEGACY =
   "https://threejs-rapier-react-three-controll.vercel.app/avatar";
