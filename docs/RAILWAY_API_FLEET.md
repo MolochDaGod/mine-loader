@@ -60,6 +60,9 @@ JWT_SECRET=…                   # match grudge-api
 | `/api/blocks`, `/api/definitions` | no/public | local Codex |
 | `/api/auth/*` | proxy | **id.grudge-studio.com** |
 | `/api/characters*`, `/api/account/*`, `/api/wallet*` | proxy | **Builder Railway** |
+| `/api/account/recipes` | Bearer | **Builder** — account learned book |
+| `/api/play/craft-check` | Bearer | local + Builder book + world ban |
+| `/api/lobby/worlds/:id/rules` | Bearer | world `scene.rules.bannedRecipeIds` |
 
 ## Deploy
 

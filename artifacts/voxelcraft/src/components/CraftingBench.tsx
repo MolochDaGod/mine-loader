@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { checkCraftOnServer } from "@/lib/accountRecipes";
 import { Button } from "@/components/ui/button";
 import { useGame } from "@/hooks/useGame";
 import { countItem, MATERIALS, TOOL_ITEMS } from "@/lib/items";
@@ -79,6 +80,9 @@ export function CraftingBench({ onClose, initialCategory }: Props) {
   const {
     inventory,
     discovered,
+    bannedRecipeIds,
+    currentWorld,
+    account,
     craftGrid,
     craftItem,
     equipment,
@@ -143,11 +147,14 @@ export function CraftingBench({ onClose, initialCategory }: Props) {
   }, [inventory]);
 
   const inspection = useMemo(
-    () => inspectGrid(board, inventory, discovered),
-    [board, inventory, discovered],
+    () => inspectGrid(board, inventory, discovered, bannedRecipeIds),
+    [board, inventory, discovered, bannedRecipeIds],
   );
 
-  const book = useMemo(() => recipeBook(discovered), [discovered]);
+  const book = useMemo(
+    () => recipeBook(discovered, bannedRecipeIds),
+    [discovered, bannedRecipeIds],
+  );
 
   const setCell = (idx: number, value: Cell) => {
     setBoard((b) => {
@@ -182,15 +189,31 @@ export function CraftingBench({ onClose, initialCategory }: Props) {
   };
 
   const doCraft = () => {
-    const res = craftGrid(board);
-    if (!res) return;
-    setFlash(
-      res.newlyDiscovered
-        ? `🎉 Discovered: ${res.recipe.output.name}!`
-        : `✅ Crafted ${res.recipe.output.name}`,
-    );
-    setBoard(emptyGrid());
-    window.setTimeout(() => setFlash(null), 2600);
+    if (inspection.status !== "ok" || !inspection.recipe) return;
+    const recipeId = inspection.recipe.id;
+    const finish = () => {
+      const res = craftGrid(board);
+      if (!res) return;
+      setFlash(
+        res.newlyDiscovered
+          ? `🎉 Discovered: ${res.recipe.output.name}!`
+          : `✅ Crafted ${res.recipe.output.name}`,
+      );
+      setBoard(emptyGrid());
+      window.setTimeout(() => setFlash(null), 2600);
+    };
+    if (account && !account.guest) {
+      void checkCraftOnServer(recipeId, currentWorld?.id).then((check) => {
+        if (check?.banned) {
+          setFlash("Banned on this server.");
+          window.setTimeout(() => setFlash(null), 2600);
+          return;
+        }
+        finish();
+      });
+      return;
+    }
+    finish();
   };
 
   // Materials the current board is short on (for the helpful "need more" line).
@@ -446,6 +469,10 @@ export function CraftingBench({ onClose, initialCategory }: Props) {
             <div className="min-h-[1.25rem] text-center font-mono text-[11px]">
               {flash ? (
                 <span className="font-bold text-emerald-400">{flash}</span>
+              ) : inspection.status === "banned" ? (
+                <span className="text-red-400">
+                  Banned on this server.
+                </span>
               ) : inspection.status === "locked" ? (
                 <span className="text-amber-400">
                   🔒 You found the right shape, but need this blueprint first.
@@ -633,6 +660,24 @@ export function CraftingBench({ onClose, initialCategory }: Props) {
             </div>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
               {book.map((e) => {
+                if (e.banned && e.known) {
+                  return (
+                    <div
+                      key={e.id}
+                      className="flex items-center gap-3 rounded-lg border border-red-500/30 bg-red-950/20 p-3"
+                    >
+                      <span className="text-2xl">{e.recipe?.output.emoji ?? "🚫"}</span>
+                      <div className="min-w-0">
+                        <div className="font-mono text-sm font-black text-red-300">
+                          {e.recipe?.output.name ?? e.id}
+                        </div>
+                        <div className="font-mono text-[10px] text-red-400/80">
+                          Banned on this server.
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
                 if (!e.known) {
                   return (
                     <div

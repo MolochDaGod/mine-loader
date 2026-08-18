@@ -14,6 +14,10 @@ import {
   rotateInviteCode,
   getWorldByInviteCode,
   addMember,
+  getWorldById,
+  bannedRecipeIdsFromScene,
+  setWorldBannedRecipes,
+  canAccessWorld,
   type VisibleWorld,
 } from "../world/persistence";
 import { getRoomPlayerCount } from "../world/server";
@@ -148,6 +152,49 @@ router.post("/lobby/join", requireAuth, async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to join world by invite");
     res.status(500).json({ error: "Failed to join world" });
+  }
+});
+
+router.get("/lobby/worlds/:id/rules", requireAuth, async (req, res) => {
+  const player = req.player!;
+  const worldId = String(req.params.id);
+  try {
+    if (!(await canAccessWorld(worldId, player.id))) {
+      res.status(403).json({ error: "No access to this world" });
+      return;
+    }
+    const world = await getWorldById(worldId);
+    if (!world) {
+      res.status(404).json({ error: "World not found" });
+      return;
+    }
+    res.json({
+      worldId,
+      bannedRecipeIds: bannedRecipeIdsFromScene(world.scene),
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to read world recipe rules");
+    res.status(500).json({ error: "Failed to read world rules" });
+  }
+});
+
+router.post("/lobby/worlds/:id/rules", requireAuth, async (req, res) => {
+  const player = req.player!;
+  const worldId = String(req.params.id);
+  const raw = req.body?.bannedRecipeIds;
+  const ids = Array.isArray(raw)
+    ? raw.filter((id: unknown): id is string => typeof id === "string")
+    : [];
+  try {
+    const banned = await setWorldBannedRecipes(worldId, player.id, ids);
+    if (!banned) {
+      res.status(403).json({ error: "Only the world owner can ban recipes" });
+      return;
+    }
+    res.json({ worldId, bannedRecipeIds: banned });
+  } catch (err) {
+    req.log.error({ err }, "Failed to set world recipe rules");
+    res.status(500).json({ error: "Failed to set world rules" });
   }
 });
 

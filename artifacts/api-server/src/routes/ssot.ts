@@ -74,6 +74,10 @@ function restMap(base: string) {
     me: `${b}/api/me`,
     /** Play bootstrap — explorer defaults, skill kits, AI contracts */
     playBootstrap: `${b}/api/play/bootstrap`,
+    playRecipeBook: `${b}/api/play/recipe-book`,
+    playCraftCheck: `${b}/api/play/craft-check`,
+    lobbyWorldRules: `${b}/api/lobby/worlds/{id}/rules`,
+    accountRecipes: `${FLEET.builderApi}/api/account/recipes`,
     /** Realtime persistent world (same host, WebSocket upgrade) */
     worldWs: `${b.replace(/^http/, "ws")}/api/ws`,
     ssot: `${b}/api/ssot`,
@@ -187,7 +191,16 @@ router.get("/ssot", (_req, res) => {
         sharedWithFleet: {
           identity: "JWT from id.grudge-studio.com (same grudge_id / user id)",
           characters: "GET Builder /api/characters with same Bearer",
+          learnedRecipes: "GET/POST Builder /api/account/recipes — account book, not this DB",
         },
+      },
+      recipes: {
+        knowledge: "account",
+        api: "/api/account/recipes",
+        craftCheck: "/api/play/craft-check",
+        worldBan: "scene.rules.bannedRecipeIds via /api/lobby/worlds/{id}/rules",
+        ui: ["known", "hidden", "banned-here"],
+        note: "Mats + learned ids on account. Profession XP on character. Server may only ban.",
       },
       assets: {
         spaPublic: "/assets/*",
