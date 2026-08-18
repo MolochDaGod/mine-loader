@@ -45,6 +45,63 @@ await check("SPA root", async () => {
   return `edge=${edge || "(none)"}`;
 });
 
+const CDN = "https://assets.grudge-studio.com";
+const R2_SEED_KEYS = [
+  "models/voxel/minecraft/blocks/grass_block.glb",
+  "models/voxel/minecraft/blocks/oak_log.glb",
+  "models/voxel/minecraft/blocks/iron_ore.glb",
+  "models/islands/world-fleet/home_raft.glb",
+  "models/islands/world-fleet/pirate_test_island.glb",
+  "models/islands/world-fleet/glowstone_mountain.glb",
+  "models/islands/world-fleet/sectors/sector_02_tropical.glb",
+  "models/islands/world-fleet/sectors/sector_08_skycastle.glb",
+  "models/world/kenney/nature-kit/tree_oak.glb",
+  "models/mineloader/characters/bandits/bandit_thug.glb",
+];
+
+await check("R2 seed/prefab keys", async () => {
+  const missing = [];
+  for (const key of R2_SEED_KEYS) {
+    const r = await fetch(`${CDN}/${key}`, { method: "HEAD" });
+    if (!r.ok) missing.push(`${r.status}:${key}`);
+  }
+  if (missing.length) throw new Error(missing.join(" | "));
+  return `${R2_SEED_KEYS.length} HEAD 200`;
+});
+
+await check("seed-deployments.json MC prefabs", async () => {
+  const { status, json } = await getJson("/seed-deployments.json");
+  if (status !== 200) throw new Error(`status ${status}`);
+  const ids = (json?.deployments ?? []).map((d) => d.id);
+  for (const id of ["mc-survival-plains", "mc-mine-rail", "mc-coastal-drowned"]) {
+    if (!ids.includes(id)) throw new Error(`missing ${id}`);
+  }
+  return `${ids.length} deployments`;
+});
+
+await check("era roster gates", async () => {
+  const eras = ["voxel", "warlords", "nexus", "armada"];
+  const codes = [];
+  for (const era of eras) {
+    const { status } = await getJson(`/api/characters?era=${era}`);
+    if (status !== 401 && status !== 403) throw new Error(`${era} ${status}`);
+    codes.push(`${era}:${status}`);
+  }
+  return codes.join(" ");
+});
+
+await check("uuid generate gated", async () => {
+  const r = await fetch("https://grudge-api-production-0d46.up.railway.app/api/uuid/generate", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ slot: "MainHand", itemId: 1 }),
+  });
+  if (r.status !== 401 && r.status !== 403) {
+    throw new Error(`uuid/generate expected 401/403, got ${r.status}`);
+  }
+  return String(r.status);
+});
+
 await check("api/ssot recipe endpoints", async () => {
   const { status, json } = await getJson("/api/ssot");
   if (status !== 200) throw new Error(`status ${status}`);

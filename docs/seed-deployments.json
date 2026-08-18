@@ -58,6 +58,66 @@
       "tags": ["sector", "combat"],
       "featured": true,
       "shellModel": "sector_08_skycastle"
+    },
+    {
+      "id": "prefab-volcanic-ash",
+      "name": "Volcanic · Glowstone Mountain",
+      "seed": 88002,
+      "chunkIdx": 4,
+      "mode": "arena-shell",
+      "tags": ["volcanic", "hot-zone", "glowstone", "koth"],
+      "featured": true,
+      "shellModel": "glowstone_mountain"
+    },
+    {
+      "id": "prefab-volcanic-koth",
+      "name": "Volcanic · KOTH Peak",
+      "seed": 88100,
+      "chunkIdx": 4,
+      "mode": "arena-shell",
+      "tags": ["volcanic", "hot-zone", "koth"],
+      "featured": true,
+      "shellModel": "glowstone_mountain"
+    },
+    {
+      "id": "mc-survival-plains",
+      "name": "MC Survival Plains",
+      "seed": 42,
+      "chunkIdx": 5,
+      "mode": "seed-overworld",
+      "tags": ["minecraft", "survival", "starter", "plains"],
+      "featured": true,
+      "blurb": "Grass/dirt/stone seed with ore pockets, planks loot, classic survival feel."
+    },
+    {
+      "id": "mc-coastal-drowned",
+      "name": "MC Coastal Drowned",
+      "seed": 1337,
+      "chunkIdx": 6,
+      "mode": "seed-overworld",
+      "tags": ["minecraft", "coast", "combat", "sail"],
+      "featured": true,
+      "blurb": "Sand shore, boat, medkit loot, mutant drowned threat."
+    },
+    {
+      "id": "mc-mine-rail",
+      "name": "MC Mine + Rail",
+      "seed": 777,
+      "chunkIdx": 5,
+      "mode": "seed-overworld",
+      "tags": ["minecraft", "mine", "ore", "rail"],
+      "featured": true,
+      "blurb": "Stone depths, gold/diamond/iron ore, minecarts and rails."
+    },
+    {
+      "id": "mc-adventure-kit",
+      "name": "MC Adventure Start",
+      "seed": 9001,
+      "chunkIdx": 5,
+      "mode": "seed-overworld",
+      "tags": ["minecraft", "kit", "adventure"],
+      "featured": true,
+      "blurb": "Starter kit landmark + build blocks + TNT hazard props."
     }
   ]
 }
