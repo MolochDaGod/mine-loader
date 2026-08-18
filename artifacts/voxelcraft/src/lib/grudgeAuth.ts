@@ -562,6 +562,7 @@ function isBuilderFleetPath(path: string): boolean {
     p.startsWith("/api/account") ||
     p.startsWith("/api/wallet") ||
     p.startsWith("/api/inventory") ||
+    p.startsWith("/api/island") ||
     p.startsWith("/api/auth") ||
     p.startsWith("/api/professions")
   );
