@@ -1,4 +1,4 @@
-import * as THREE from "three";
+﻿import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
@@ -23,6 +23,7 @@ import {
 } from "@workspace/asset-catalog";
 import { prepareClipsForGroundedKit } from "./animGrounding";
 import { isBipedLocomotion, locomotionClassFor } from "./locomotionClass";
+import { buildGrudgeExplorerTemplate } from "./grudgeExplorerRig";
 
 /* =====================================================
    MODEL LIBRARY
@@ -36,7 +37,7 @@ import { isBipedLocomotion, locomotionClassFor } from "./locomotionClass";
 /* Single seam for where the 3D asset library ("voxel mine") is served from.
    Defaults to the locally-bundled `${BASE_URL}assets/`. Set VITE_ASSET_BASE_URL
    (a full URL pointing at the assets root, e.g. an R2/CDN public bucket URL) to
-   load every model/texture from there at runtime — no code change needed, the
+   load every model/texture from there at runtime ΓÇö no code change needed, the
    curated library just has to be uploaded preserving the same folder layout. */
 function resolveAssetBase(): string {
   const override = (import.meta.env.VITE_ASSET_BASE_URL as string | undefined)?.trim();
@@ -47,7 +48,7 @@ function resolveAssetBase(): string {
 export const ASSET_BASE = resolveAssetBase();
 
 /* ModelKind/ModelDef, the six catalog arrays, and findModelDef are the pure
-   asset-catalog data layer — they now live in the shared `@workspace/asset-catalog`
+   asset-catalog data layer ΓÇö they now live in the shared `@workspace/asset-catalog`
    lib (consumed by both this engine and the public asset-distribution API) and are
    re-exported here so existing engine/UI imports keep working unchanged. */
 export type { ModelKind, ModelDef };
@@ -149,7 +150,7 @@ function pixelateTextures(obj: THREE.Object3D) {
 /**
  * Uniform scale so a mesh's AABB matches catalog targetHeight (and optional
  * structure footprint). Units cancel: cm- or m-authored meshes both work via
- * `target / measured` — do NOT pre-multiply measured height by a decade
+ * `target / measured` ΓÇö do NOT pre-multiply measured height by a decade
  * "unitFix" (that zeroed the scale and left raw 100-unit meshes unscaled).
  *
  * `displayOnly` packs (block atlas sheets, hat packs) normalize by max axis
@@ -170,7 +171,7 @@ export function computePlacementScale(
     scale = Math.max(target, 2) / maxDim;
   } else {
     scale = target / sy;
-    // Buildings: also fit the catalog footprint so wide villages aren't 100×
+    // Buildings: also fit the catalog footprint so wide villages aren't 100├ù
     // in X/Z when height alone looks "correct".
     const fp = def.structure?.footprint;
     if (fp && fp.w > 0 && fp.d > 0) {
@@ -181,7 +182,7 @@ export function computePlacementScale(
   }
 
   if (!Number.isFinite(scale) || scale <= 0) scale = 1;
-  // Characters ~2.4, big keeps ~16–26; allow a little headroom for bosses
+  // Characters ~2.4, big keeps ~16ΓÇô26; allow a little headroom for bosses
   return Math.min(32, Math.max(0.01, scale));
 }
 
@@ -218,13 +219,13 @@ async function loadGltfWithFallback(
     const localUrl = withAssetCacheBust(`${dir}${file}`);
 
     const loadAbs = async (url: string) => {
-      // Absolute URL only — path must stay empty (getGltfLoader already clears)
+      // Absolute URL only ΓÇö path must stay empty (getGltfLoader already clears)
       loader.setPath("");
       loader.setResourcePath("");
       return loader.loadAsync(url);
     };
 
-    // Prefer CDN first when we have a catalog CDN key — avoids guaranteed
+    // Prefer CDN first when we have a catalog CDN key ΓÇö avoids guaranteed
     // local 404 storms for grudge6 / world-fleet / nature packs.
     if (cdnUrl) {
       const abs = withAssetCacheBust(cdnUrl);
@@ -285,7 +286,7 @@ async function loadRaw(
     const obj = await loader.loadAsync(withAssetCacheBust(localFile));
     return { obj, animations: [] };
   }
-  // OBJ + optional sibling MTL. rpg_weapons ship OBJ-only (no .mtl in public/) —
+  // OBJ + optional sibling MTL. rpg_weapons ship OBJ-only (no .mtl in public/) ΓÇö
   // probing missing MTLs floods 404s and steals bandwidth from box_hero under load.
   const skipMtl =
     /rpg_weapons|pixel_tools|tools[/\\]/i.test(localDir) ||
@@ -324,6 +325,9 @@ async function loadRaw(
 }
 
 async function loadTemplate(def: ModelDef): Promise<Template | null> {
+  if (def.key === "grudge_explorer") {
+    return buildGrudgeExplorerTemplate();
+  }
   try {
     const { obj, animations } = await loadRaw(def);
 
@@ -348,7 +352,7 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     }
 
     // Multi-mesh packs: isolate meshName (or first of meshNames) so a realm
-    // never loads 3–6 complete maps from one GLB as a single prop.
+    // never loads 3ΓÇô6 complete maps from one GLB as a single prop.
     if (def.meshName || (def.meshNames && def.meshNames.length > 0)) {
       const want = new Set(
         [def.meshName, ...(def.meshNames ?? [])].filter(Boolean) as string[],
@@ -405,7 +409,7 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     });
 
     // MagicaVoxel OBJ arsenal (rpg_weapons/): plant so the denser "grip" end sits
-    // at min.y. Those packs often export tip-down; flipping 180° on X before
+    // at min.y. Those packs often export tip-down; flipping 180┬░ on X before
     // measuring puts the pommel/handle at the base so hand attach is upright.
     if (def.kind === "tool" && def.format === "obj" && def.dir === "rpg_weapons") {
       obj.updateMatrixWorld(true);
@@ -418,7 +422,7 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
       }
     }
 
-    // Prefer skinned body AABB (props/weapons inflate full-object boxes → 100× scale).
+    // Prefer skinned body AABB (props/weapons inflate full-object boxes ΓåÆ 100├ù scale).
     obj.updateMatrixWorld(true);
     let box = new THREE.Box3();
     let skinned = 0;
@@ -435,8 +439,8 @@ async function loadTemplate(def: ModelDef): Promise<Template | null> {
     const center = new THREE.Vector3();
     box.getCenter(center);
     // offset (in scaled world units) that puts the base at y=0 and centres x/z
-    // Must use the same scale as model.scale — never "unit-fix" height alone
-    // (that cancelled scale and left cm meshes 100× tall).
+    // Must use the same scale as model.scale ΓÇö never "unit-fix" height alone
+    // (that cancelled scale and left cm meshes 100├ù tall).
     const offset = new THREE.Vector3(-center.x * scale, -box.min.y * scale, -center.z * scale);
 
     // BIPED only: strip hip/root position (weapon skills / loco packs).
@@ -479,10 +483,10 @@ export function getTemplate(
     };
     const timer = setTimeout(() => {
       console.warn(
-        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" — will retry next call`,
+        `[modelLibrary] getTemplate timeout ${ms}ms for "${def.key}" ΓÇö will retry next call`,
       );
       // Drop the hanging entry so the next getTemplate re-fetches (do NOT
-      // poison cache with permanent null — that left players body-less).
+      // poison cache with permanent null ΓÇö that left players body-less).
       if (templateCache.get(def.key) === pending) {
         templateCache.delete(def.key);
       }
@@ -509,7 +513,7 @@ export function getTemplate(
 /* ---------- INSTANTIATION ----------
    NOTE: the bundled FBX character meshes are static (no skeleton) and their
    bundled animation clips are skeleton-only (no mesh), so the two cannot be
-   retargeted onto each other — those characters are placed as static posed
+   retargeted onto each other ΓÇö those characters are placed as static posed
    meshes and any motion is driven by transforming the holder.
    GLB animals, by contrast, ARE skinned and ship their own clips, so their
    instances expose an AnimationMixer + named actions for real animation. */

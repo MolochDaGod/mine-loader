@@ -1,4 +1,4 @@
-/* =====================================================
+﻿/* =====================================================
    MODEL CATALOG (pure data)
    The single source of truth for the 3D model / tool / weapon
    asset library: every distributable FBX/OBJ/GLB asset, the
@@ -10,7 +10,7 @@
 
 export type ModelKind = "character" | "prop" | "animal" | "tool";
 
-/** Placement metadata for large "structure" props (houses, shops, villas…).
+/** Placement metadata for large "structure" props (houses, shops, villasΓÇª).
  *  Lets the site-preparation system level a terrain pad under the footprint
  *  and rotate the building so its door faces open, walkable ground. */
 export interface StructureMeta {
@@ -22,7 +22,7 @@ export interface StructureMeta {
   /** which local footprint edge the door sits on (facing outward from that
    *  edge) plus its lateral offset in voxels from the edge's centre.
    *  NOTE: sides are reasoned from the models' front elevations, not yet
-   *  visually verified in-engine — flip the side if a door ends up buried. */
+   *  visually verified in-engine ΓÇö flip the side if a door ends up buried. */
   door: { side: "+x" | "-x" | "+z" | "-z"; offset: number };
 }
 
@@ -35,7 +35,7 @@ export interface ModelDef {
   file: string;
   /** desired height in voxel blocks once placed in-world */
   targetHeight: number;
-  /** force this texture (in the same dir) onto every material — used for
+  /** force this texture (in the same dir) onto every material ΓÇö used for
    *  MagicaVoxel/Synty palette characters whose per-part PNGs are missing.
    *  For `efjson` models this is the figure's (single) texture map. */
   paletteOverride?: string;
@@ -50,7 +50,7 @@ export interface ModelDef {
   /**
    * Showcase / atlas mesh (whole village sheet, block display pack, hat pack).
    * Never auto-scatter; normalize by max AABB so it stays a small diorama, not
-   * a broken full-size map or 100× prop.
+   * a broken full-size map or 100├ù prop.
    */
   displayOnly?: boolean;
   /** Optional R2 key when binary lives on assets.grudge-studio.com */
@@ -60,7 +60,7 @@ export interface ModelDef {
   meshNames?: string[];
   /**
    * SI scale band for organization / UI filters.
-   * See propOrganization.ts — optional; inferred from targetHeight when omitted.
+   * See propOrganization.ts ΓÇö optional; inferred from targetHeight when omitted.
    */
   scaleBand?:
     | "tool"
@@ -75,7 +75,7 @@ export interface ModelDef {
 
 /* ---------- CATALOG ---------- */
 export const CHARACTERS: ModelDef[] = [
-  // paletteOverride: FBX embeds VoxelApocalypse_Character.png path — we ship an alias of DungeonCrawler palette
+  // paletteOverride: FBX embeds VoxelApocalypse_Character.png path ΓÇö we ship an alias of DungeonCrawler palette
   { key: "hero", kind: "character", format: "fbx", dir: "characters", file: "Character_Hero.fbx", targetHeight: 2.6, paletteOverride: "VoxelApocalypse_Character.png" },
   { key: "zombie", kind: "character", format: "fbx", dir: "characters", file: "Character_Zombie.fbx", targetHeight: 2.6, paletteOverride: "VoxelApocalypse_Character.png" },
   { key: "villager0", kind: "character", format: "fbx", dir: "characters", file: "TPose_Character.fbx", targetHeight: 1.8, paletteOverride: "DungeonCrawler_Character.png" },
@@ -90,7 +90,9 @@ export const CHARACTERS: ModelDef[] = [
   // carries clips, so its instances expose an AnimationMixer + named actions
   // (see .local/bake_character.mjs for the bake). Used for villagers + foes.
   { key: "box_hero", kind: "character", format: "glb", dir: "characters", file: "box_hero.glb", targetHeight: 1.8 },
-  // Grudge6 race bases (R2 CDN) — fleet Warlords / Foundry 4-slot heroes.
+  // GRUDOX Mixamo explorer (CDN idle.fbx + bone boxes). Default play body.
+  { key: "grudge_explorer", kind: "character", format: "fbx", dir: "characters", file: "grudge_explorer.fbx", targetHeight: 1.8, cdnKey: "voxgrudge/models/anims/idle.fbx" },
+  // Grudge6 race bases (R2 CDN) ΓÇö fleet Warlords / Foundry 4-slot heroes.
   // Prefer models/grudge6/{race}.glb; races/ mirror also exists for several.
   { key: "grudge6_human", kind: "character", format: "glb", dir: "models/grudge6", file: "human.glb", targetHeight: 1.85, cdnKey: "models/grudge6/human.glb" },
   { key: "grudge6_orc", kind: "character", format: "glb", dir: "models/grudge6", file: "orc.glb", targetHeight: 1.95, cdnKey: "models/grudge6/orc.glb" },
@@ -104,8 +106,8 @@ export const CHARACTERS: ModelDef[] = [
   { key: "race_dwarf", kind: "character", format: "glb", dir: "models/races", file: "dwarf.glb", targetHeight: 1.55, cdnKey: "models/races/dwarf.glb" },
   { key: "race_undead", kind: "character", format: "glb", dir: "models/races", file: "undead.glb", targetHeight: 1.85, cdnKey: "models/races/undead.glb" },
   { key: "race_barbarian", kind: "character", format: "glb", dir: "models/races", file: "barbarian.glb", targetHeight: 2.0, cdnKey: "models/races/barbarian.glb" },
-  // Elf_Free (CraftPix-style free pack) — grudge-convert fbx2gltf+glb2glb @ 1.8 m.
-  // Source: D:\Games\Models\_extract\Elf_Free\Elf_Free (0 embedded clips →
+  // Elf_Free (CraftPix-style free pack) ΓÇö grudge-convert fbx2gltf+glb2glb @ 1.8 m.
+  // Source: D:\Games\Models\_extract\Elf_Free\Elf_Free (0 embedded clips ΓåÆ
   // .anims.json semantic aliases; combat loco still uses box_hero when needed).
   {
     key: "elf_free",
@@ -182,8 +184,8 @@ export const PROPS: ModelDef[] = [
   // beach / tropical / village
   { key: "palm", kind: "prop", format: "fbx", dir: "props", file: "PalmTree.fbx", targetHeight: 9 },
   { key: "rock4", kind: "prop", format: "fbx", dir: "props", file: "Rock_4.fbx", targetHeight: 3 },
-  // ── Kenney world (fleet CDN models/world/kenney/* · 2026-08) ─────────────
-  // Single-file GLBs — no multipack isolate. SI modular; trees use canopy targetHeight.
+  // ΓöÇΓöÇ Kenney world (fleet CDN models/world/kenney/* ┬╖ 2026-08) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+  // Single-file GLBs ΓÇö no multipack isolate. SI modular; trees use canopy targetHeight.
   {
     key: "kenney_oak_tree",
     kind: "prop",
@@ -355,7 +357,7 @@ export const PROPS: ModelDef[] = [
     targetHeight: 1.2,
     cdnKey: "models/world/harvest/trailer_style_ores.glb",
   },
-  // Stylized rock multipack (CDN) — isolate meshName Plain_Rock* / Mossy_Rock*
+  // Stylized rock multipack (CDN) ΓÇö isolate meshName Plain_Rock* / Mossy_Rock*
   {
     key: "stylised_rocks",
     kind: "prop",
@@ -391,7 +393,7 @@ export const PROPS: ModelDef[] = [
       "Icosphere", "Icosphere.001", "Cube.001", "grass", "grass bush", "Plane.012",
     ],
   },
-  // Harvest seed aliases → pack isolations
+  // Harvest seed aliases ΓåÆ pack isolations
   { key: "plain_rock", kind: "prop", format: "glb", dir: "models/nature/stylized/rocks", file: "stylised_rocks.glb", targetHeight: 2.2, meshName: "Plain_Rock5", cdnKey: "models/nature/stylized/rocks/stylised_rocks.glb" },
   { key: "mossy_rock", kind: "prop", format: "glb", dir: "models/nature/stylized/rocks", file: "stylised_rocks.glb", targetHeight: 2.2, meshName: "Mossy_Rock3", cdnKey: "models/nature/stylized/rocks/stylised_rocks.glb" },
   { key: "woods_boulder", kind: "prop", format: "glb", dir: "models/nature/stylized/harvest", file: "rocks_and_foliage_woods.glb", targetHeight: 1.6, meshName: "Icosphere.002", cdnKey: "models/nature/stylized/harvest/rocks_and_foliage_woods.glb" },
@@ -439,7 +441,7 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/islands/shells/low_poly_island.glb",
   },
   {
-    // Multi-map pack — display/catalog only. Never a realm sole shell
+    // Multi-map pack ΓÇö display/catalog only. Never a realm sole shell
     // (realmShellLaw MULTI_MAP_PACK_KEYS). meshName isolates one island if placed.
     key: "islands_pack",
     kind: "prop",
@@ -454,7 +456,7 @@ export const PROPS: ModelDef[] = [
     scaleBand: "display",
   },
   {
-    // Multi-map pack — display/catalog only (same law as islands_pack).
+    // Multi-map pack ΓÇö display/catalog only (same law as islands_pack).
     key: "chicken_gun_islands",
     kind: "prop",
     format: "glb",
@@ -476,7 +478,7 @@ export const PROPS: ModelDef[] = [
     targetHeight: 8,
     cdnKey: "models/islands/landmarks/shallowstead_pirate_tavern.glb",
   },
-  // Redwood trees 4–8 m (isolate Wood + TreeBranch pairs)
+  // Redwood trees 4ΓÇô8 m (isolate Wood + TreeBranch pairs)
   {
     key: "redwood_tree",
     kind: "prop",
@@ -543,7 +545,7 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/nature/stylized/harvest/plant_generation_only_leaves.glb",
     meshNames: Array.from({ length: 24 }, (_, i) => `gwIvy001_mesh_2_${i}`),
   },
-  // Underwater coral / alien plants — CDN key not published yet (404).
+  // Underwater coral / alien plants ΓÇö CDN key not published yet (404).
   // Keep catalog entry for future upload; maps/harvest use florida_* until then.
   {
     key: "alien_plant",
@@ -569,7 +571,7 @@ export const PROPS: ModelDef[] = [
     cdnKey: "models/nature/stylized/biome/stylized_nature_pack_vol1.glb",
     meshNames: ["Object_2", "Object_3", "Object_4", "Object_5", "Object_6"],
   },
-  // Faction smeltery — CDN key not published yet (404). Maps use blacksmith pack.
+  // Faction smeltery ΓÇö CDN key not published yet (404). Maps use blacksmith pack.
   {
     key: "smeltery_setup",
     kind: "prop",
@@ -629,7 +631,7 @@ export const PROPS: ModelDef[] = [
     targetHeight: 2.4,
     cdnKey: "models/islands/world-fleet/dock_boat.glb",
   },
-  // Viking fisherman house — island town dock + neutral NPC nav
+  // Viking fisherman house ΓÇö island town dock + neutral NPC nav
   {
     key: "viking_fisherman_house",
     kind: "prop",
@@ -647,7 +649,7 @@ export const PROPS: ModelDef[] = [
       "pCylinder55",
     ],
   },
-  // Elven treehouse — Fabled islands + dark-elf event zones
+  // Elven treehouse ΓÇö Fabled islands + dark-elf event zones
   {
     key: "elven_treehouse",
     kind: "prop",
@@ -715,12 +717,12 @@ export const PROPS: ModelDef[] = [
   { key: "building", kind: "prop", format: "fbx", dir: "props", file: "Building_1.fbx", targetHeight: 7, structure: { footprint: { w: 7, d: 7 }, door: { side: "-z", offset: 0 } } },
   { key: "bridge", kind: "prop", format: "fbx", dir: "props", file: "Bridge_2.fbx", targetHeight: 3 },
   // classic Minecraft-style chest GLB (rigged lid; replaces the old Chest.fbx
-  // visual — same key so villages/dungeons/editor scenes keep working)
+  // visual ΓÇö same key so villages/dungeons/editor scenes keep working)
   { key: "chest", kind: "prop", format: "glb", dir: "props", file: "mc_chest.glb", targetHeight: 1.4 },
   { key: "lantern", kind: "prop", format: "fbx", dir: "props", file: "Lantern_1.fbx", targetHeight: 2.2 },
   { key: "boat", kind: "prop", format: "fbx", dir: "props", file: "Boat.fbx", targetHeight: 4 },
   { key: "rowboat", kind: "prop", format: "fbx", dir: "props", file: "Rowboat.fbx", targetHeight: 1.6 },
-  // Naval cannon (voxgrudge creatures/cannon.glb) — deck mount + E-fire + craftable
+  // Naval cannon (voxgrudge creatures/cannon.glb) ΓÇö deck mount + E-fire + craftable
   { key: "cannon", kind: "prop", format: "glb", dir: "creatures", file: "cannon.glb", targetHeight: 1.35 },
   // converted from a Blockbench .bbmodel via .local/convert_bbmodel.mjs (textures
   // baked into the GLB); deployed above the player in Play mode (P to glide).
@@ -735,9 +737,9 @@ export const PROPS: ModelDef[] = [
   { key: "pillar", kind: "prop", format: "obj", dir: "dungeon", file: "pillar.obj", targetHeight: 5 },
   { key: "dungeon_chest", kind: "prop", format: "obj", dir: "dungeon", file: "chest.obj", targetHeight: 1.4 },
   { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
-  /** Hinged leaf for dungeon door cells — wall-mounted; engine swings open on E. */
+  /** Hinged leaf for dungeon door cells ΓÇö wall-mounted; engine swings open on E. */
   { key: "door", kind: "prop", format: "obj", dir: "dungeon", file: "door.obj", targetHeight: 3.2 },
-  // blacksmith pack — MagicaVoxel .vox → production GLB via grudge-convert vox2glb
+  // blacksmith pack ΓÇö MagicaVoxel .vox ΓåÆ production GLB via grudge-convert vox2glb
   // Source: D:\Games\Models\_codex_ingest_2026-07-24\blacksmith\blacksmith_asset_pack\vox
   // Deployables / benches (E-interact stations + yard props). Prefer GLB over legacy OBJ.
   { key: "forge", kind: "prop", format: "glb", dir: "blacksmith", file: "forge.glb", targetHeight: 2.4 },
@@ -755,7 +757,7 @@ export const PROPS: ModelDef[] = [
   { key: "meat_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "meat_rack.glb", targetHeight: 1.6 },
   { key: "fur_rack", kind: "prop", format: "glb", dir: "blacksmith", file: "fur_rack.glb", targetHeight: 1.8 },
   { key: "shelving_unit", kind: "prop", format: "glb", dir: "blacksmith", file: "shelving_unit.glb", targetHeight: 2.0 },
-  // Blacksmith yard bench (vox) — craft station interact; advanced craft UI stays on workbench_advanced
+  // Blacksmith yard bench (vox) ΓÇö craft station interact; advanced craft UI stays on workbench_advanced
   { key: "blacksmith_workbench", kind: "prop", format: "glb", dir: "blacksmith", file: "workbench.glb", targetHeight: 1.1 },
 
   // decorative GLB props (self-contained, embedded textures)
@@ -771,7 +773,7 @@ export const PROPS: ModelDef[] = [
   { key: "dwarven_minecart", kind: "prop", format: "glb", dir: "stations", file: "dwarven_minecart.glb", targetHeight: 1.6 },
   { key: "campfire", kind: "prop", format: "glb", dir: "stations", file: "campfire.glb", targetHeight: 0.8 },
   { key: "torch", kind: "prop", format: "glb", dir: "stations", file: "torch.glb", targetHeight: 1.2 },
-  // Advanced voxel workbench (Minecraft-style GLB) — craft / timed jobs / RMB menu
+  // Advanced voxel workbench (Minecraft-style GLB) ΓÇö craft / timed jobs / RMB menu
   {
     key: "workbench_advanced",
     kind: "prop",
@@ -780,7 +782,7 @@ export const PROPS: ModelDef[] = [
     file: "workbench_advanced.glb",
     targetHeight: 1.1,
   },
-  // Default workbench key → blacksmith pack bench (vox2glb); advanced craft UI stays workbench_advanced
+  // Default workbench key ΓåÆ blacksmith pack bench (vox2glb); advanced craft UI stays workbench_advanced
   {
     key: "workbench",
     kind: "prop",
@@ -790,8 +792,8 @@ export const PROPS: ModelDef[] = [
     targetHeight: 1.1,
   },
 
-  // Free Low Poly Resources Pack (d1mee) — FBX→GLB vertex-color props for craft
-  // stages: raw coal → ore → ingot. Dir: public/assets/resources/lp/
+  // Free Low Poly Resources Pack (d1mee) ΓÇö FBXΓåÆGLB vertex-color props for craft
+  // stages: raw coal ΓåÆ ore ΓåÆ ingot. Dir: public/assets/resources/lp/
   // NOT tools/weapons (see TOOLS) and NOT avatar anims (static meshes only).
   { key: "lp_coal_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Coal_1.glb", targetHeight: 0.35 },
   { key: "lp_coal_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Coal_2.glb", targetHeight: 0.35 },
@@ -812,7 +814,7 @@ export const PROPS: ModelDef[] = [
   { key: "lp_ingot_gold_1", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Gold_1.glb", targetHeight: 0.18 },
   { key: "lp_ingot_gold_2", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Gold_2.glb", targetHeight: 0.22 },
   { key: "lp_ingot_gold_3", kind: "prop", format: "glb", dir: "resources/lp", file: "Ingot_Gold_3.glb", targetHeight: 0.28 },
-  // onboarded hero structures — editor-placeable landmark builds
+  // onboarded hero structures ΓÇö editor-placeable landmark builds
   // footprints below were measured offline from each GLB's bounds (scaled by
   // targetHeight / bboxHeight) and rounded up to whole voxels; door sides are
   // reasoned from the models' front elevations (see StructureMeta note).
@@ -822,10 +824,10 @@ export const PROPS: ModelDef[] = [
   { key: "survival_house", kind: "prop", format: "glb", dir: "structures", file: "survival_house.glb", targetHeight: 9, structure: { footprint: { w: 5, d: 6 }, door: { side: "-z", offset: 0 } } },
   { key: "taiga_house", kind: "prop", format: "glb", dir: "structures", file: "taiga_house.glb", targetHeight: 10, structure: { footprint: { w: 21, d: 21 }, door: { side: "-z", offset: 0 } } },
   { key: "houses", kind: "prop", format: "glb", dir: "structures", file: "houses.glb", targetHeight: 8, structure: { footprint: { w: 10, d: 17 }, door: { side: "-z", offset: 0 } } },
-  // Showcase packs — not live buildings (displayOnly: diorama scale only)
+  // Showcase packs ΓÇö not live buildings (displayOnly: diorama scale only)
   { key: "australia_pack", kind: "prop", format: "glb", dir: "structures", file: "australia_pack.glb", targetHeight: 4, displayOnly: true },
-  // Water Taiga Village — default lobby / deploy-test landmark.
-  // Footprint ~52×41 blocks @ hero scale (~2.4) ≈ village plaza SI fit.
+  // Water Taiga Village ΓÇö default lobby / deploy-test landmark.
+  // Footprint ~52├ù41 blocks @ hero scale (~2.4) Γëê village plaza SI fit.
   // Height 16 so roofs sit above 2.4 m humans without shrinking XZ.
   {
     key: "water_taiga_village",
@@ -837,9 +839,9 @@ export const PROPS: ModelDef[] = [
     scaleBand: "landmark",
     structure: { footprint: { w: 56, d: 44 }, door: { side: "-z", offset: 0 } },
   },
-  // Whole block atlas sheet — never flatten land under this; diorama only
+  // Whole block atlas sheet ΓÇö never flatten land under this; diorama only
   { key: "block_assets", kind: "prop", format: "glb", dir: "structures", file: "block_assets.glb", targetHeight: 4, displayOnly: true },
-  // modular building kit — grid-snapping construction pieces baked at world
+  // modular building kit ΓÇö grid-snapping construction pieces baked at world
   // scale by voxelcraft/scripts/build_kit_pieces.mjs. targetHeight equals each
   // piece's real bbox height so normalisation resolves to scale 1, letting the
   // pieces tile perfectly on the editor's 3-block snap grid.
@@ -849,18 +851,18 @@ export const PROPS: ModelDef[] = [
   { key: "kit_wall_door", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_door.glb", targetHeight: 3 },
   { key: "kit_wall_window", kind: "prop", format: "glb", dir: "kit", file: "kit_wall_window.glb", targetHeight: 3 },
   { key: "kit_roof", kind: "prop", format: "glb", dir: "kit", file: "kit_roof.glb", targetHeight: 1.78 },
-  // TNT crate — doubles as the bomb's held/thrown view-model (SMART_HELD_MODEL)
+  // TNT crate ΓÇö doubles as the bomb's held/thrown view-model (SMART_HELD_MODEL)
   // Updated from minecraft_block_tnt.glb pack (2026-08)
   { key: "tnt", kind: "prop", format: "glb", dir: "props", file: "tnt.glb", targetHeight: 1 },
-  // flat minecart rail tile (1.6:0.2 W:H — targetHeight 0.25 ≈ a 2-block tile)
+  // flat minecart rail tile (1.6:0.2 W:H ΓÇö targetHeight 0.25 Γëê a 2-block tile)
   { key: "rail", kind: "prop", format: "glb", dir: "props", file: "rail.glb", targetHeight: 0.25 },
-  // merged Sketchfab block packs — showcase sheets (not placeable terrain blocks)
+  // merged Sketchfab block packs ΓÇö showcase sheets (not placeable terrain blocks)
   { key: "blocks_pack_ores", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_ores.glb", targetHeight: 3, displayOnly: true },
   { key: "blocks_collection", kind: "prop", format: "glb", dir: "props", file: "blocks_collection.glb", targetHeight: 3, displayOnly: true },
   { key: "blocks_pack_2", kind: "prop", format: "glb", dir: "props", file: "blocks_pack_2.glb", targetHeight: 3, displayOnly: true },
-  // ── Minecraft pack intake (D:\Games\Models · 2026-08) — seed/codex props ──
+  // ΓöÇΓöÇ Minecraft pack intake (D:\Games\Models ┬╖ 2026-08) ΓÇö seed/codex props ΓöÇΓöÇ
   // Placeable/interact: boat, minecarts, medkit, arrow, tnt. Display-only: block atlases.
-  // Full map: minecraft_arena_map.glb (~118MB) is NOT vendored — seed shell optional later.
+  // Full map: minecraft_arena_map.glb (~118MB) is NOT vendored ΓÇö seed shell optional later.
   {
     key: "mc_boat",
     kind: "prop",
@@ -1007,7 +1009,7 @@ export const PROPS: ModelDef[] = [
   // decorative weapon-rack display (merged spear pack, not a held weapon)
   { key: "spear_rack", kind: "prop", format: "glb", dir: "props", file: "spear_rack.glb", targetHeight: 2.2, displayOnly: true },
   { key: "dungeon_potion", kind: "prop", format: "glb", dir: "props", file: "dungeon_potion.glb", targetHeight: 0.6 },
-  // cosmetic wearables — rendered on the avatar rig when equipped (also
+  // cosmetic wearables ΓÇö rendered on the avatar rig when equipped (also
   // editor-placeable as decor). Singles extracted from the hat packs by
   // voxelcraft/scripts/extract_hats.mjs.
   { key: "pirate_hat", kind: "prop", format: "glb", dir: "cosmetics", file: "pirate_hat.glb", targetHeight: 0.6 },
@@ -1129,7 +1131,7 @@ export const PROPS: ModelDef[] = [
   { key: "tome", kind: "prop", format: "glb", dir: "tvs/props", file: "tome.glb", targetHeight: 0.6 },
   { key: "knights_arrow", kind: "prop", format: "glb", dir: "tvs/props", file: "knights_arrow.glb", targetHeight: 0.19 },
   { key: "ranger_arrow", kind: "prop", format: "glb", dir: "tvs/props", file: "ranger_arrow.glb", targetHeight: 0.19 },
-  /** Fallen Kings Horn — survival portal relic (Codex item + world prop). */
+  /** Fallen Kings Horn ΓÇö survival portal relic (Codex item + world prop). */
   {
     key: "the_fallen_kings_horn",
     kind: "prop",
@@ -1156,7 +1158,7 @@ export const ANIMALS: ModelDef[] = [
   { key: "crocodile", kind: "animal", format: "glb", dir: "animals", file: "Crocodile.glb", targetHeight: 0.8 },
   { key: "rhino", kind: "animal", format: "glb", dir: "animals", file: "Rhinoceros.glb", targetHeight: 1.9 },
   { key: "owl", kind: "animal", format: "glb", dir: "animals", file: "Owl.glb", targetHeight: 0.7 },
-  // Blockbench multi-animal pack (display / seed ambient — not single-species isolate)
+  // Blockbench multi-animal pack (display / seed ambient ΓÇö not single-species isolate)
   {
     key: "mc_animals_pack",
     kind: "animal",
@@ -1188,14 +1190,14 @@ export const ANIMALS: ModelDef[] = [
 /* Animated "creature" GLBs (monsters, golems, dragons). Like ANIMALS they are
    self-contained skinned/animated meshes that ship their OWN clips (with
    non-standard names like "Idle 01", "dragon_idle", "animation.javion.idle"),
-   so they self-animate through the same mixer/actions path — the engine falls
+   so they self-animate through the same mixer/actions path ΓÇö the engine falls
    back to each model's first clip when a named clip isn't found. Placeable from
    the editor's NPC palette and documented in the Codex. They are intentionally
    NOT auto-spawned into the procedural world or wired into the foe/boss combat
    system (which uses the shared box_hero rig). */
 export const CREATURES: ModelDef[] = [
-  // Humanoid combatants — targetHeight is meters; loadTemplate applies decade unit fix
-  // so cm-scale exports (classic skeleton-warrior 100× bug) normalize to ~2.0–2.4 m.
+  // Humanoid combatants ΓÇö targetHeight is meters; loadTemplate applies decade unit fix
+  // so cm-scale exports (classic skeleton-warrior 100├ù bug) normalize to ~2.0ΓÇô2.4 m.
   { key: "skeleton_warrior", kind: "character", format: "glb", dir: "creatures", file: "skeleton-warrior.glb", targetHeight: 2.0 },
   { key: "skeleton_warrior_alt", kind: "character", format: "glb", dir: "creatures", file: "SkeletonWarrior.glb", targetHeight: 2.0 },
   { key: "end_enforcer", kind: "character", format: "glb", dir: "creatures", file: "EndEnforcer.glb", targetHeight: 3.6 },
@@ -1207,7 +1209,7 @@ export const CREATURES: ModelDef[] = [
   { key: "ender_dragon", kind: "character", format: "glb", dir: "creatures", file: "EnderDragon.glb", targetHeight: 5.0 },
   { key: "ender_dragon_vox", kind: "character", format: "glb", dir: "creatures", file: "ender-dragon.glb", targetHeight: 5.0 },
   { key: "dragonkin", kind: "character", format: "glb", dir: "creatures", file: "Dragonkin.glb", targetHeight: 2.8 },
-  // Minecraft mutant drowned (animated) — seed/dungeon coastal foe
+  // Minecraft mutant drowned (animated) ΓÇö seed/dungeon coastal foe
   {
     key: "mc_drowned",
     kind: "character",
@@ -1239,7 +1241,7 @@ export const CREATURES: ModelDef[] = [
   { key: "villager_archer", kind: "character", format: "glb", dir: "creatures", file: "VillagerArcher.glb", targetHeight: 1.8 },
 ];
 
-/* Authentic Minecraft-style "extruded pixel" tools (Axe/Pickaxe/Shovel/Sword ×
+/* Authentic Minecraft-style "extruded pixel" tools (Axe/Pickaxe/Shovel/Sword ├ù
    Wood/Stone/Gold/Diamond). Each is a self-contained GLB baked OFFLINE by
    `.local/build_pixel_tools.mjs` from OUR OWN 16x16 pixel-art textures (no Mojang
    vanilla art): the 16x16 sprite silhouette is extruded one pixel deep and the
@@ -1264,9 +1266,9 @@ export const TOOLS: ModelDef[] = [
   { key: "sword_stone", kind: "tool", format: "glb", dir: "tools", file: "sword_stone.glb", targetHeight: 1.6 },
   { key: "sword_gold", kind: "tool", format: "glb", dir: "tools", file: "sword_gold.glb", targetHeight: 1.6 },
   { key: "sword_diamond", kind: "tool", format: "glb", dir: "tools", file: "sword_diamond.glb", targetHeight: 1.6 },
-  // Glitch voxel weapons (OBJ→GLB bake) — copper/silver/gold/diamond tool set
+  // Glitch voxel weapons (OBJΓåÆGLB bake) ΓÇö copper/silver/gold/diamond tool set
   // Source: D:\Games\Models\_codex_prod\raw\glitch-weapons\weapons
-  // Icons: item-icons/glitch/{tier}_{tool}.png (1024→staged PNG)
+  // Icons: item-icons/glitch/{tier}_{tool}.png (1024ΓåÆstaged PNG)
   { key: "copper_axe", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_axe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/copper_axe.glb" },
   { key: "copper_pickaxe", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_pickaxe.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/copper_pickaxe.glb" },
   { key: "copper_shovel", kind: "tool", format: "glb", dir: "tools/glitch", file: "copper_shovel.glb", targetHeight: 1.4, cdnKey: "models/free/glitch-weapons/copper_shovel.glb" },
@@ -1291,7 +1293,7 @@ export const TOOLS: ModelDef[] = [
   { key: "elf_sword", kind: "tool", format: "glb", dir: "weapons/elf_free", file: "elf_sword.glb", targetHeight: 1.2, cdnKey: "models/free/elf/weapons/elf_sword.glb" },
   { key: "elf_crystal_spear", kind: "tool", format: "glb", dir: "weapons/elf_free", file: "elf_crystal_spear.glb", targetHeight: 1.4, cdnKey: "models/free/elf/weapons/elf_crystal_spear.glb" },
   { key: "elf_magma_staff", kind: "tool", format: "glb", dir: "weapons/elf_free", file: "elf_magma_staff.glb", targetHeight: 1.4, cdnKey: "models/free/elf/weapons/elf_magma_staff.glb" },
-  // Voxel Free Sample (OBJ+PNG → production GLB) — Fantasy Weapon Source pack
+  // Voxel Free Sample (OBJ+PNG ΓåÆ production GLB) ΓÇö Fantasy Weapon Source pack
   // Source: D:\Games\Models\_codex_ingest_2026-07-24\voxelweapons\Free Sample
   // Bake: grudge-convert obj2glb + glb2glb --height 1.2 (Y-up, textures embedded)
   { key: "vw_pickaxe", kind: "tool", format: "glb", dir: "weapons/voxel_free", file: "vw_pickaxe.glb", targetHeight: 1.2 },

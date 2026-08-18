@@ -1,9 +1,9 @@
-/**
- * Animation library retargeting — shared skeleton + clip aliases for
+﻿/**
+ * Animation library retargeting ΓÇö shared skeleton + clip aliases for
  * explorer, box_hero, and Grudge modular characters (Bip001 / Mixamo).
  *
  * Best practices:
- * 1. One canonical locomotion clip set (Idle/Walk/Run/Jump/…)
+ * 1. One canonical locomotion clip set (Idle/Walk/Run/Jump/ΓÇª)
  * 2. Resolve clips through ordered aliases so any baked pack still plays
  * 3. Prefer shared Mixamo / Bip001 bind pose height (~2.4m) before retarget
  * 4. Attach weapons via bone candidates, never hard-coded single names
@@ -44,7 +44,7 @@ export const CANON_COMBAT = [
 ] as const;
 
 /**
- * Alias map: requested clip → candidates (first match wins).
+ * Alias map: requested clip ΓåÆ candidates (first match wins).
  * Covers Mixamo box_hero, explorer packs, and grudge6 Bip001 exports.
  */
 export const CLIP_ALIASES: Record<string, string[]> = {
@@ -57,10 +57,12 @@ export const CLIP_ALIASES: Record<string, string[]> = {
     "sword_shield_idle",
     "SS_Idle",
     "CombatIdle",
+    "walk-fwd",
   ],
   Walk: [
     "Walk",
     "walk",
+    "walk-fwd",
     "Walk_Fwd",
     "Bip001_Walk",
     "Locomotion",
@@ -72,6 +74,7 @@ export const CLIP_ALIASES: Record<string, string[]> = {
     "Run",
     "run",
     "Sprint",
+    "run-fwd",
     "Run_Fwd",
     "Bip001_Run",
     "sword_shield_run",
@@ -80,7 +83,7 @@ export const CLIP_ALIASES: Record<string, string[]> = {
   StrafeLeft: ["StrafeLeft", "Strafe_L", "WalkLeft"],
   StrafeRight: ["StrafeRight", "Strafe_R", "WalkRight"],
   Jump: ["Jump", "jump", "Jump_Start", "Bip001_Jump"],
-  Dodge: ["Dodge", "Roll", "Evade", "dodge", "sword_shield_dodge"],
+  Dodge: ["Dodge", "Roll", "Evade", "dodge", "dodge-fwd", "dodge-back", "sword_shield_dodge"],
   Swim: ["Swim", "swim", "Swim_Fwd", "Tread"],
   Climb: ["Climb", "climb", "Ladder", "Climb_Up"],
   Punch: ["Punch", "Attack", "Unarmed_Attack", "Jab", "unarmed_attack"],
