@@ -75,25 +75,27 @@ export function intentForHit(
   const healthFrac = opts.remainingHealth / Math.max(1, opts.maxHealth);
   const heavy = hit.alignment > 0.65;
 
+  const ik: IkHandHint = {
+    target: hit.point,
+    weight: opts.willBreak ? 0.85 : 0.55 + hit.alignment * 0.35,
+    poleSign: hit.strikeYawDeg >= 0 ? 1 : -1,
+    blendIn: opts.willBreak ? 0.06 : 0.05,
+    blendOut: opts.willBreak ? 0.18 : 0.12,
+  };
+
   if (opts.willBreak) {
     return {
       phase: "destroy",
       playerClips: def.anim.playerSwing,
       nodeClips: def.anim.destroy,
       timeScale: heavy ? 1.1 : 1,
-      ik: {
-        target: hit.point,
-        weight: 0.85,
-        poleSign: hit.strikeYawDeg >= 0 ? 1 : -1,
-        blendIn: 0.06,
-        blendOut: 0.18,
-      },
+      ik,
       chunks: {
-        count: def.anim.chunkCount,
+        count: def.anim.chunkCount <= 0 ? 0 : Math.max(def.anim.chunkCount, 6),
         impulse: 3.2 + hit.alignment * 2,
         lift: 2.4,
         life: 2.8,
-        instanced: def.anim.chunkCount >= 6,
+        instanced: true,
         fx: def.anim.breakFx,
       },
       post: {
@@ -111,12 +113,15 @@ export function intentForHit(
     playerClips: def.anim.playerSwing,
     nodeClips: def.anim.hit?.length ? def.anim.hit : ["Hit", "Idle"],
     timeScale: 1 + hit.alignment * 0.15,
-    ik: {
-      target: hit.point,
-      weight: 0.55 + hit.alignment * 0.35,
-      poleSign: hit.strikeYawDeg >= 0 ? 1 : -1,
-      blendIn: 0.05,
-      blendOut: 0.12,
+    ik,
+    /** Chip burst at the IK strike — every smart chop, not only the last. */
+    chunks: {
+      count: 2 + Math.round(hit.alignment * 3),
+      impulse: 1.4 + hit.alignment * 1.2,
+      lift: 1.1,
+      life: 1.35,
+      instanced: true,
+      fx: def.anim.breakFx,
     },
     post: {
       impactShake: 0.08 + hit.alignment * 0.1,

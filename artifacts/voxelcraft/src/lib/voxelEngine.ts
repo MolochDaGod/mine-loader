@@ -6,6 +6,7 @@ import {
   type BossTelegraph,
 } from "./renderPipeline";
 import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate, type ModelDef } from "./modelLibrary";
+import { buildVoxelPlayBody, tickVoxelPlayLimbs } from "./grudgeExplorerRig";
 // findModelDef re-exported from modelLibrary / asset-catalog
 import { CharacterAnimator } from "./characterAnimator";
 import {
@@ -29,6 +30,7 @@ import {
   getHarvestDef,
   DebrisPool,
   debrisPaletteForFx,
+  debrisKindForFx,
   rockDebrisPickMesh,
   solveTwoBone,
   quatFromYToDir,
@@ -40,6 +42,14 @@ import {
   type HarvestSwingResult,
   type HarvestAnimIntent,
   type IkHandHint,
+  type HarvestActorState,
+  type HarvestCursorIntent,
+  tickPlayerHarvest,
+  tickAllyHarvest,
+  cycleHarvestLock,
+  HARVEST_SOFT_LOCK_RANGE,
+  emptyHarvestActor,
+  kenneyCursorCss,
 } from "./harvest";
 import {
   BLOCK_CATALOG,
@@ -94,6 +104,12 @@ import {
   RACE_COMBAT_TINT,
   productionEnvSummary,
 } from "./productionAssets";
+import {
+  generateLoreSkyKeys,
+  getLoreSkyProfile,
+  loreSkyForMapTemplate,
+  type SkyKey,
+} from "./loreSky";
 import {
   deployGroundHumanoid,
   diagnoseCharacterLook,
@@ -185,6 +201,10 @@ import {
   getOrder,
   allyUnitId,
   type UnitOrder,
+  resolveInteractE,
+  pickInteractECandidate,
+  type InteractECandidate,
+  type InteractEKind,
 } from "./interact";
 import { buildNavGrid, findPath, type NavGrid } from "./dungeonNav";
 import {
@@ -273,7 +293,7 @@ import {
   useColumnStream,
   enumerateMeshTiles,
 } from "./chunkWorld";
-import { MC_FP_VIEW } from "./mcClonePatterns";
+import { MC_FP_VIEW, GUN_FP_VIEW, resolveGunViewmodel } from "./mcClonePatterns";
 
 /* ---- first-person play-mode player capsule ----
  * Tuned from dgreenheck/minecraft-threejs-clone Player (height 1.75, r 0.5)
@@ -472,6 +492,10 @@ export interface CombatState {
   hudMode: "harvest" | "combat";
   /** Ally focus index for heals (0 = self) */
   allyFocus: number;
+  /** Harvest-mode actor (soft-lock + Kenney cursor). */
+  harvestPhase?: string;
+  harvestLockName?: string | null;
+  harvestCursor?: HarvestCursorIntent;
 }
 
 type FoeState =
@@ -1652,6 +1676,12 @@ export class VoxelEngine {
   private static readonly AUTO_HARVEST_INTERVAL = 0.55;
   private static readonly AUTO_HARVEST_RANGE = 4.2;
   private lastHarvestAnim: HarvestAnimIntent | null = null;
+  /** Harvest HUD actor — default soft-lock + IK aim + Kenney cursor. */
+  private harvestActor: HarvestActorState = emptyHarvestActor();
+  private harvestLockId: string | null = null;
+  private harvestHoverId: string | null = null;
+  private harvestCursor: HarvestCursorIntent = "default";
+  private harvestLockRing: THREE.Mesh | null = null;
   /** Active two-bone IK strike (third-person arm → hit point). */
   private harvestIk: {
     target: THREE.Vector3;
@@ -1665,6 +1695,7 @@ export class VoxelEngine {
   /** Instanced harvest debris + pure collider sim. */
   private debrisPool = new DebrisPool({ max: 256, planeY: 0, gravity: 18, substeps: 4 });
   private debrisMesh: THREE.InstancedMesh | null = null;
+  private debrisMeshFoliage: THREE.InstancedMesh | null = null;
   private debrisDummy = new THREE.Object3D();
   private debrisColors: number[] = debrisPaletteForFx("dust");
   private debrisMat: THREE.MeshStandardMaterial | null = null;
@@ -1856,7 +1887,7 @@ export class VoxelEngine {
   private camView: "first" | "third" = "third";
   private camDist = 6.2; // desired third-person follow distance
   private camDistCur = 5.2; // smoothed distance after terrain collision pull-in
-  // visible animated player body (a tinted box_hero), shown in third-person
+  // visible Minecraft-style voxel body, shown in third-person
   private playerAvatar: THREE.Group | null = null;
   /** Throttle auto-rebuild when body is missing mid-play */
   private avatarRebuildAcc = 0;
@@ -2046,6 +2077,9 @@ export class VoxelEngine {
   private heldArm: THREE.Group | null = null;
   private heldToolHolder: THREE.Group | null = null;
   private armDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  /** Complete arms+gun viewmodel (Stavich) — hides blocky arm while active. */
+  private heldVmMixer: THREE.AnimationMixer | null = null;
+  private heldVmActive = false;
   // brief equip dip (seconds) played whenever the held item changes — the hand
   // drops out of view and rises back with the new item.
   private heldEquipT = 0;
@@ -2183,6 +2217,14 @@ export class VoxelEngine {
   onItemUsed?: (itemId: string) => void;
   /** Player pressed E at a blacksmith forge — React opens the forge/crafting UI. */
   onOpenForge?: () => void;
+  /** E while a play UI is open — React closes it and returns true. */
+  onCloseUi?: () => boolean;
+  /** E prompt: true when container / bench / help / settings is up. */
+  onQueryUiOpen?: () => boolean;
+  /** E on a vendor prop — React opens talk / shop. */
+  onTalkVendor?: (id: string, label: string) => void;
+  /** E on a friendly ally — React opens talk. */
+  onTalkFriendly?: (id: string, label: string) => void;
   /**
    * Harvest-mode RMB context menu (uMMORPG interactable dropdown).
    * React renders InteractContextMenu; null = closed.
@@ -3713,7 +3755,35 @@ export class VoxelEngine {
   }
 
   /* ---------- SKY / TIME OF DAY ---------- */
-  private SKY_KEYS = [
+  /** Active keyframes (lore profile or default SKY_KEYS). */
+  private activeSkyKeys: SkyKey[] | null = null;
+  private loreSkyId: string = "default";
+  private loreStarBias = 1;
+
+  /**
+   * Apply a lore sky palette (market dusk, bandit ember, …).
+   * Data from loreSky.ts — recipe inspired by red-reddington easy skybox,
+   * still drawn via canvas drawSky + applyTOD (no second sky engine).
+   */
+  setLoreSkyProfile(profileId: string, seed?: number): void {
+    const p = getLoreSkyProfile(profileId);
+    this.loreSkyId = p.id;
+    this.loreStarBias = p.starBias;
+    this.activeSkyKeys = generateLoreSkyKeys(p.id, { seed });
+    this.applyTOD();
+  }
+
+  /** Resolve profile from map template id and apply. */
+  setLoreSkyFromMapTemplate(mapTemplateId: string, seed?: number): void {
+    const p = loreSkyForMapTemplate(mapTemplateId);
+    this.setLoreSkyProfile(p.id, seed);
+  }
+
+  getLoreSkyId(): string {
+    return this.loreSkyId;
+  }
+
+  private SKY_KEYS: SkyKey[] = [
     {
       h: 0,
       top: 0x04040e,
@@ -3869,12 +3939,13 @@ export class VoxelEngine {
   }
 
   private sampleSky(hour: number) {
-    let lo = this.SKY_KEYS[0],
-      hi = this.SKY_KEYS[this.SKY_KEYS.length - 1];
-    for (let i = 0; i < this.SKY_KEYS.length - 1; i++) {
-      if (hour >= this.SKY_KEYS[i].h && hour <= this.SKY_KEYS[i + 1].h) {
-        lo = this.SKY_KEYS[i];
-        hi = this.SKY_KEYS[i + 1];
+    const keys = this.activeSkyKeys ?? this.SKY_KEYS;
+    let lo = keys[0]!,
+      hi = keys[keys.length - 1]!;
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (hour >= keys[i]!.h && hour <= keys[i + 1]!.h) {
+        lo = keys[i]!;
+        hi = keys[i + 1]!;
         break;
       }
     }
@@ -3885,6 +3956,7 @@ export class VoxelEngine {
     else if (hour < 18) starA = 0;
     else if (hour < 20) starA = (0.4 * (hour - 18)) / 2;
     else starA = 0.4 + (0.5 * (hour - 20)) / 4;
+    starA *= this.loreStarBias;
     return {
       top: this.lerpColor(lo.top, hi.top, t),
       bot: this.lerpColor(lo.bot, hi.bot, t),
@@ -4889,14 +4961,22 @@ export class VoxelEngine {
     // scatter so only the scene's authored villagers + animals appear.
     if (this.scene_?.map?.kind === "arena") {
       await this.spawnArenaCombatants(result, seed);
-      if (wasPlay) void this.bootstrapPlayCombat();
+      if (wasPlay) {
+        this.ensurePlayIdentity();
+        if (this.avatarPlan) this.attachLocalVoxelBody(this.avatarPlan);
+        void this.bootstrapPlayCombat();
+      }
       return;
     }
     // Dungeon maps: hand-authored too — spawn the kit content (chest/altar/torch
     // props + enemy/boss combatants) imperatively, then skip procedural scatter.
     if (this.scene_?.map?.kind === "dungeon") {
       await this.spawnDungeonContent(result, seed);
-      if (wasPlay) void this.bootstrapPlayCombat();
+      if (wasPlay) {
+        this.ensurePlayIdentity();
+        if (this.avatarPlan) this.attachLocalVoxelBody(this.avatarPlan);
+        void this.bootstrapPlayCombat();
+      }
       return;
     }
     const myToken = this.modelsToken.id;
@@ -5099,7 +5179,10 @@ export class VoxelEngine {
       // setup-screen gating: villagers vs hostile foes (zombie/hero) toggle
       // independently; covers surface zones AND underground caverns.
       if (content) {
-        const hostile = key === "zombie" || key === "hero";
+        const hostile =
+          key === "zombie" ||
+          key === "hero" ||
+          key.startsWith("bandit_");
         if (hostile && !content.enemies) return;
         if (!hostile && !content.villagers) return;
       }
@@ -5107,14 +5190,19 @@ export class VoxelEngine {
       // requested key only selects the role tint + attack style) — EXCEPT
       // roster villagers whose variant is a TVS pack character: those are
       // self-animated, self-textured GLBs, so spawn the real model untinted.
+      // Bandits Free: real mesh even without author clips (static metarig pose).
+      const banditDef =
+        key.startsWith("bandit_") ? defByKey(key) : undefined;
+      const banditT = banditDef ? tmpl.get(banditDef.key) : undefined;
       const tvsDef =
         rosterEntry && isTvsVillagerModel(rosterEntry.model)
           ? defByKey(rosterEntry.model)
           : undefined;
       const tvsT = tvsDef ? tmpl.get(tvsDef.key) : undefined;
-      const useTvs = !!(tvsDef && tvsT && tvsT.animations.length > 0);
-      const def = useTvs ? tvsDef : defByKey("box_hero");
-      const t = useTvs ? tvsT : tmpl.get("box_hero");
+      const useBandit = !!(banditDef && banditT);
+      const useTvs = !useBandit && !!(tvsDef && tvsT && tvsT.animations.length > 0);
+      const def = useBandit ? banditDef : useTvs ? tvsDef : defByKey("box_hero");
+      const t = useBandit ? banditT : useTvs ? tvsT : tmpl.get("box_hero");
       if (!def || !t) return;
       const ix = clampI(x);
       const iz = clampI(z);
@@ -5126,18 +5214,23 @@ export class VoxelEngine {
       if (forceY == null && !allowOnSite && this.siteOccupied.has(`${ix},${iz}`))
         return;
       const inst = instantiate(def, t);
-      if (!inst.mixer || !inst.actions) return;
+      // Bandits may load without a mixer (no clips); still spawn mesh.
+      if (!useBandit && (!inst.mixer || !inst.actions)) return;
       const role: HumanoidRole =
-        key === "zombie" ? "zombie" : key === "hero" ? "hero" : "villager";
+        key === "zombie" || key.startsWith("bandit_")
+          ? "zombie"
+          : key === "hero"
+            ? "hero"
+            : "villager";
       const model = inst.holder.children[0];
-      // HUMANOID_FACE_YAW is a box_hero-rig constant; TVS GLBs are baked
+      // HUMANOID_FACE_YAW is a box_hero-rig constant; TVS/bandit GLBs are baked
       // facing-as-authored (same convention as editor-placed NPCs).
-      if (model && !useTvs) model.rotation.y += HUMANOID_FACE_YAW;
+      if (model && !useTvs && !useBandit) model.rotation.y += HUMANOID_FACE_YAW;
       // Roster villagers tint by their visual variant (distinct tint-cache key
       // per variant so cached materials never collide across tints). TVS
       // models keep their own baked textures — never material-tint them.
       if (rosterEntry) {
-        if (!useTvs) {
+        if (!useTvs && !useBandit) {
           const tint =
             VILLAGER_MODEL_TINTS[rosterEntry.model] ?? ROLE_TINT[role];
           this.tintHumanoid(inst.holder, "villager:" + rosterEntry.model, tint);
@@ -5147,27 +5240,52 @@ export class VoxelEngine {
         inst.holder.add(sprite);
         this.villagerLabels.push({ tex, mat });
         this.rosterVillagers.set(inst.holder, rosterEntry);
-      } else {
+      } else if (!useBandit) {
         this.tintHumanoid(inst.holder, role, ROLE_TINT[role]);
       }
       const y = forceY != null ? forceY : yTop(ix, iz);
       inst.holder.position.set(ix + 0.5, y, iz + 0.5);
       inst.holder.rotation.y = rng() * Math.PI * 2;
       this.entityGroup!.add(inst.holder);
-      const animator = this.makeGroundedAnimator(
-        inst.holder,
-        inst.mixer,
-        inst.actions,
-      );
-      animator.setBase("Idle");
-      const style = ROLE_STYLE[role];
-      this.humanoids.push({ holder: inst.holder, animator, role, style });
-      this.foeAnim.set(inst.holder, { animator, style });
+      // Bandit style: thug=sword, scavenger=unarmed, poacher=magic (ranged AttackStyle;
+      // foeBrains maps poacher→skirmisher/bow for reach + kite).
+      let style = ROLE_STYLE[role];
+      if (useBandit) {
+        const kn = key.toLowerCase();
+        if (kn.includes("poacher")) style = "magic";
+        else if (kn.includes("scavenger")) style = "unarmed";
+        else style = "sword";
+      }
+      if (inst.mixer && inst.actions) {
+        const animator = this.makeGroundedAnimator(
+          inst.holder,
+          inst.mixer,
+          inst.actions,
+        );
+        animator.setBase("Idle");
+        this.humanoids.push({ holder: inst.holder, animator, role, style });
+        this.foeAnim.set(inst.holder, { animator, style });
+      } else if (useBandit) {
+        // Static bandit mesh (no author clips) — foe brain + pathfinding still run
+        this.foeAnim.set(inst.holder, {
+          animator: null as unknown as CharacterAnimator,
+          style,
+        });
+      }
       // Attach style weapons to Mixamo *and* TVS/Bip001/fuzzy hand bones.
       // TVS packs that already bake a prop into the mesh still get a held
       // weapon when style is sword/magic (harmless double-prop is better
       // than empty hands). Unarmed styles skip via styleWeaponKey(null).
-      this.attachStyleWeapon(inst.holder, style);
+      if (useBandit) {
+        const wKey = key.includes("poacher")
+          ? "bandit_crossbow"
+          : key.includes("scavenger")
+            ? "bandit_bottle"
+            : "bandit_club";
+        this.attachStyleWeapon(inst.holder, style, wKey);
+      } else {
+        this.attachStyleWeapon(inst.holder, style);
+      }
       if (patrol)
         this.patrols.push({
           holder: inst.holder,
@@ -5178,6 +5296,14 @@ export class VoxelEngine {
           dir: rng() * Math.PI * 2,
           timer: 1 + rng() * 3,
           fixedY: forceY,
+          // Bandit camp units become staged combat foes in buildFoes
+          isBoss: false,
+          bossName: useBandit
+            ? key
+                .replace("bandit_", "Bandit ")
+                .replace(/^\w/, (c) => c.toUpperCase())
+            : undefined,
+          baseScale: inst.holder.scale.x,
         });
       charCount++;
     };
@@ -5373,17 +5499,25 @@ export class VoxelEngine {
         spawnProp("chest", s.x - 1, s.z + 3, rng() * Math.PI * 2, 0, undefined, true);
         spawnProp("lantern", s.x + 3, s.z - 1, 0, 0, undefined, true);
         if (s.hostile) {
-          // bandit camp: patrolling foes + a weapon rack
+          // Bandits Free PVE camp: thug / poacher / scavenger + weapon rack
           spawnProp("weapon_rack", s.x - 2, s.z - 3, Math.PI / 2, 0, undefined, true);
-          const nb = 2 + Math.floor(rng() * 2);
+          const kinds = [
+            "bandit_thug",
+            "bandit_poacher",
+            "bandit_scavenger",
+          ] as const;
+          const nb = 2 + Math.floor(rng() * 3); // 2–4
           for (let i = 0; i < nb; i++) {
             const ang = rng() * Math.PI * 2;
             const r = 1.5 + rng() * 2.5;
+            const kind = kinds[i % kinds.length]!;
+            // Fall back to zombie tint if bandit GLB not baked yet
+            const key = tmpl.get(kind) ? kind : "zombie";
             spawnChar(
-              "zombie",
+              key,
               s.x + Math.cos(ang) * r,
               s.z + Math.sin(ang) * r,
-              { radius: 2 + rng() * 2, speed: 0.4 + rng() * 0.4 },
+              { radius: 2 + rng() * 2.5, speed: 0.45 + rng() * 0.45 },
               undefined,
               true,
             );
@@ -5573,7 +5707,11 @@ export class VoxelEngine {
 
     this.buildInstancedProps(instQueue, tmpl, defByKey, rng, myToken);
     // World scatter wiped entityGroup — restore player / foes if Play is live
-    if (wasPlay) void this.bootstrapPlayCombat();
+    if (wasPlay) {
+      this.ensurePlayIdentity();
+      if (this.avatarPlan) this.attachLocalVoxelBody(this.avatarPlan);
+      void this.bootstrapPlayCombat();
+    }
   }
 
   /** Build InstancedMesh batches for the bulk static scatter collected during
@@ -6509,7 +6647,12 @@ export class VoxelEngine {
    * applies its time of day, so a shared world looks identical to its creator's.
    */
   async loadWorld(
-    params: { seed: number; chunkIdx: number; tod: number },
+    params: {
+      seed: number;
+      chunkIdx: number;
+      tod: number;
+      loreSky?: string;
+    },
     scene: SceneDoc,
   ) {
     this.scene_ = this.sanitizeSceneForPlay(scene);
@@ -6517,6 +6660,9 @@ export class VoxelEngine {
     this.redoStack = [];
     this.selectedId = null;
     this.cfg.chunkIdx = params.chunkIdx;
+    if (params.loreSky) {
+      this.setLoreSkyProfile(params.loreSky, params.seed);
+    }
     await this.generate(params.seed, { skipLoading: true, keepCamera: true });
     this.setTimeOfDay(params.tod);
     this.commitScene();
@@ -6650,7 +6796,16 @@ export class VoxelEngine {
     this.heldEquipT = EQUIP_DUR;
     const token = ++this.heldToken;
     if (this.heldToolHolder) this.heldToolHolder.clear();
+    this.clearHeldViewmodel();
     if (!visKey) return;
+    if (this.heldGun) {
+      const vmKey = resolveGunViewmodel(visKey, meta?.itemId ?? modelKey);
+      if (vmKey) {
+        void this.attachStavichViewmodel(vmKey, token);
+        return;
+      }
+    }
+    if (this.heldArm) this.heldArm.visible = true;
     // Ranged weapon has no asset file — build its view-model procedurally.
     if (visKey === "crossbow") {
       if (this.heldToolHolder)
@@ -6766,6 +6921,61 @@ export class VoxelEngine {
       return { pos, rot: [-14, 10, 10], scale: 0.44 * ts };
     // generic fallback for any other tool
     return { pos, rot: [-14, 8, 12], scale: 0.5 * ts };
+  }
+
+  private clearHeldViewmodel() {
+    this.heldVmMixer = null;
+    this.heldVmActive = false;
+    if (this.heldArm) this.heldArm.visible = true;
+  }
+
+  /**
+   * Complete arms+weapon viewmodel from the Stavich collection. Replaces the
+   * blocky Steve arm while a gun is held. Falls back to the existing gun
+   * view-model path if the GLB is not on disk yet.
+   */
+  private async attachStavichViewmodel(vmKey: string, token: number) {
+    const def = findModelDef(vmKey);
+    if (!def) {
+      this.fallbackGunViewmodel();
+      return;
+    }
+    const tmpl = await getTemplate(def);
+    if (this.disposed || token !== this.heldToken || !this.heldToolHolder) return;
+    if (!tmpl) {
+      this.fallbackGunViewmodel();
+      return;
+    }
+    const inst = instantiate(def, tmpl);
+    const model = inst.holder.children[0];
+    // Keep author camera origin — do not plant the mesh like a world tool.
+    if (model) model.position.set(0, 0, 0);
+    inst.holder.scale.setScalar(1);
+    inst.holder.rotation.set(0, 0, 0);
+    inst.holder.position.set(0, 0, 0);
+    inst.holder.frustumCulled = false;
+    this.heldToolHolder.clear();
+    this.heldToolHolder.add(inst.holder);
+    if (this.heldArm) this.heldArm.visible = false;
+    this.heldVmActive = true;
+    this.heldVmMixer = inst.mixer ?? null;
+    const action =
+      inst.actions &&
+      (inst.actions["reload"] ||
+        inst.actions["Reload"] ||
+        Object.values(inst.actions)[0]);
+    if (action) {
+      action.reset();
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      action.play();
+    }
+  }
+
+  /** Seeker / gun without a loaded Stavich GLB — keep prior crossbow VM. */
+  private fallbackGunViewmodel() {
+    this.clearHeldViewmodel();
+    if (this.heldToolHolder) this.heldToolHolder.add(this.buildCrossbowViewModel());
   }
 
   /**
@@ -8382,11 +8592,10 @@ export class VoxelEngine {
 
   /**
    * Bind the active Builder / Foundry character (4-slot roster).
-   * Rebuilds third-person avatar from grudge6 CDN or voxel TVS catalog.
-   * null / missing → default Explorer (box_hero + full loco/combat clips).
+   * Rebuilds third-person avatar from GRUDOX Mixamo explorer (or TVS pin).
+   * null / missing → same explorer as tvs-showcase (idle.fbx + race boxes).
    */
   setFleetPlayer(ch: FleetCharacter | null | undefined) {
-    // Always materialize a playable identity — never leave play body-less
     const resolved = ch ?? guestExplorerCharacter();
     this.fleetPlayer = resolved;
     this.avatarPlan = resolvePlayerAvatar(resolved);
@@ -8396,8 +8605,11 @@ export class VoxelEngine {
       role: this.avatarPlan.vfxRole,
     });
     if (this.mode === "play") {
-      this.clearPlayerAvatar();
-      void this.buildPlayerAvatar();
+      this.playerToken++;
+      this.attachLocalVoxelBody(this.avatarPlan);
+      if (this.avatarPlan.pipeline === "voxel_tvs") {
+        void this.buildPlayerAvatar();
+      }
     }
   }
 
@@ -8428,179 +8640,84 @@ export class VoxelEngine {
   }
 
   /**
-   * Build player avatar from fleet identity (grudge6 / voxel / box_hero).
-   * Always ends with a visible third-person body. If the preferred mesh has no
-   * animation clips (common for bare grudge6 bases), fall back to box_hero
-   * Explorer so combat/locomotion stay fully wired for guests and signed-in play.
+   * Sync Minecraft-style voxel body. No CDN, no Mixamo, no hidden FBX.
+   * Feet at local Y=0; holder follows playPos each frame.
    */
-  private async buildPlayerAvatar() {
-    const token = ++this.playerToken;
-    this.ensurePlayIdentity();
-    let plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
-    this.avatarPlan = plan;
+  private attachLocalVoxelBody(plan: PlayerAvatarPlan) {
     if (!this.entityGroup) return;
-    if (this.mode !== "play") return;
-
-    const tryLoad = async (
-      p: PlayerAvatarPlan,
-    ): Promise<{
-      def: ModelDef;
-      t: NonNullable<Awaited<ReturnType<typeof getTemplate>>>;
-      inst: ReturnType<typeof instantiate>;
-      plan: PlayerAvatarPlan;
-    } | null> => {
-      let def =
-        p.modelDef ||
-        CHARACTERS.find((d) => d.key === p.catalogKey) ||
-        findModelDef(p.catalogKey) ||
-        null;
-      if (!def) return null;
-      if (p.cdnUrl && !def.cdnKey) {
-        def = {
-          ...def,
-          cdnKey: p.cdnUrl.replace(/^https?:\/\/[^/]+\//, ""),
-        };
-      }
-      // Player body is critical path — long timeout + one retry (same as populateModels)
-      let t = await getTemplate(def, { timeoutMs: 45_000 });
-      if (!t) t = await getTemplate(def, { timeoutMs: 45_000 });
-      if (!t || this.mode !== "play" || token !== this.playerToken) return null;
-      return { def, t, inst: instantiate(def, t), plan: p };
-    };
-
-    // Keep fleet identity (name/race/class) even if combat body is Explorer
-    const identityPlan = plan;
-    let combatBorrowed = false;
-
-    let loaded = await tryLoad(plan);
-    // Prefer animated body — bare race meshes often have zero clips
-    if (loaded && !(loaded.inst.mixer && loaded.inst.actions)) {
-      console.warn(
-        `[PlayerAvatar] ${plan.catalogKey} has no clips — combat body = Explorer, keep identity ${identityPlan.displayName}/${identityPlan.raceId}`,
-      );
-      const explorerPlan = resolvePlayerAvatar(null);
-      const fb = await tryLoad(explorerPlan);
-      if (fb) {
-        loaded = fb;
-        combatBorrowed = true;
-        // Hybrid plan: Explorer clips + fleet identity for tint/HUD/VFX
-        plan = {
-          ...explorerPlan,
-          displayName: identityPlan.displayName,
-          raceId: identityPlan.raceId,
-          classId: identityPlan.classId,
-          characterId: identityPlan.characterId,
-          tintHex:
-            identityPlan.tintHex ||
-            RACE_COMBAT_TINT[identityPlan.raceId] ||
-            RACE_COMBAT_TINT.default,
-          vfxRole: identityPlan.vfxRole,
-          weaponStyle: identityPlan.weaponStyle,
-          preferThirdPerson: true,
-        };
-        this.avatarPlan = plan;
-      }
-    }
-    // Absolute last resort: force box_hero catalog key
-    if (!loaded) {
-      const def = CHARACTERS.find((d) => d.key === "box_hero") || findModelDef("box_hero");
-      if (!def) {
-        console.error("[PlayerAvatar] box_hero missing from catalog — emergency body");
-        this.ensureEmergencyPlayerBody(identityPlan.displayName);
-        return;
-      }
-      let t = await getTemplate(def, { timeoutMs: 45_000 });
-      if (!t) t = await getTemplate(def, { timeoutMs: 45_000 });
-      if (!t || this.mode !== "play" || token !== this.playerToken) {
-        if (this.mode === "play" && token === this.playerToken) {
-          this.ensureEmergencyPlayerBody(identityPlan.displayName);
-        }
-        return;
-      }
-      loaded = {
-        def,
-        t,
-        inst: instantiate(def, t),
-        plan: {
-          ...resolvePlayerAvatar(null),
-          displayName: identityPlan.displayName,
-          raceId: identityPlan.raceId,
-          classId: identityPlan.classId,
-          characterId: identityPlan.characterId,
-          tintHex: identityPlan.tintHex,
-          weaponStyle: identityPlan.weaponStyle,
-          vfxRole: identityPlan.vfxRole,
-        },
-      };
-      plan = loaded.plan;
-      this.avatarPlan = plan;
-      combatBorrowed = true;
-    }
-
-    const group = this.entityGroup;
-    if (!group || this.mode !== "play" || token !== this.playerToken) return;
-
-    if (this.playerAvatar) {
-      group.remove(this.playerAvatar);
-      this.playerAvatar = null;
-    }
     if (this.playerAnimator) {
       this.playerAnimator.dispose();
       this.playerAnimator = null;
     }
-
-    const { inst } = loaded;
-    const model = inst.holder.children[0];
-    // Explorer / Mixamo body faces -Z; always correct when combat body is box_hero
-    if (model && (plan.pipeline === "box_hero" || combatBorrowed)) {
-      model.rotation.y += HUMANOID_FACE_YAW;
+    if (this.playerAvatar) {
+      this.entityGroup.remove(this.playerAvatar);
+      this.playerAvatar = null;
     }
-    // Race tint preserves fleet hero identity on Explorer combat body
-    if (plan.pipeline === "box_hero" || combatBorrowed) {
-      const tint =
-        plan.tintHex ||
-        RACE_COMBAT_TINT[plan.raceId] ||
-        RACE_COMBAT_TINT.default;
-      this.tintHumanoid(inst.holder, plan.raceId || "explorer", tint);
-    }
+    const body = buildVoxelPlayBody({
+      raceId: plan.raceId,
+      heightM: plan.heightM > 0.5 ? plan.heightM : 1.8,
+      look: plan.look,
+      tintHex: plan.tintHex,
+      name: plan.displayName,
+    });
+    body.name = `player_${plan.characterId || "guest"}`;
+    body.userData.fleetCharacterId = plan.characterId;
+    body.userData.raceId = plan.raceId;
+    body.userData.classId = plan.classId;
+    body.userData.pipeline = "voxel_box";
+    body.userData.catalogKey = plan.catalogKey;
+    body.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
+    body.rotation.y = this.playYaw;
+    body.visible = true;
+    this.entityGroup.add(body);
+    this.playerAvatar = body;
+    this.camView = "third";
+    if (this.heldHolder) this.heldHolder.visible = false;
+    this.applyEquipmentTo(body, this.localEquip, this.heldKey);
+    console.info(
+      `[PlayerAvatar] ${plan.displayName} voxel_box race=${plan.raceId} h=${plan.heightM.toFixed(2)}m parent=${!!body.parent}`,
+    );
+  }
 
-    // Production visibility: skinned bind-pose bounds often frustum-cull wrong;
-    // force all meshes drawable. Match SI height from race plan when needed.
+  /**
+   * Default play body is the local voxel Steve (sync). TVS catalog skins may
+   * replace it after load; Mixamo / box_hero / capsule are no longer used.
+   */
+  private async buildPlayerAvatar() {
+    const token = ++this.playerToken;
+    this.ensurePlayIdentity();
+    const plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
+    this.avatarPlan = plan;
+    if (!this.entityGroup || this.mode !== "play") return;
+
+    this.attachLocalVoxelBody(plan);
+    if (plan.pipeline !== "voxel_tvs" || token !== this.playerToken) return;
+
+    let def =
+      plan.modelDef ||
+      CHARACTERS.find((d) => d.key === plan.catalogKey) ||
+      findModelDef(plan.catalogKey) ||
+      null;
+    if (!def || def.key === "grudge_explorer" || def.key === "box_hero") return;
+    if (plan.cdnUrl && !def.cdnKey) {
+      def = {
+        ...def,
+        cdnKey: plan.cdnUrl.replace(/^https?:\/\/[^/]+\//, ""),
+      };
+    }
+    const t = await getTemplate(def, { timeoutMs: 12_000 });
+    if (!t || this.mode !== "play" || token !== this.playerToken || !this.entityGroup) {
+      return;
+    }
+    const inst = instantiate(def, t);
     inst.holder.traverse((o) => {
       o.visible = true;
       o.frustumCulled = false;
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        const mats = Array.isArray(mesh.material)
-          ? mesh.material
-          : mesh.material
-            ? [mesh.material]
-            : [];
-        for (const mat of mats) {
-          if (!mat) continue;
-          mat.visible = true;
-          const std = mat as THREE.MeshStandardMaterial;
-          if (typeof std.opacity === "number" && std.opacity < 0.05) {
-            std.opacity = 1;
-            std.transparent = false;
-          }
-        }
-      }
     });
-
-    this.beamColor = beamColorForCharacter({
-      classId: plan.classId,
-      raceId: plan.raceId,
-      role: plan.vfxRole,
-    });
-
-    group.add(inst.holder);
+    if (this.playerAvatar) this.entityGroup.remove(this.playerAvatar);
+    this.entityGroup.add(inst.holder);
     this.playerAvatar = inst.holder;
-    // Bind-pose feet on local Y=0 (never pelvis-as-feet)
     const ground = deployGroundHumanoid(inst.holder);
-    // SI race height: if measured body is way off plan.heightM, uniform re-fit
     if (
       plan.heightM > 0 &&
       ground.height > 0.2 &&
@@ -8612,79 +8729,25 @@ export class VoxelEngine {
         deployGroundHumanoid(inst.holder);
       }
     }
-    // Pin holder to player feet on terrain
     this.playerAvatar.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
     this.playerAvatar.rotation.y = this.playYaw;
-    this.playerAvatar.updateMatrixWorld(true);
-
-    if (inst.mixer && inst.actions) {
-      this.playerAnimator = new CharacterAnimator(inst.mixer, inst.actions, {
-        groundHolder: inst.holder,
-        groundY: 0,
-      });
-      this.playerAnimator.forceBase("Idle");
-      reGroundAfterAnimSample(inst.holder, 0);
-    } else {
-      console.warn(
-        `[PlayerAvatar] ${plan.catalogKey} static pose (pipeline=${plan.pipeline})`,
-      );
-    }
-
-    // Always third-person on spawn so the body is visible (V still toggles)
-    this.camView = "third";
-    if (this.heldHolder) this.heldHolder.visible = false;
     this.playerAvatar.visible = true;
     this.playerAvatar.name = `player_${plan.characterId || "guest"}`;
-    this.playerAvatar.userData.fleetCharacterId = plan.characterId;
-    this.playerAvatar.userData.raceId = plan.raceId;
-    this.playerAvatar.userData.classId = plan.classId;
     this.playerAvatar.userData.pipeline = plan.pipeline;
     this.playerAvatar.userData.catalogKey = plan.catalogKey;
-
     this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
-    reGroundAfterAnimSample(inst.holder, 0);
-    const look = diagnoseCharacterLook(inst.holder);
-    if (!look.ok) {
-      console.warn(`[PlayerAvatar] grounding:`, look.errors.join("; "));
-    }
-
+    this.camView = "third";
+    if (this.heldHolder) this.heldHolder.visible = false;
     console.info(
-      `[PlayerAvatar] ${plan.displayName} pipeline=${plan.pipeline} key=${plan.catalogKey} race=${plan.raceId} h=${ground.height.toFixed(2)}m feetErr=${ground.feetError.toFixed(3)} parent=${!!this.playerAvatar.parent}`,
+      `[PlayerAvatar] TVS ${plan.catalogKey} h=${ground.height.toFixed(2)}m`,
     );
   }
 
-  /**
-   * Last-resort visible body when every GLB path fails (CDN/local/template null).
-   * Capsule is not the production hero — only so Play is never empty.
-   */
   private ensureEmergencyPlayerBody(displayName: string) {
-    if (!this.entityGroup || this.mode !== "play") return;
-    if (this.playerAvatar) {
-      this.playerAvatar.visible = true;
-      return;
-    }
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.35, 1.1, 4, 8),
-      new THREE.MeshStandardMaterial({
-        color: 0x44c9a8,
-        roughness: 0.65,
-        metalness: 0.05,
-      }),
-    );
-    body.position.y = 0.9;
-    body.castShadow = true;
-    g.add(body);
-    g.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
-    g.visible = true;
-    g.name = `player_emergency_${displayName || "explorer"}`;
-    this.entityGroup.add(g);
-    this.playerAvatar = g;
-    this.camView = "third";
-    if (this.heldHolder) this.heldHolder.visible = false;
-    console.warn(
-      "[PlayerAvatar] emergency capsule body (box_hero template failed) — check GLB load",
-    );
+    this.ensurePlayIdentity();
+    const plan = this.avatarPlan ?? resolvePlayerAvatar(this.fleetPlayer);
+    plan.displayName = displayName || plan.displayName;
+    this.attachLocalVoxelBody(plan);
   }
 
   private clearPlayerAvatar() {
@@ -8973,6 +9036,12 @@ export class VoxelEngine {
     a.position.x = this.playPos.x;
     a.position.z = this.playPos.z;
     placeFeetOnTerrain(a, this.playPos.y, { regroundLocal: false });
+    tickVoxelPlayLimbs(
+      a,
+      dt,
+      Math.hypot(this.playVel.x, this.playVel.z),
+      this.playOnGround,
+    );
     // Keep Rapier capsules on player + humanoids (mesh-wrap path)
     this.followWrappedHumanoids();
     const sp2 =
@@ -9528,6 +9597,18 @@ export class VoxelEngine {
    */
   private cycleLockOn(dir: 1 | -1 = 1) {
     if (this.mode !== "play" || this.playDead) return;
+    // Harvest HUD: Tab cycles harvestable soft-lock (default lock stays on).
+    if (this.playHudMode === "harvest") {
+      const next = cycleHarvestLock(
+        this.harvestWorld.alive(),
+        { x: this.playPos.x, z: this.playPos.z },
+        this.harvestLockId,
+        dir,
+      );
+      this.harvestLockId = next?.instanceId ?? null;
+      this.emitCombat(true);
+      return;
+    }
     // Soft-lock = Tab (not R — R is ultimate). RMB short-click = hard focus.
     if (this.godDragonArena && this.godDragonArena.living.length > 0) {
       const id = this.godDragonArena.cycleFocus(this.playPos, dir < 0);
@@ -10064,6 +10145,7 @@ export class VoxelEngine {
     void loadProjectileBombTemplate();
     // Always have a playable body identity before combat bootstrap
     this.ensurePlayIdentity();
+    if (this.avatarPlan) this.attachLocalVoxelBody(this.avatarPlan);
     // Await body build so we never leave Play with an empty entityGroup while
     // pointer-lock errors steal the console. Failures are handled inside.
     void this.bootstrapPlayCombat().then(() => {
@@ -10388,7 +10470,11 @@ export class VoxelEngine {
   setPlayHudMode(mode: "harvest" | "combat") {
     if (mode !== "harvest" && mode !== "combat") return;
     this.playHudMode = mode;
-    if (mode === "combat") this.onInteractMenu?.(null);
+    if (mode === "combat") {
+      this.onInteractMenu?.(null);
+      this.harvestLockId = null;
+      this.harvestHoverId = null;
+    }
     // Keep React HUD + combat snapshot in lockstep (Hold-Q radial / mode chips)
     this.onPlayHudModeChange?.(mode);
     try {
@@ -10914,6 +11000,7 @@ export class VoxelEngine {
     }
     // Player Auto Harvest (HUD toggle → engine, not React-only)
     this.tickPlayerAutoHarvest(dt);
+    this.tickHarvestActor(dt);
     // dungeon spike traps: damage the player standing on a spike cell, on the
     // same 0.5s DoT cadence as lava (mirrors lavaDmgAcc).
     if (this.dungeonActive && this.dungeonSpikes.length && !this.playDead) {
@@ -11176,14 +11263,16 @@ export class VoxelEngine {
       const equip =
         this.heldEquipT > 0 ? this.heldEquipT / EQUIP_DUR : 0; // 1->0
       // rest pose — MC clone tool.container + combat readability
-      const baseRX = MC_FP_VIEW.restRotation.x;
-      const baseRY = MC_FP_VIEW.restRotation.y;
-      const baseRZ = MC_FP_VIEW.restRotation.z;
-      const baseX = MC_FP_VIEW.restPosition.x;
-      const baseY = MC_FP_VIEW.restPosition.y;
-      const baseZ = MC_FP_VIEW.restPosition.z;
-      const swingAmp = MC_FP_VIEW.swingAmp;
-      const bobAmp = MC_FP_VIEW.bobAmp;
+      const pose = this.heldVmActive ? GUN_FP_VIEW : MC_FP_VIEW;
+      const baseRX = pose.restRotation.x;
+      const baseRY = pose.restRotation.y;
+      const baseRZ = pose.restRotation.z;
+      const baseX = pose.restPosition.x;
+      const baseY = pose.restPosition.y;
+      const baseZ = pose.restPosition.z;
+      const swingAmp = this.heldVmActive ? 0.18 : MC_FP_VIEW.swingAmp;
+      const bobAmp = pose.bobAmp;
+      if (this.heldVmMixer) this.heldVmMixer.update(dt);
       if (this.playAttackT > 0) {
         // overhead chop: 0->1 progress drives a quick down-and-up arc (clone sin swing)
         const prog = 1 - this.playAttackT / ATTACK_DUR;
@@ -11264,43 +11353,163 @@ export class VoxelEngine {
      BOATS (Play mode) — rideable rowboat mounts
      ===================================================== */
 
-  /** E: door / cannon / forge / chest / board. Mounted: E fires deck gun.
+  /** E: close UI / open-close / talk / vendor / chest / parry in combat.
    *  Leave dungeon is intentionally NOT here — bound to L (leaveDungeon). */
   private interact() {
     if (this.mode !== "play" || this.playDead) return;
-    if (this.mountedBoat) {
-      if (this.fireNearestCannon(true)) return;
-      this.dismountBoat();
+    if (this.onCloseUi?.()) {
+      this.updatePrompt();
       return;
     }
-    // Prefer dungeon doors so E opens the leaf instead of a chest behind it
+    const resolved = resolveInteractE({
+      uiOpen: false,
+      mounted: !!this.mountedBoat,
+      hasDeckGun: this.cannons.some((c) => c.boat === this.mountedBoat),
+      hudMode: this.playHudMode,
+      candidates: this.collectInteractECandidates(),
+    });
+    this.applyInteractE(resolved.kind);
+  }
+
+  private collectInteractECandidates(): InteractECandidate[] {
+    const out: InteractECandidate[] = [];
     const door = this.nearestDungeonDoor();
     if (door && door.d < 2.8) {
-      this.toggleDungeonDoor(door.entry);
-      return;
+      out.push({
+        kind: door.entry.open ? "close_door" : "open_door",
+        dist: door.d,
+        label: "door",
+      });
+    }
+    const vendor = this.nearestVendorProp();
+    if (vendor) {
+      out.push({
+        kind: "talk_vendor",
+        dist: vendor.d,
+        label: vendor.label,
+      });
+    }
+    const friend = this.nearestFriendly();
+    if (friend) {
+      out.push({
+        kind: "talk_friendly",
+        dist: friend.d,
+        label: friend.label,
+      });
     }
     const cannon = this.nearestCannon();
-    const chest = this.nearestChest();
-    const boat = this.nearestBoat();
+    if (cannon) {
+      out.push({ kind: "fire_cannon", dist: cannon.d, label: "cannon" });
+    }
     const forge = this.nearestForge();
-    if (
-      cannon &&
-      (!forge || cannon.d <= forge.d) &&
-      (!chest || cannon.d <= chest.d) &&
-      (!boat || cannon.d <= boat.d)
-    ) {
-      this.fireCannon(cannon.entry);
-      return;
+    if (forge) {
+      out.push({
+        kind: "open_forge",
+        dist: forge.d,
+        label: "station",
+      });
     }
-    if (forge && (!chest || forge.d <= chest.d) && (!boat || forge.d <= boat.d)) {
-      this.openForge();
-      return;
+    const chest = this.nearestChest();
+    if (chest) {
+      out.push({
+        kind: "open_chest",
+        dist: chest.d,
+        label: chest.entry.dungeon ? "dungeon chest" : "chest",
+      });
     }
-    if (chest && (!boat || chest.d <= boat.d)) {
-      this.openChest(chest.entry);
-      return;
+    const boat = this.nearestBoat();
+    if (boat) out.push({ kind: "board", dist: boat.d, label: "boat" });
+    return out;
+  }
+
+  private applyInteractE(kind: InteractEKind): void {
+    switch (kind) {
+      case "dismount":
+        this.dismountBoat();
+        return;
+      case "fire_cannon":
+        if (this.mountedBoat) {
+          if (this.fireNearestCannon(true)) return;
+          this.dismountBoat();
+          return;
+        }
+        {
+          const cannon = this.nearestCannon();
+          if (cannon) this.fireCannon(cannon.entry);
+        }
+        return;
+      case "open_door":
+      case "close_door": {
+        const door = this.nearestDungeonDoor();
+        if (door && door.d < 2.8) this.toggleDungeonDoor(door.entry);
+        return;
+      }
+      case "talk_vendor": {
+        const v = this.nearestVendorProp();
+        if (v) this.onTalkVendor?.(v.id, v.label);
+        return;
+      }
+      case "talk_friendly": {
+        const f = this.nearestFriendly();
+        if (f) this.onTalkFriendly?.(f.id, f.label);
+        return;
+      }
+      case "open_forge":
+        this.openForge();
+        return;
+      case "open_chest": {
+        const chest = this.nearestChest();
+        if (chest) this.openChest(chest.entry);
+        return;
+      }
+      case "board":
+        this.toggleBoat();
+        return;
+      case "parry":
+        if (!this.mountedBoat) this.tryParry();
+        return;
+      default:
+        return;
     }
-    if (boat) this.toggleBoat();
+  }
+
+  private nearestVendorProp(): {
+    id: string;
+    label: string;
+    d: number;
+  } | null {
+    if (!this.authoredGroup) return null;
+    let best: { id: string; label: string; d: number } | null = null;
+    const origin = this.playPos;
+    this.authoredGroup.traverse((o) => {
+      const key = String(o.userData?.propKey ?? "");
+      if (!key) return;
+      if (kindFromPropModel(key) !== "vendor") return;
+      const wp = new THREE.Vector3();
+      o.getWorldPosition(wp);
+      const d = Math.hypot(wp.x - origin.x, wp.z - origin.z);
+      if (d > 3.2) return;
+      const label = labelForTarget("vendor", key);
+      const id = String(o.userData?.editorId ?? key);
+      if (!best || d < best.d) best = { id, label, d };
+    });
+    return best;
+  }
+
+  private nearestFriendly(): { id: string; label: string; d: number } | null {
+    let best: { id: string; label: string; d: number } | null = null;
+    for (let i = 0; i < this.allies.length; i++) {
+      const a = this.allies[i]!;
+      if (!a.holder?.visible || a.hp <= 0 || a.state === "dead") continue;
+      const d = Math.hypot(
+        a.holder.position.x - this.playPos.x,
+        a.holder.position.z - this.playPos.z,
+      );
+      if (d > 2.8) continue;
+      const id = allyUnitId(i, a.name);
+      if (!best || d < best.d) best = { id, label: a.name || "Ally", d };
+    }
+    return best;
   }
 
   private nearestDungeonDoor(): {
@@ -11858,52 +12067,34 @@ export class VoxelEngine {
     if (this.mode === "play" && !this.playDead) {
       if (this.parachuteOpen) {
         text = "Press P to cut away the parachute";
-      } else if (this.mountedBoat) {
-        const hasDeckGun = this.cannons.some((c) => c.boat === this.mountedBoat);
-        text = hasDeckGun
-          ? "Press E to fire the cannon · C to dismount"
-          : "Press E to dismount";
-      } else if (this.canDeployParachute()) {
-        // falling clear of ground/water with nothing to interact with
+      } else if (this.canDeployParachute() && !this.mountedBoat) {
         text = "Press P to open the parachute";
       } else {
-        // prefer whichever interactable is closer (matches interact())
-        const door = this.nearestDungeonDoor();
-        const chest = this.nearestChest();
-        const boat = this.nearestBoat();
-        const forge = this.nearestForge();
-        const cannon = this.nearestCannon();
-        // Near dungeon entrance → show leave (L), never E
         if (this.dungeonActive && this.dungeon) {
           const spawn = dungeonContent(this.dungeon).spawn;
           const ed = Math.hypot(this.playPos.x - spawn.x, this.playPos.z - spawn.z);
-          if (ed < 4.5) {
-            text = "Press L to leave the dungeon";
-          }
+          if (ed < 4.5) text = "Press L to leave the dungeon";
         }
-        if (!text && door && door.d < 2.8) {
-          text = door.entry.open
-            ? "Press E to close the door"
-            : "Press E to open the door";
-        } else if (
-          !text &&
-          cannon &&
-          (!forge || cannon.d <= forge.d) &&
-          (!chest || cannon.d <= chest.d) &&
-          (!boat || cannon.d <= boat.d)
-        ) {
-          text =
-            cannon.entry.cd > 0
-              ? "Cannon reloading…"
-              : "Press E to fire the cannon";
-        } else if (!text && forge && (!chest || forge.d <= chest.d) && (!boat || forge.d <= boat.d)) {
-          text = "Press E to use the forge";
-        } else if (!text && chest && (!boat || chest.d <= boat.d)) {
-          text = chest.entry.dungeon
-            ? "Press E to open the dungeon chest"
-            : "Press E to open the chest";
-        } else if (!text && boat) {
-          text = "Press E to board the boat";
+        if (!text) {
+          const resolved = resolveInteractE({
+            uiOpen: !!this.onQueryUiOpen?.(),
+            mounted: !!this.mountedBoat,
+            hasDeckGun: this.cannons.some((c) => c.boat === this.mountedBoat),
+            hudMode: this.playHudMode,
+            candidates: this.collectInteractECandidates(),
+          });
+          text = resolved.prompt;
+          if (
+            !text &&
+            this.playHudMode === "harvest" &&
+            this.harvestActor.lock
+          ) {
+            const n = this.harvestActor.lock;
+            text =
+              this.harvestActor.phase === "blocked"
+                ? `Need ${n.requiredTool} for ${n.name}`
+                : `${n.name} · LMB harvest · Tab cycle`;
+          }
         }
       }
     }
@@ -12211,9 +12402,42 @@ export class VoxelEngine {
       const boss = n.behavior === "boss";
       let holder: THREE.Object3D = node;
       let style: AttackStyle = boss ? "magic" : "sword";
+      const modelKey = String(n.model || "").toLowerCase();
+      const isBandit = modelKey.startsWith("bandit_");
+      // Display / brain name: model key drives foeBrains tokens (thug/poacher/…)
+      const brainName = boss
+        ? "Boss"
+        : n.npcId ||
+          (n as { name?: string }).name ||
+          n.model ||
+          "Enemy";
 
-      // Promote static authored mesh → animated combat humanoid
-      if (!this.foeAnim.has(node) && heroDef && heroTmpl && this.entityGroup) {
+      // Bandits Free: keep real SI mesh (no author clips). Wire style; weapon
+      // attached after makeFoe so we don't double-equip. Brains + pathfinding
+      // still run via makeFoe + stepFoeToward.
+      let banditWeapon: string | null = isBandit
+        ? modelKey.includes("poacher")
+          ? "bandit_crossbow"
+          : modelKey.includes("scavenger")
+            ? "bandit_bottle"
+            : "bandit_club"
+        : null;
+      if (isBandit && !this.foeAnim.has(node)) {
+        if (modelKey.includes("poacher")) style = "magic"; // ranged (brain reach)
+        else if (modelKey.includes("scavenger")) style = "unarmed";
+        else style = "sword";
+        this.foeAnim.set(node, {
+          animator: null as unknown as CharacterAnimator,
+          style,
+        });
+        room--;
+      } else if (
+        !this.foeAnim.has(node) &&
+        heroDef &&
+        heroTmpl &&
+        this.entityGroup
+      ) {
+        // Promote static authored mesh → animated combat humanoid (box_hero)
         if (room <= 0 && !boss) {
           node.visible = true; // keep static mesh only
           continue;
@@ -12248,16 +12472,11 @@ export class VoxelEngine {
         }
       }
 
-      const foe = this.makeFoe(
-        holder,
-        true,
-        boss,
-        boss ? "Boss" : n.name || "Enemy",
-      );
+      const foe = this.makeFoe(holder, true, boss, brainName);
       const def = n.customFoeId
         ? defs.find((d) => d.id === n.customFoeId)
         : undefined;
-      let weaponModel: string | null = null;
+      let weaponModel: string | null = banditWeapon;
       if (def) {
         const s = resolveFoeStats(def);
         foe.customId = def.id;
@@ -12275,7 +12494,7 @@ export class VoxelEngine {
         foe.aoeRadius = s.aoeRadius;
         if (s.style !== "auto") foe.style = s.style;
         if (s.loot.length) foe.lootTable = s.loot.map((l) => ({ ...l }));
-        weaponModel = s.weaponModel;
+        weaponModel = s.weaponModel ?? weaponModel;
       }
       this.attachStyleWeapon(holder, foe.style, weaponModel);
       this.foes.push(foe);
@@ -12299,7 +12518,18 @@ export class VoxelEngine {
       );
     const brain = tvsish
       ? tvsFoeBrain(name, { isBoss, stage: 1 })
-      : foeBrainFromLoadout({ name, isBoss, stage: 1 });
+      : foeBrainFromLoadout({
+          name,
+          weapon: /poacher|bandit_crossbow|crossbow/.test(n)
+            ? "bandit_crossbow"
+            : /scavenger|bottle/.test(n)
+              ? "bandit_bottle"
+              : /thug|bandit_club|bandit_thug/.test(n)
+                ? "bandit_club"
+                : undefined,
+          isBoss,
+          stage: 1,
+        });
     const styleMap: Record<string, AttackStyle> = {
       sword: "sword",
       magic: "magic",
@@ -14102,13 +14332,14 @@ export class VoxelEngine {
       this.spawnHitFx(p.x, p.y, p.z, res.broken ? 0.55 : 0.28);
       if (opts.playPlayerAnim) this.beginHarvestIk(res.anim.ik);
     }
-    if (res.broken && res.anim?.chunks && res.anim.chunks.count > 0) {
+    if (res.anim?.chunks && res.anim.chunks.count > 0) {
       const p = res.anim.ik?.target ?? {
         x: this.playPos.x,
         y: this.playPos.y + 1,
         z: this.playPos.z - 1,
       };
-      this.spawnHarvestDebris(p, res.anim.chunks);
+      const def = res.defId ? getHarvestDef(res.defId) : undefined;
+      this.spawnHarvestDebris(p, res.anim.chunks, def?.kind);
     }
     if (
       opts.playPlayerAnim &&
@@ -14165,6 +14396,117 @@ export class VoxelEngine {
     }
   }
 
+  /**
+   * Harvest HUD actor: default soft-lock, hover, Kenney cursor, lock ring.
+   * Does not replace HarvestWorld — only the player session on top of it.
+   */
+  private tickHarvestActor(dt: number): void {
+    if (this.mode !== "play" || this.playDead) {
+      this.harvestActor = emptyHarvestActor();
+      this.applyHarvestCursor("default");
+      this.syncHarvestLockRing();
+      return;
+    }
+    this.harvestHoverId = this.pickHarvestHoverId();
+    const held = this.heldToolItemId ?? this.heldKey ?? "hand";
+    const actor = tickPlayerHarvest({
+      hudHarvest: this.playHudMode === "harvest",
+      autoHarvest: this.playerAutoHarvest,
+      origin: { x: this.playPos.x, z: this.playPos.z },
+      yaw: this.playYaw,
+      heldToolId: String(held),
+      nodes: this.harvestWorld.alive(),
+      hoverId: this.harvestHoverId,
+      lockId: this.harvestLockId,
+      defaultSoftLock: true,
+      dt,
+      swingCd: this.autoHarvestCd,
+    });
+    if (actor.lock) this.harvestLockId = actor.lock.instanceId;
+    else if (this.playHudMode !== "harvest") this.harvestLockId = null;
+    this.harvestActor = actor;
+    const interactCursor = this.bestInteractCursor();
+    this.harvestCursor = interactCursor ?? actor.cursor;
+    this.applyHarvestCursor(this.harvestCursor);
+    this.syncHarvestLockRing();
+  }
+
+  private pickHarvestHoverId(): string | null {
+    if (this.playHudMode !== "harvest") return null;
+    const origin = this.playPos;
+    const fx = -Math.sin(this.playYaw);
+    const fz = -Math.cos(this.playYaw);
+    let best: { id: string; s: number } | null = null;
+    for (const n of this.harvestWorld.alive()) {
+      const dx = n.pos.x - origin.x;
+      const dz = n.pos.z - origin.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > HARVEST_SOFT_LOCK_RANGE) continue;
+      const facing = dist > 1e-3 ? (dx * fx + dz * fz) / dist : 1;
+      if (facing < 0.25 && dist > 2.2) continue;
+      const s = facing * 2 + Math.max(0, 1 - dist / HARVEST_SOFT_LOCK_RANGE);
+      if (!best || s > best.s) best = { id: n.instanceId, s };
+    }
+    return best?.id ?? null;
+  }
+
+  private bestInteractCursor(): HarvestCursorIntent | null {
+    const pick = pickInteractECandidate(this.collectInteractECandidates());
+    if (!pick || pick.dist > 3.2) return null;
+    if (pick.kind === "open_door" || pick.kind === "close_door") return "door";
+    if (pick.kind === "talk_vendor") return "vendor";
+    if (pick.kind === "talk_friendly") return "talk";
+    if (
+      pick.kind === "open_chest" ||
+      pick.kind === "open_forge" ||
+      pick.kind === "board" ||
+      pick.kind === "fire_cannon" ||
+      pick.kind === "dismount"
+    ) {
+      return "interact";
+    }
+    return null;
+  }
+
+  private applyHarvestCursor(intent: HarvestCursorIntent): void {
+    if (!this.canvas) return;
+    const next = kenneyCursorCss(intent);
+    if (this.canvas.style.cursor !== next) this.canvas.style.cursor = next;
+  }
+
+  private syncHarvestLockRing(): void {
+    const lock = this.playHudMode === "harvest" ? this.harvestActor.lock : null;
+    if (!lock) {
+      if (this.harvestLockRing) this.harvestLockRing.visible = false;
+      return;
+    }
+    if (!this.harvestLockRing) {
+      const geo = new THREE.RingGeometry(0.42, 0.58, 28);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x7dff9a,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = "harvestLockRing";
+      mesh.renderOrder = 4;
+      this.harvestLockRing = mesh;
+      this.scene.add(mesh);
+    }
+    const ring = this.harvestLockRing;
+    ring.visible = true;
+    ring.position.set(lock.pos.x, lock.pos.y + 0.06, lock.pos.z);
+    const denied = this.harvestActor.cursor === "denied";
+    (ring.material as THREE.MeshBasicMaterial).color.setHex(
+      denied ? 0xff5a5a : 0x7dff9a,
+    );
+    const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.06;
+    ring.scale.setScalar(pulse);
+  }
+
   /** Ally with auto_harvest order: walk to node and swing. Loot → player bag. */
   private runAllyAutoHarvest(a: Ally, order: UnitOrder, dt: number): void {
     const ax = a.holder.position.x;
@@ -14189,65 +14531,49 @@ export class VoxelEngine {
         z: node.pos.z,
       };
     }
-    if (!node) {
-      // Nothing left — regroup on player
-      if (
-        Math.hypot(this.playPos.x - ax, this.playPos.z - az) > a.followDist
-      ) {
-        a.state = "chase";
-        a.animator?.setBase(
-          a.style === "sword" ? ["SwordRun", "Run"] : ["Run"],
-        );
-        this.stepAllyToward(a, this.playPos.x, this.playPos.z, dt);
-      } else {
-        a.state = "idle";
-        a.animator?.setBase("Idle");
-      }
+    const playerDist = Math.hypot(this.playPos.x - ax, this.playPos.z - az);
+    const intent = tickAllyHarvest({
+      origin: { x: ax, z: az },
+      target: node,
+      filter: order.filter,
+      attackCd: a.attackCd,
+      followPlayer: true,
+      playerDist,
+      followDist: a.followDist,
+    });
+    if (intent.faceYaw != null) a.holder.rotation.y = intent.faceYaw;
+    if (intent.phase === "regroup") {
+      a.state = "chase";
+      a.animator?.setBase(intent.clips);
+      this.stepAllyToward(a, this.playPos.x, this.playPos.z, dt);
       return;
     }
-    const dist = Math.hypot(node.pos.x - ax, node.pos.z - az);
-    a.holder.rotation.y =
-      -Math.atan2(node.pos.z - az, node.pos.x - ax) + Math.PI / 2;
-    if (dist > 2.4) {
+    if (intent.phase === "idle") {
+      a.state = "idle";
+      a.animator?.setBase(intent.clips);
+      return;
+    }
+    if (intent.walkTo) {
       a.state = "chase";
-      a.animator?.setBase(
-        a.style === "sword" ? ["SwordRun", "Run"] : ["Run"],
-      );
-      this.stepAllyToward(a, node.pos.x, node.pos.z, dt);
+      a.animator?.setBase(intent.clips);
+      this.stepAllyToward(a, intent.walkTo.x, intent.walkTo.z, dt);
       return;
     }
     a.state = "idle";
-    if (a.attackCd > 0) {
-      a.animator?.setBase("Idle");
+    if (!intent.swing) {
+      a.animator?.setBase(intent.clips);
       return;
     }
     a.attackCd = 0.72;
-    a.animator?.playOnce(["SwordAttack", "GreatSword", "Punch"], {
+    a.animator?.playOnce(intent.clips, {
       fit: 0.42,
       fade: 0.08,
     });
-    // Multi-tool-ish: pick for stone, axe for wood filters, else hand/axe
-    const filt = (order.filter ?? "").toLowerCase();
-    let toolId = "iron_axe";
-    if (
-      filt.includes("ore") ||
-      filt.includes("stone") ||
-      filt.includes("rock") ||
-      filt.includes("mine")
-    ) {
-      toolId = "iron_pickaxe";
-    } else if (
-      filt.includes("herb") ||
-      filt.includes("scrap") ||
-      filt.includes("bush")
-    ) {
-      toolId = "hand";
-    }
     this.tryHarvestToward(
       { x: ax, y: a.holder.position.y + 1.2, z: az },
-      node.pos,
-      toolId,
-      { playPlayerAnim: false, toolModel: toolId },
+      node!.pos,
+      intent.toolId,
+      { playPlayerAnim: false, toolModel: intent.toolId },
     );
   }
 
@@ -14333,53 +14659,66 @@ export class VoxelEngine {
     };
   }
 
-  /** Ensure InstancedMesh for debris exists (shared box geo, vertex colors). */
+  /** Ensure InstancedMesh lanes for rock boxes + foliage flakes. */
   private ensureDebrisMesh(palette: number[]): void {
-    if (this.debrisMesh && this.debrisColors.length === palette.length) return;
-    if (this.debrisMesh) {
-      this.scene.remove(this.debrisMesh);
-      this.debrisMesh.geometry.dispose();
-      (this.debrisMesh.material as THREE.Material).dispose();
-      this.debrisMesh = null;
+    if (this.debrisMesh && this.debrisMeshFoliage) {
+      this.debrisColors = palette.slice();
+      return;
     }
     this.debrisColors = palette.slice();
-    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
-    // Per-instance color via InstancedBufferAttribute
-    const colors = new Float32Array(this.debrisPool.max * 3);
-    for (let i = 0; i < this.debrisPool.max; i++) {
-      const c = new THREE.Color(palette[i % palette.length]!);
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
-    }
-    geo.setAttribute("color", new THREE.InstancedBufferAttribute(colors, 3));
-    this.debrisMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.85,
-      metalness: 0.05,
-      flatShading: true,
-    });
-    const mesh = new THREE.InstancedMesh(geo, this.debrisMat, this.debrisPool.max);
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.frustumCulled = false;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.count = 0;
-    mesh.userData.harvestLayer = DebrisPool.layer();
-    this.debrisMesh = mesh;
-    this.scene.add(mesh);
+    const makeLane = (
+      existing: THREE.InstancedMesh | null,
+      geo: THREE.BufferGeometry,
+    ): THREE.InstancedMesh => {
+      if (existing) {
+        this.scene.remove(existing);
+        existing.geometry.dispose();
+        (existing.material as THREE.Material).dispose();
+      }
+      const colors = new Float32Array(this.debrisPool.max * 3);
+      for (let i = 0; i < this.debrisPool.max; i++) {
+        const c = new THREE.Color(palette[i % palette.length]!);
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      geo.setAttribute("color", new THREE.InstancedBufferAttribute(colors, 3));
+      this.debrisMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.85,
+        metalness: 0.05,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.InstancedMesh(geo, this.debrisMat, this.debrisPool.max);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.count = 0;
+      mesh.userData.harvestLayer = DebrisPool.layer();
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.debrisMesh = makeLane(this.debrisMesh, new THREE.BoxGeometry(0.16, 0.16, 0.16));
+    this.debrisMeshFoliage = makeLane(
+      this.debrisMeshFoliage,
+      new THREE.BoxGeometry(0.2, 0.035, 0.11),
+    );
   }
 
   private spawnHarvestDebris(
     origin: { x: number; y: number; z: number },
     spec: NonNullable<HarvestAnimIntent["chunks"]>,
+    harvestKind?: string,
   ): void {
     const palette = debrisPaletteForFx(spec.fx);
     this.ensureDebrisMesh(palette);
-    // Dust/spark/bone = rock/earth break → small stylized rock chunks
-    // (70_stylized_rocks Object_* + stylised_rocks Plain_Rock*)
-    const isRockBreak =
-      spec.fx === "dust" || spec.fx === "spark" || spec.fx === "bone";
+    const kind =
+      harvestKind === "crop"
+        ? "farm"
+        : debrisKindForFx(spec.fx);
+    const isRockBreak = kind === "rock";
     const rockDebris = isRockBreak
       ? {
           scaleMin: 0.1,
@@ -14391,11 +14730,12 @@ export class VoxelEngine {
       origin,
       spec: {
         ...spec,
-        // Slightly more pieces when mining rock, still smaller scale
-        count: isRockBreak ? Math.max(spec.count, 8) : spec.count,
+        count: isRockBreak ? Math.max(spec.count, 6) : spec.count,
+        instanced: true,
       },
       paletteSize: palette.length,
       rockDebris,
+      kind,
     });
     // Re-tint instances by colorIndex
     if (this.debrisMesh) {
@@ -14415,23 +14755,29 @@ export class VoxelEngine {
     this.syncDebrisMesh();
   }
 
-  /** Push debris sim → InstancedMesh matrices. */
+  /** Push debris sim → InstancedMesh matrices (rock boxes vs foliage flakes). */
   private syncDebrisMesh(): void {
-    if (!this.debrisMesh) return;
-    let visible = 0;
     const dummy = this.debrisDummy;
-    for (let i = 0; i < this.debrisPool.max; i++) {
-      const c = this.debrisPool.chunks[i]!;
-      if (!c.active) continue;
-      dummy.position.set(c.x, c.y, c.z);
-      dummy.rotation.set(c.rx, c.ry, c.rz);
-      dummy.scale.setScalar(c.scale);
-      dummy.updateMatrix();
-      this.debrisMesh.setMatrixAt(visible, dummy.matrix);
-      visible++;
-    }
-    this.debrisMesh.count = visible;
-    this.debrisMesh.instanceMatrix.needsUpdate = true;
+    const write = (mesh: THREE.InstancedMesh | null, rockLane: boolean) => {
+      if (!mesh) return;
+      let visible = 0;
+      for (let i = 0; i < this.debrisPool.max; i++) {
+        const c = this.debrisPool.chunks[i]!;
+        if (!c.active) continue;
+        const isRock = (c.kind ?? "rock") === "rock";
+        if (isRock !== rockLane) continue;
+        dummy.position.set(c.x, c.y, c.z);
+        dummy.rotation.set(c.rx, c.ry, c.rz);
+        dummy.scale.setScalar(c.scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(visible, dummy.matrix);
+        visible++;
+      }
+      mesh.count = visible;
+      mesh.instanceMatrix.needsUpdate = true;
+    };
+    write(this.debrisMesh, true);
+    write(this.debrisMeshFoliage, false);
   }
 
   /**
@@ -14439,25 +14785,38 @@ export class VoxelEngine {
    * Must run **after** CharacterAnimator/mixer update so it wins the frame.
    */
   private updateHarvestIk(dt: number): void {
-    if (!this.harvestIk || !this.playerAvatar) {
-      this.harvestIk = this.harvestIk && this.harvestIk.elapsed < 99
-        ? this.harvestIk
-        : null;
-      if (!this.harvestIk) return;
+    if (!this.playerAvatar) return;
+    let w = 0;
+    let target = this.harvestIk?.target ?? null;
+    let poleSign: 1 | -1 = this.harvestIk?.poleSign ?? 1;
+    if (this.harvestIk) {
+      const ik = this.harvestIk;
+      ik.elapsed += dt;
+      w = ikWeightEnvelope(
+        ik.elapsed,
+        ik.blendIn,
+        ik.hold,
+        ik.blendOut,
+        ik.peak,
+      );
+      if (w <= 0.001) {
+        this.harvestIk = null;
+        w = 0;
+      }
     }
-    const ik = this.harvestIk;
-    ik.elapsed += dt;
-    const w = ikWeightEnvelope(
-      ik.elapsed,
-      ik.blendIn,
-      ik.hold,
-      ik.blendOut,
-      ik.peak,
-    );
-    if (w <= 0.001) {
-      this.harvestIk = null;
-      return;
+    // Default harvest soft-lock: keep the held tool aimed at the node.
+    if (
+      w < 0.05 &&
+      this.playHudMode === "harvest" &&
+      this.harvestActor.lock &&
+      this.harvestActor.ikWeight > 0.05
+    ) {
+      const p = this.harvestActor.lock.strikePoint;
+      target = new THREE.Vector3(p.x, p.y, p.z);
+      w = this.harvestActor.ikWeight;
+      poleSign = 1;
     }
+    if (!target || w <= 0.001) return;
     const root = this.playerAvatar;
     const upper = findNamedBone(root, ARM_BONE_CANDIDATES.upper) as THREE.Object3D | null;
     const mid = findNamedBone(root, ARM_BONE_CANDIDATES.mid) as THREE.Object3D | null;
@@ -14480,7 +14839,7 @@ export class VoxelEngine {
     );
     const pole = rootW
       .clone()
-      .add(right.multiplyScalar(0.45 * ik.poleSign))
+      .add(right.multiplyScalar(0.45 * poleSign))
       .add(new THREE.Vector3(0, -0.15, 0));
 
     const solved = solveTwoBone({
@@ -14490,7 +14849,7 @@ export class VoxelEngine {
       lenA,
       lenB,
       pole: { x: pole.x, y: pole.y, z: pole.z },
-      target: { x: ik.target.x, y: ik.target.y, z: ik.target.z },
+      target: { x: target.x, y: target.y, z: target.z },
     });
 
     // Convert world bone directions into parent-local rotations (Mixamo +Y).
@@ -14499,7 +14858,7 @@ export class VoxelEngine {
 
     // First-person: nudge held tool slightly toward target for readability
     if (this.camView === "first" && this.heldHolder && w > 0.2) {
-      const aim = ik.target.clone().sub(this.playPos);
+      const aim = target.clone().sub(this.playPos);
       aim.y -= 1.2;
       const yawOff = Math.atan2(aim.x, -aim.z) - this.playYaw;
       this.heldHolder.rotation.z = THREE.MathUtils.lerp(
@@ -16783,6 +17142,9 @@ export class VoxelEngine {
       sheathed: this.weaponsSheathed,
       hudMode: this.playHudMode,
       allyFocus: this.allyFocusIdx,
+      harvestPhase: this.harvestActor.phase,
+      harvestLockName: this.harvestActor.lock?.name ?? null,
+      harvestCursor: this.harvestCursor,
       attacking: this.playAttackT > 0,
       hurt: this.playHurtT > 0,
       dead: this.playDead,
@@ -17097,6 +17459,12 @@ export class VoxelEngine {
       (this.lockMarker.material as THREE.Material).dispose();
       this.lockMarker = null;
     }
+    if (this.harvestLockRing) {
+      this.scene.remove(this.harvestLockRing);
+      this.harvestLockRing.geometry.dispose();
+      (this.harvestLockRing.material as THREE.Material).dispose();
+      this.harvestLockRing = null;
+    }
     this.clearReachMarkers();
     this.clearProjectiles();
     this.clearCoopProjectiles();
@@ -17134,6 +17502,8 @@ export class VoxelEngine {
     this.armDisposables = [];
     this.heldArm = null;
     this.heldToolHolder = null;
+    this.heldVmMixer = null;
+    this.heldVmActive = false;
     this.clearTraps();
     this.trapGeo?.dispose();
     this.trapGeo = null;

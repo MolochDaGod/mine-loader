@@ -152,6 +152,13 @@ export const CLIP_ALIASES: Record<string, string[]> = {
     "longbow_shoot",
     "Bow_Attack",
   ],
+  Axe: ["Axe", "Chop", "Harvest", "SwordAttack", "GreatSword", "Attack"],
+  Chop: ["Chop", "Axe", "SwordAttack", "Attack"],
+  Pickaxe: ["Pickaxe", "Mine", "Harvest", "SwordAttack", "Attack"],
+  Mine: ["Mine", "Pickaxe", "Harvest", "Attack"],
+  Hoe: ["Hoe", "Harvest", "Gather", "Axe", "Attack"],
+  Harvest: ["Harvest", "Hoe", "Gather", "Axe", "Chop", "Attack"],
+  Gather: ["Gather", "Harvest", "Hoe", "Pickup", "Attack"],
 };
 
 /** Mixamo + Bip001 + generic bone aliases for retarget / attach. */

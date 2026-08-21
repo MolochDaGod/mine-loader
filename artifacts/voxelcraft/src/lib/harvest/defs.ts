@@ -93,6 +93,9 @@ export interface HarvestDef {
   timeRestriction?: { start: number; end: number };
   /** When true, node never despawns (fishing spot) — only cooldown */
   persistent?: boolean;
+  /** After a full break, spawn this leftover node (harvested rock / stump). */
+  remainderSlug?: string;
+  remainderScale?: number;
 }
 
 function def(
@@ -144,7 +147,7 @@ export const HARVEST_DEFS: HarvestDef[] = [
     collider: TREE_COLLIDER,
     anim: {
       /** Explorer / Danger Room weapon skill swing aliases (CharacterAnimator) */
-      playerSwing: ["Axe", "Attack", "SwordAttack", "GreatSword"],
+      playerSwing: ["Axe", "Chop", "Harvest", "Attack", "SwordAttack", "GreatSword"],
       idle: ["Idle", "Sway"],
       hit: ["Hit"],
       destroy: ["Fall", "Death"],
@@ -481,12 +484,14 @@ export const HARVEST_DEFS: HarvestDef[] = [
       offset: { x: 0, y: 0.45, z: 0 },
     },
     anim: {
-      playerSwing: ["Pickaxe", "Attack"],
+      playerSwing: ["Pickaxe", "Mine", "Harvest", "Attack"],
       hit: ["Hit"],
       destroy: ["Break"],
       chunkCount: 5,
       breakFx: "dust",
     },
+    remainderSlug: "harvested_rock",
+    remainderScale: 0.42,
   }),
   def("mossy_rock_chunk", {
     name: "Mossy Rock",
@@ -512,11 +517,66 @@ export const HARVEST_DEFS: HarvestDef[] = [
       offset: { x: 0, y: 0.5, z: 0 },
     },
     anim: {
-      playerSwing: ["Pickaxe", "Attack"],
+      playerSwing: ["Pickaxe", "Mine", "Harvest", "Attack"],
       hit: ["Hit"],
       destroy: ["Break"],
       chunkCount: 5,
       breakFx: "dust",
+    },
+    remainderSlug: "harvested_rock",
+    remainderScale: 0.4,
+  }),
+  def("harvested_rock", {
+    name: "Harvested Rock",
+    description: "Leftover core after a chunk break — smaller pick target, more stone chips.",
+    kind: "ore",
+    modelKey: "kenney_cliff_rock",
+    requiredTool: "pickaxe",
+    profession: "mining",
+    skillLevel: 1,
+    maxHealth: 22,
+    respawnSec: 90,
+    experience: 3,
+    drops: [
+      { itemId: "stone", name: "Stone", emoji: "🪨", minQty: 1, maxQty: 3, chance: 1 },
+    ],
+    zones: ["beach", "island", "plains", "mountains", "home", "sector", "event"],
+    collider: {
+      ...ORE_COLLIDER,
+      halfExtents: { x: 0.32, y: 0.22, z: 0.32 },
+      offset: { x: 0, y: 0.2, z: 0 },
+    },
+    anim: {
+      playerSwing: ["Pickaxe", "Mine", "Harvest", "Attack"],
+      destroy: ["Break"],
+      chunkCount: 4,
+      breakFx: "dust",
+    },
+  }),
+  def("wheat_crop", {
+    name: "Wheat",
+    description: "Farming pack crop — hoe/harvest swing, grain debris on chop.",
+    kind: "crop",
+    modelKey: "kenney_flower",
+    requiredTool: "hoe",
+    profession: "farming",
+    skillLevel: 1,
+    maxHealth: 16,
+    respawnSec: 75,
+    regrowStages: [0.35, 0.7, 1],
+    experience: 5,
+    drops: [
+      { itemId: "wheat", name: "Wheat", emoji: "🌾", minQty: 1, maxQty: 4, chance: 1 },
+      { itemId: "fiber", name: "Straw", emoji: "🌿", minQty: 0, maxQty: 2, chance: 0.4 },
+    ],
+    zones: ["plains", "home", "farm", "sector"],
+    collider: HERB_COLLIDER,
+    anim: {
+      playerSwing: ["Hoe", "Harvest", "Gather", "Attack"],
+      idle: ["Sway"],
+      destroy: ["Picked", "Break"],
+      chunkCount: 5,
+      breakFx: "leaf",
     },
   }),
   def("woods_boulder", {
@@ -697,11 +757,13 @@ export const HARVEST_DEFS: HarvestDef[] = [
     zones: ["plains", "mountains", "beach"],
     collider: { ...ORE_COLLIDER, halfExtents: { x: 0.45, y: 0.35, z: 0.45 } },
     anim: {
-      playerSwing: ["Pickaxe", "Attack"],
+      playerSwing: ["Pickaxe", "Mine", "Harvest", "Attack"],
       destroy: ["Break"],
       chunkCount: 4,
       breakFx: "dust",
     },
+    remainderSlug: "harvested_rock",
+    remainderScale: 0.38,
   }),
   def("herb_moonpetal", {
     name: "Moonpetal Flower",
@@ -743,7 +805,7 @@ export const HARVEST_DEFS: HarvestDef[] = [
     zones: ["forest", "plains"],
     collider: HERB_COLLIDER,
     anim: {
-      playerSwing: ["Gather"],
+      playerSwing: ["Gather", "Harvest", "Hoe"],
       destroy: ["Picked"],
       chunkCount: 3,
       breakFx: "leaf",

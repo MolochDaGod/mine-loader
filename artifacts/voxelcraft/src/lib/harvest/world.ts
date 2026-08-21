@@ -418,6 +418,16 @@ export class HarvestWorld {
       const g = grantProfessionXp(opts.professions, def.profession, professionXp);
       professions = g.bag;
       levelsGained = g.levelsGained;
+      if (def.remainderSlug && def.remainderSlug !== def.slug) {
+        const rem = getHarvestDef(def.remainderSlug);
+        if (rem) {
+          this.spawnFromDef(rem, inst.pos, {
+            yaw: inst.yaw,
+            scale: def.remainderScale ?? 0.42,
+            worldSeed: inst.worldSeed,
+          });
+        }
+      }
     }
 
     const anim = intentForHit(def, hit, {

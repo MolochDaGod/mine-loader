@@ -43,6 +43,8 @@ export interface DebrisChunk {
   friction: number;
   /** Color index for multi-material pools (0..n) */
   colorIndex: number;
+  /** Instanced pool lane: rock chips vs foliage/farm flakes. */
+  kind: "rock" | "foliage" | "farm";
   /**
    * Stylized rock multipack isolation for dig/mine visuals.
    * packKey: "70_stylized_rocks" | "stylised_rocks"
@@ -75,6 +77,7 @@ export interface DebrisSpawnOpts {
       meshName: string;
     };
   };
+  kind?: DebrisChunk["kind"];
 }
 
 const MAX_DEFAULT = 256;
@@ -125,6 +128,7 @@ export class DebrisPool {
       bounce: 0.28,
       friction: 0.72,
       colorIndex: 0,
+      kind: "rock",
       packKey: undefined,
       meshName: undefined,
     };
@@ -178,6 +182,7 @@ export class DebrisPool {
       slot.bounce = 0.22 + rand() * 0.18;
       slot.friction = 0.65 + rand() * 0.2;
       slot.colorIndex = (rand() * palette) | 0;
+      slot.kind = opts.kind ?? debrisKindForFx(opts.spec.fx);
       if (rock?.pickMesh) {
         const m = rock.pickMesh(i, rand);
         slot.packKey = m.packKey;
@@ -286,6 +291,14 @@ export class DebrisPool {
   clear(): void {
     for (const c of this.chunks) c.active = false;
   }
+}
+
+export function debrisKindForFx(
+  fx: ChunkBurstSpec["fx"],
+): DebrisChunk["kind"] {
+  if (fx === "leaf") return "foliage";
+  if (fx === "splash") return "farm";
+  return "rock";
 }
 
 /** Map break FX to debris palette (hex). */

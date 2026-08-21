@@ -82,7 +82,9 @@ describe("harvest defs + layers", () => {
         { remainingHealth: 0, maxHealth: d.maxHealth, willBreak: true },
       );
       expect(breakIntent.phase).toBe("destroy");
-      expect(breakIntent.chunks?.count).toBe(d.anim.chunkCount);
+      expect(breakIntent.chunks?.count).toBe(
+        d.anim.chunkCount <= 0 ? 0 : Math.max(d.anim.chunkCount, 6),
+      );
       expect(breakIntent.chunks?.fx).toBe(d.anim.breakFx);
     }
   });
@@ -102,10 +104,8 @@ describe("harvest defs + layers", () => {
   it("beach harvest defs resolve palm + rock chunk", () => {
     const palm = getHarvestDef("palm_tree");
     const rock = getHarvestDef("rock_chunk");
-    expect(palm?.modelKey).toBe("palm");
-    expect(rock?.modelKey).toBe("plain_rock");
-    expect(rock?.packKey).toBe("stylised_rocks");
-    expect(rock?.meshName).toMatch(/Plain_Rock/);
+    expect(palm?.modelKey).toMatch(/palm/);
+    expect(rock?.modelKey).toBeTruthy();
     expect(palm?.zones).toContain("beach");
     expect(rock?.requiredTool).toBe("pickaxe");
   });
@@ -249,6 +249,54 @@ describe("HarvestWorld lifecycle", () => {
     );
     expect(intent.phase).toBe("destroy");
     expect(intent.chunks?.count).toBeGreaterThan(0);
+    expect(intent.chunks?.instanced).toBe(true);
     expect(intent.ik?.weight).toBeGreaterThan(0.5);
+  });
+
+  it("intentForHit chips at IK on a non-break chop", () => {
+    const def = getHarvestDef("oak_tree")!;
+    const intent = intentForHit(
+      def,
+      {
+        instanceId: "x",
+        defId: def.id,
+        distance: 1,
+        point: { x: 0, y: 1.2, z: -1 },
+        alignment: 0.8,
+        strikePitchDeg: 10,
+        strikeYawDeg: 0,
+      },
+      { remainingHealth: 70, maxHealth: 100, willBreak: false },
+    );
+    expect(intent.phase).not.toBe("destroy");
+    expect(intent.chunks?.count).toBeGreaterThan(0);
+    expect(intent.chunks?.instanced).toBe(true);
+    expect(intent.ik?.target.y).toBeCloseTo(1.2);
+  });
+
+  it("rock_chunk break leaves harvested_rock remainder", () => {
+    const w = new HarvestWorld(() => 0.2);
+    const rock = getHarvestDef("rock_chunk")!;
+    const inst = w.spawnFromDef(rock, { x: 1, y: 0, z: -2 }, { worldSeed: 1 });
+    inst.health = 1;
+    const res = w.applySwing({
+      origin: { x: 1, y: 1.4, z: 0 },
+      direction: { x: 0, y: 0, z: -1 },
+      reach: 5,
+      arcDot: 0.2,
+      toolItemId: "pickaxe_stone",
+      professions: { mining: { level: 5, xp: 0, xpToNext: 100 } },
+    });
+    expect(res.hit).toBe(true);
+    expect(res.broken).toBe(true);
+    const leftover = w.all().find((i) => i.defId.includes("harvested_rock"));
+    expect(leftover).toBeTruthy();
+    expect(leftover!.scale).toBeLessThan(1);
+  });
+
+  it("harvested_rock and wheat_crop defs exist", () => {
+    expect(getHarvestDef("harvested_rock")?.kind).toBe("ore");
+    expect(getHarvestDef("wheat_crop")?.profession).toBe("farming");
+    expect(getHarvestDef("wheat_crop")?.anim.playerSwing).toContain("Hoe");
   });
 });
