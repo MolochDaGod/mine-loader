@@ -172,6 +172,8 @@ export function kindFromPropModel(model: string): InteractTargetKind {
     cannon: "cannon",
     wood_shop: "vendor",
     shallowstead_pirate_tavern: "vendor",
+    taberna_inn: "vendor",
+    village_inn: "vendor",
     water_taiga_village: "building",
     taiga_house: "building",
     survival_house: "building",

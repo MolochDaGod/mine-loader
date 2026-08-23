@@ -4,6 +4,8 @@ import { useGame } from "@/hooks/useGame";
 import { VoxelCanvas, type VoxelCanvasHandle } from "@/components/VoxelCanvas";
 import {
   pickActiveCharacter,
+  ensureVoxelExplorerHero,
+  isPlayCharacterUuid,
   type FleetCharacter,
 } from "@/lib/fleetCharacters";
 import { guestExplorerCharacter } from "@/lib/playerAvatarResolve";
@@ -67,6 +69,7 @@ import {
 /** DRC parity: Hold-Q combat↔harvest radial + dual HUD (same as Danger Room) */
 import { ModeRadial, type RadialMode } from "@/components/play/ModeRadial";
 import { PlayModeHud } from "@/components/play/PlayModeHud";
+import { VendorTalkOverlay } from "@/components/play/VendorTalkOverlay";
 
 type Tab = "world" | "chat" | "inventory" | "quests";
 
@@ -161,6 +164,7 @@ export default function Game() {
     takeContainerLoot,
     currentWorld,
     fleetCharacters,
+    selectFleetCharacter,
   } = useGame();
   const [, navigate] = useLocation();
   const canvasRef = useRef<VoxelCanvasHandle>(null);
@@ -242,6 +246,14 @@ export default function Game() {
   }>({ open: false, hover: null });
   // Contextual play-mode hint pushed from the engine (e.g. "Press E to board").
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [talkNpc, setTalkNpc] = useState<{ id: string; label: string } | null>(
+    null,
+  );
+  const [fleetClock, setFleetClock] = useState<{
+    shortForm: string;
+    dayName: string;
+    bellName: string;
+  } | null>(null);
   const lastHealthRef = useRef<number>(player.health);
   // mirror the engine's live bolt count back into the inventory so the crossbow
   // draws from real ammo (consumed per shot, restocked by recovering bolts).
@@ -803,6 +815,44 @@ export default function Game() {
     eng.setFleetPlayer(activePlayCharacter);
   }, [loading, activePlayCharacter, mode]);
 
+  useEffect(() => {
+    if (!account?.sessionToken || account.guest) return;
+    if (isPlayCharacterUuid(account.characterId ?? null)) return;
+    let cancelled = false;
+    void ensureVoxelExplorerHero({ name: account.username || player.name }).then(
+      (ch) => {
+        if (cancelled || !ch || !isPlayCharacterUuid(ch.id)) return;
+        selectFleetCharacter(ch.id);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [account?.sessionToken, account?.guest, account?.characterId, account?.username, player.name, selectFleetCharacter]);
+
+  useEffect(() => {
+    let alive = true;
+    const pull = () => {
+      void fetch("/api/time")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (!alive || !j?.dayName) return;
+          setFleetClock({
+            shortForm: String(j.shortForm ?? ""),
+            dayName: String(j.dayName),
+            bellName: String(j.bellName ?? ""),
+          });
+        })
+        .catch(() => {});
+    };
+    pull();
+    const id = window.setInterval(pull, 20_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
   return (
     <div className="relative h-screen w-full overflow-hidden bg-black">
       <VoxelCanvas
@@ -907,6 +957,7 @@ export default function Game() {
           if (m !== "editor") setSelected(null);
           if (m !== "play") setCombat(null);
           if (m !== "play") setPrompt(null);
+          if (m !== "play") setTalkNpc(null);
         }}
         onCombat={onCombat}
         onPrompt={setPrompt}
@@ -918,6 +969,22 @@ export default function Game() {
           setBenchFromForge(true);
           setBenchOpen(true);
         }}
+        onTalkVendor={(id, label) => setTalkNpc({ id, label })}
+        onTalkFriendly={(id, label) => setTalkNpc({ id, label })}
+        onCloseUi={() => {
+          if (talkNpc) {
+            setTalkNpc(null);
+            return true;
+          }
+          return false;
+        }}
+        onQueryUiOpen={() =>
+          !!talkNpc ||
+          benchOpen ||
+          !!container ||
+          helpOpen ||
+          settingsOpen
+        }
         onFoeKilled={(kill) =>
           fireMissionEvent({
             type: "kill",
@@ -1001,7 +1068,11 @@ export default function Game() {
           </div>
           <div className="hidden items-center gap-1.5 rounded-lg border border-card-border bg-card/80 px-3 py-1.5 font-mono text-xs backdrop-blur sm:flex">
             <span>{todClock(world.tod)}</span>
-            <span className="text-muted-foreground">Day {world.dayCount}</span>
+            <span className="text-muted-foreground">
+              {fleetClock
+                ? `${fleetClock.dayName} · ${fleetClock.bellName}`
+                : `Day ${world.dayCount}`}
+            </span>
           </div>
           <button
             onClick={() => setBenchOpen(true)}
@@ -1188,10 +1259,16 @@ export default function Game() {
             {inputLabel(keybindings.jump)} jump/swim ·{" "}
             {inputLabel(keybindings.interact)} interact
           </div>
-          {prompt && (
+          {prompt && !talkNpc && (
             <div className="pointer-events-none absolute left-1/2 top-[58%] z-20 -translate-x-1/2 rounded-md border border-primary/40 bg-card/90 px-3 py-1.5 font-mono text-xs font-bold text-primary shadow-lg backdrop-blur">
               {prompt}
             </div>
+          )}
+          {talkNpc && (
+            <VendorTalkOverlay
+              target={talkNpc}
+              onClose={() => setTalkNpc(null)}
+            />
           )}
         </>
       )}

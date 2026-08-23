@@ -1,6 +1,11 @@
 /**
  * Shared Three.js render + loader pipeline for Voxel Realms.
  *
+ * Voxel-era kernel SSOT (lockstep): threejs-rapier-react-three-controller
+ *   artifacts/animator/src/three/loaders/gltf.ts  — Draco 1.5.7 + Meshopt
+ *   scripts/src/convert-character.mjs             — SI 1.8 m mixamorig GLB
+ * Skill: voxel-era-grudox-client
+ *
  * Goals:
  * - One GLTFLoader with Meshopt (+ optional DRACO) for all importers
  * - Consistent color space / tone mapping for readable combat lighting

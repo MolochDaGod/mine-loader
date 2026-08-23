@@ -10,6 +10,7 @@ import {
   bannedRecipeIdsFromScene,
   getWorldById,
 } from "../world/persistence";
+import { getGameClockSnapshot } from "../lib/gameClock";
 
 const router: IRouter = Router();
 
@@ -18,9 +19,9 @@ const EXPLORER = {
   name: "Explorer",
   raceId: "explorer",
   classId: "explorer",
-  catalogKey: "box_hero",
-  pipeline: "box_hero",
-  targetHeight: 2.4,
+  catalogKey: "grudge_explorer",
+  pipeline: "explorer_mixamo",
+  targetHeight: 1.8,
   preferThirdPerson: true,
   weaponStyle: "sword",
   clips: [
@@ -85,11 +86,11 @@ router.get("/play/bootstrap", (_req, res) => {
       roll: "X",
     },
     links: {
-      spaPlay: "https://mine-loader.vercel.app/#/play",
-      characters: "https://mine-loader.vercel.app/#/characters",
+      spaPlay: "https://mine.grudge-studio.com/#/play",
+      characters: "https://mine.grudge-studio.com/#/characters",
       avatarEditor:
-        "https://threejs-rapier-react-three-controll.vercel.app/avatar",
-      foundry: "https://character.grudge-studio.com?era=warlords",
+        "https://threejs-rapier-react-three-controll.vercel.app/?door=avatar&era=voxel",
+      foundry: "https://character.grudge-studio.com/foundry?era=voxel&mode=create",
       assetsCdn: "https://assets.grudge-studio.com",
     },
     practices: {
@@ -101,6 +102,8 @@ router.get("/play/bootstrap", (_req, res) => {
       recipesOnAccount: true,
       serverMayBanRecipes: true,
     },
+    clock: getGameClockSnapshot(),
+    locomotion: { walkMps: 1.8, sprintMps: 4.8, unit: "m/s" },
   });
 });
 

@@ -246,6 +246,7 @@ export class CharacterAnimator {
   update(dt: number): void {
     if (this.frozen) return;
     this.mixer.update(dt);
+    this.reGround();
   }
 
   dispose(): void {

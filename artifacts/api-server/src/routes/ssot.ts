@@ -73,6 +73,8 @@ function restMap(base: string) {
     lobbyJoin: `${b}/api/lobby/join`,
     me: `${b}/api/me`,
     /** Play bootstrap — explorer defaults, skill kits, AI contracts */
+    /** Fleet wall-clock calendar (6h game day · 8-day week) */
+    time: `${b}/api/time`,
     playBootstrap: `${b}/api/play/bootstrap`,
     playRecipeBook: `${b}/api/play/recipe-book`,
     playCraftCheck: `${b}/api/play/craft-check`,
@@ -105,7 +107,7 @@ router.get("/ssot", (_req, res) => {
         process.env.WORLD_DEPLOY_EPOCH?.trim() ||
         "2026-07-29",
       node: "24",
-      three: "0.184.x",
+      three: "0.185.x",
     },
     cache: {
       /** HTML entry must revalidate so hashed JS always refreshes. */
@@ -119,7 +121,7 @@ router.get("/ssot", (_req, res) => {
         settings: "Settings → Cache & worlds",
         storageKeys: [
           "grudge_fleet_deploy_epoch",
-          "grudge_realms_fleet_roster_v2",
+          "grudge_realms_fleet_roster_voxel_v3",
           "voxelrealms.save.*",
         ],
         stampPath: "/assets/islands/world_deploy_stamp.json",
@@ -211,10 +213,11 @@ router.get("/ssot", (_req, res) => {
     play: {
       guestExplorer: {
         id: "guest_explorer",
-        catalogKey: "box_hero",
-        targetHeight: 2.4,
-        animPack: "mixamo_box_hero",
-        note: "Offline/guest body with full Idle/Walk/Run/Attack clips",
+        catalogKey: "grudge_explorer",
+        targetHeight: 1.8,
+        pipeline: "explorer_mixamo",
+        animPack: "mixamo_explorer",
+        note: "Offline/guest Mixamo explorer (not a UUID). Signed-in play mints era=voxel UUID.",
       },
       controls: {
         holdQ: "combat_top / harvest_bottom radial",
@@ -227,7 +230,8 @@ router.get("/ssot", (_req, res) => {
       party: { size: 4, crew: ["Bulwark", "Marksman", "Mender"] },
       avatarEditor:
         "https://threejs-rapier-react-three-controll.vercel.app/avatar",
-      characterStudio: "https://character.grudge-studio.com?era=warlords",
+      characterStudio:
+        "https://character.grudge-studio.com/foundry?era=voxel&mode=create",
     },
     consumers: [
       {

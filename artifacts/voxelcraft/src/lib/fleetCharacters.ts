@@ -36,7 +36,33 @@ import { getStoredBaseId } from "./playHandoff";
 
 const REALMS_NS = "realms";
 /** Stable guest id — keep in sync with playerAvatarResolve.GUEST_EXPLORER_ID */
-const GUEST_EXPLORER_ID = "guest_explorer";
+export const GUEST_EXPLORER_ID = "guest_explorer";
+
+/** RFC 4122 UUID — only legal play handoff for signed-in Realms heroes. */
+const PLAY_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isPlayCharacterUuid(id: string | null | undefined): boolean {
+  if (!id || id === GUEST_EXPLORER_ID) return false;
+  return PLAY_UUID_RE.test(id.trim());
+}
+
+export function assertVoxelPlayAccess(ch: FleetCharacter | null | undefined): {
+  ok: boolean;
+  reason: string;
+} {
+  if (!ch) return { ok: false, reason: "no_character" };
+  if (ch.gameEra === "warlords" || ch.sourceEra === "warlords") {
+    return { ok: false, reason: "warlords_era_blocked" };
+  }
+  if (ch.id === GUEST_EXPLORER_ID) {
+    return { ok: false, reason: "guest_not_account_hero" };
+  }
+  if (!isPlayCharacterUuid(ch.id)) {
+    return { ok: false, reason: "not_uuid" };
+  }
+  return { ok: true, reason: "ok" };
+}
 /** Cache key versioned with era so warlords-era rows never pollute Realms. */
 const ROSTER_CACHE_KEY = `grudge_realms_fleet_roster_${VOXEL_ERA}_v3`;
 
@@ -400,19 +426,24 @@ export function pickActiveCharacter(
     raceId: "explorer",
     classId: "explorer",
     level: 1,
+    gameEra: VOXEL_ERA,
     config: {
-      avatarKey: "box_hero",
-      pipeline: "box_hero",
+      avatarKey: "grudge_explorer",
+      pipeline: "explorer_mixamo",
+      baseId: "explorer",
       guest: true,
     },
   });
-  if (!roster.length) return explorer();
+  const playable = roster.filter(
+    (c) => c.gameEra !== "warlords" && c.sourceEra !== "warlords",
+  );
+  if (!playable.length) return explorer();
   const want =
     preferredId ||
     getSelectedCharacterId() ||
     getSelectedCharacterIdForEra("voxel");
   if (want && want !== GUEST_EXPLORER_ID) {
-    const hit = roster.find((c) => c.id === want);
+    const hit = playable.find((c) => c.id === want);
     if (hit) {
       setSelectedCharacterId(hit.id);
       setSelectedCharacterIdForEra("voxel", hit.id);
@@ -420,9 +451,70 @@ export function pickActiveCharacter(
     }
   }
   if (want === GUEST_EXPLORER_ID) return explorer();
-  setSelectedCharacterId(roster[0]!.id);
-  setSelectedCharacterIdForEra("voxel", roster[0]!.id);
-  return roster[0]!;
+  setSelectedCharacterId(playable[0]!.id);
+  setSelectedCharacterIdForEra("voxel", playable[0]!.id);
+  return playable[0]!;
+}
+
+/**
+ * Signed-in Realms: own a voxel UUID explorer or mint one on Builder.
+ * Does not invent a second roster DB. Guest stays guest_explorer (not a UUID).
+ */
+export async function ensureVoxelExplorerHero(opts?: {
+  name?: string;
+}): Promise<FleetCharacter | null> {
+  if (!loadGrudgeSession()?.sessionToken) return null;
+  const roster = await fetchFleetCharacters();
+  const active = pickActiveCharacter(roster, getSelectedCharacterIdForEra("voxel"), opts?.name);
+  if (assertVoxelPlayAccess(active).ok) return active;
+  const uuidHero = roster.find(
+    (c) => assertVoxelPlayAccess(c).ok,
+  );
+  if (uuidHero) {
+    setSelectedCharacterId(uuidHero.id);
+    setSelectedCharacterIdForEra("voxel", uuidHero.id);
+    return uuidHero;
+  }
+  try {
+    const res = await fleetApiFetch("/api/characters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: (opts?.name || "Explorer").slice(0, 32),
+        era: VOXEL_ERA,
+        gameEra: VOXEL_ERA,
+        race: "explorer",
+        raceId: "explorer",
+        classId: "explorer",
+        className: "explorer",
+        config: {
+          baseId: "explorer",
+          avatarKey: "grudge_explorer",
+          pipeline: "explorer_mixamo",
+          renderPipeline: "voxel",
+        },
+      }),
+    });
+    if (!res.ok) return active.id === GUEST_EXPLORER_ID ? null : active;
+    const raw = (await res.json()) as Record<string, unknown>;
+    const row = (raw.character || raw.data || raw) as Record<string, unknown>;
+    const mapped = mapCharacter(row, VOXEL_ERA);
+    if (mapped && isPlayCharacterUuid(mapped.id)) {
+      mapped.gameEra = mapped.gameEra || VOXEL_ERA;
+      mapped.config = {
+        ...(mapped.config || {}),
+        avatarKey: "grudge_explorer",
+        pipeline: "explorer_mixamo",
+        baseId: "explorer",
+      };
+      setSelectedCharacterId(mapped.id);
+      setSelectedCharacterIdForEra("voxel", mapped.id);
+      return mapped;
+    }
+  } catch {
+    /* Foundry create remains the backup */
+  }
+  return null;
 }
 
 /** baseId for voxel body resolve (explorer default on Realms maps). */

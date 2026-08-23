@@ -6,7 +6,11 @@ import {
   type BossTelegraph,
 } from "./renderPipeline";
 import { CHARACTERS, PROPS, ANIMALS, CREATURES, TOOLS, ASSET_BASE, findModelDef, getTemplate, instantiate, type ModelDef } from "./modelLibrary";
-import { buildVoxelPlayBody, tickVoxelPlayLimbs } from "./grudgeExplorerRig";
+import {
+  buildVoxelPlayBody,
+  tickVoxelPlayLimbs,
+  buildGrudgeExplorerTemplate,
+} from "./grudgeExplorerRig";
 // findModelDef re-exported from modelLibrary / asset-catalog
 import { CharacterAnimator } from "./characterAnimator";
 import {
@@ -66,6 +70,7 @@ import {
   isTvsVillagerModel,
   type VillagerEntry,
 } from "./villagers";
+import { getInnStaff, isInnStaffNpcId } from "./innStaff";
 import {
   DEFAULT_BINDINGS,
   GAME_ACTIONS,
@@ -144,6 +149,7 @@ import {
   WorldPhysics,
   wantPhysicsDebug,
   looksLikeBuilding,
+  VOXEL_CCT,
 } from "./physics";
 import {
   resolveDungeon,
@@ -301,6 +307,8 @@ import { MC_FP_VIEW, GUN_FP_VIEW, resolveGunViewmodel } from "./mcClonePatterns"
 const PLAYER_R = MC_FP_VIEW.radiusM;
 const PLAYER_H = MC_FP_VIEW.heightM;
 const PLAYER_EYE = MC_FP_VIEW.heightM * 0.88;
+/** Rapier CCT handle id — WorldPhysics.createPlayerController, not a second controller. */
+const PLAYER_CCT_ID = "local";
 
 /* ---- souls-style melee combat tuning (Play mode) ---- */
 const STAMINA_MAX = 100;
@@ -1691,6 +1699,8 @@ export class VoxelEngine {
     blendOut: number;
     elapsed: number;
     poleSign: 1 | -1;
+    instanceId?: string;
+    locationId?: string;
   } | null = null;
   /** Instanced harvest debris + pure collider sim. */
   private debrisPool = new DebrisPool({ max: 256, planeY: 0, gravity: 18, substeps: 4 });
@@ -1704,9 +1714,9 @@ export class VoxelEngine {
   private gizmoGroup: THREE.Group | null = null; // colliders / triggers / paths
   private selectionBox: THREE.Object3D | null = null;
   /**
-   * Rapier world physics (authored cuboids + ground plane + debug helper).
-   * Locomotion still uses solidAtCell + AABB colliders; Rapier is world SSOT
-   * for sim / debug / future dynamic props.
+   * Rapier world physics (heightfield + authored cuboids + player CCT).
+   * On-foot play uses WorldPhysics.createPlayerController (VOXEL_CCT).
+   * Swim / parachute / climb / boat keep the voxel AABB path.
    */
   private worldPhysics: WorldPhysics | null = null;
   private worldPhysicsInit: Promise<void> | null = null;
@@ -7999,6 +8009,8 @@ export class VoxelEngine {
       wrap.scale.setScalar(obj.scale);
       wrap.userData.editorId = obj.id;
       wrap.userData.kind = "npc";
+      wrap.userData.npcId = obj.npcId ?? null;
+      wrap.userData.npcName = obj.npcId ?? obj.model;
       this.authoredGroup.add(wrap);
       // animated animals: play their idle clip and tick the mixer in the loop
       if (inst.mixer && inst.actions) {
@@ -8119,8 +8131,9 @@ export class VoxelEngine {
         wantPhysicsDebug() || this.mode === "editor";
       this.worldPhysics.attachHelper(this.scene, show);
       this.syncWorldPhysicsColliders();
+      if (this.mode === "play") this.ensurePlayerCct();
       console.log(
-        `[VoxelEngine] Rapier WorldPhysics ready (heightfield + authored; helper=${show ? "on" : "off"}; ?physicsDebug=1)`,
+        `[VoxelEngine] Rapier WorldPhysics ready (heightfield + CCT; helper=${show ? "on" : "off"}; ?physicsDebug=1)`,
       );
     } catch (err) {
       console.warn("[VoxelEngine] Rapier WorldPhysics failed", err);
@@ -8185,8 +8198,9 @@ export class VoxelEngine {
         p.isBoss ? "boss" : "npc",
       );
     }
-    // Player third-person body
-    if (this.playerAvatar) {
+    // Player third-person body — CCT capsule owns the player; do not wrap
+    // the mesh as a second collider (self-hit / hip fight).
+    if (this.playerAvatar && !this.worldPhysics?.getPlayerController(PLAYER_CCT_ID)) {
       wrapHuman("player_local", this.playerAvatar, "player");
     }
 
@@ -8268,7 +8282,10 @@ export class VoxelEngine {
   private followWrappedHumanoids(): void {
     const phys = this.worldPhysics;
     if (!phys || this.mode !== "play") return;
-    if (this.playerAvatar) {
+    if (
+      this.playerAvatar &&
+      !phys.getPlayerController(PLAYER_CCT_ID)
+    ) {
       phys.followWrappedCapsule("player_local", this.playerAvatar);
     }
     for (let i = 0; i < this.humanoids.length; i++) {
@@ -8296,6 +8313,66 @@ export class VoxelEngine {
 
   getWorldPhysics(): WorldPhysics | null {
     return this.worldPhysics;
+  }
+
+  /** Create or teleport the Rapier CCT to current play feet. */
+  private ensurePlayerCct(): void {
+    const phys = this.worldPhysics;
+    if (!phys || this.mode !== "play") return;
+    if (phys.getPlayerController(PLAYER_CCT_ID)) {
+      phys.teleportPlayer(PLAYER_CCT_ID, this.playPos);
+      return;
+    }
+    phys.createPlayerController(this.playPos, {
+      id: PLAYER_CCT_ID,
+      tuning: VOXEL_CCT,
+    });
+  }
+
+  private dropPlayerCct(): void {
+    this.worldPhysics?.removePlayerController(PLAYER_CCT_ID);
+  }
+
+  private syncPlayerCct(): void {
+    this.worldPhysics?.teleportPlayer(PLAYER_CCT_ID, this.playPos);
+  }
+
+  /**
+   * On-foot Rapier CCT step. Returns false → caller uses voxel AABB movePlayer.
+   * Wish speed comes from already-computed playVel.xz (sprint/dodge included).
+   */
+  private stepPlayerCct(dt: number, jump: boolean): boolean {
+    const phys = this.worldPhysics;
+    if (!phys || this.mode !== "play") return false;
+    if (
+      this.playInWater ||
+      this.parachuteOpen ||
+      this.mountedBoat ||
+      this.climbLatchT > 0
+    ) {
+      return false;
+    }
+    if (!phys.getPlayerController(PLAYER_CCT_ID)) this.ensurePlayerCct();
+    const handle = phys.getPlayerController(PLAYER_CCT_ID);
+    if (!handle) return false;
+    const spd = Math.hypot(this.playVel.x, this.playVel.z);
+    const result = phys.movePlayer(
+      PLAYER_CCT_ID,
+      { x: this.playVel.x, z: this.playVel.z },
+      { jump, dt, speed: spd },
+    );
+    if (!result) return false;
+    this.playPos.copy(result.feet);
+    this.playOnGround = result.grounded;
+    this.playVel.y = handle.verticalVel;
+    if (this.collides(this.playPos.x, this.playPos.y, this.playPos.z)) {
+      const ox = this.playPos.x;
+      const oy = this.playPos.y;
+      const oz = this.playPos.z;
+      if (!this.collides(ox, oy + 0.08, oz)) this.playPos.y = oy + 0.08;
+      this.syncPlayerCct();
+    }
+    return true;
   }
 
   private async respawnAuthored() {
@@ -8606,10 +8683,9 @@ export class VoxelEngine {
     });
     if (this.mode === "play") {
       this.playerToken++;
+      // Placeholder voxel box immediately, then Mixamo explorer / TVS.
       this.attachLocalVoxelBody(this.avatarPlan);
-      if (this.avatarPlan.pipeline === "voxel_tvs") {
-        void this.buildPlayerAvatar();
-      }
+      void this.buildPlayerAvatar();
     }
   }
 
@@ -8640,7 +8716,80 @@ export class VoxelEngine {
   }
 
   /**
-   * Sync Minecraft-style voxel body. No CDN, no Mixamo, no hidden FBX.
+   * GRUDOX Mixamo explorer (idle.fbx + bone boxes, 1.8 m) — third-person play body.
+   * Not a Warlords Toon kit. Falls back to voxel box if CDN/FBX fails.
+   */
+  private async attachExplorerMixamo(plan: PlayerAvatarPlan, token: number) {
+    if (!this.entityGroup || this.mode !== "play") return;
+    const tpl = await buildGrudgeExplorerTemplate({
+      raceId: plan.raceId,
+      heightM: plan.heightM,
+      look: plan.look,
+      tintHex: plan.tintHex,
+    });
+    if (!tpl || token !== this.playerToken || this.mode !== "play" || !this.entityGroup) {
+      return;
+    }
+    const def =
+      findModelDef("grudge_explorer") ||
+      CHARACTERS.find((d) => d.key === "grudge_explorer") ||
+      ({
+        key: "grudge_explorer",
+        kind: "character",
+        format: "fbx",
+        dir: "explorer",
+        file: "idle.fbx",
+        targetHeight: 1.8,
+      } as ModelDef);
+    const inst = instantiate(def, tpl);
+    inst.holder.traverse((o) => {
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    if (this.playerAnimator) {
+      this.playerAnimator.dispose();
+      this.playerAnimator = null;
+    }
+    if (this.playerAvatar) this.entityGroup.remove(this.playerAvatar);
+    this.entityGroup.add(inst.holder);
+    this.playerAvatar = inst.holder;
+    const ground = deployGroundHumanoid(inst.holder);
+    if (
+      plan.heightM > 0 &&
+      ground.height > 0.2 &&
+      Math.abs(ground.height - plan.heightM) > 0.35
+    ) {
+      const s = plan.heightM / ground.height;
+      if (Number.isFinite(s) && s > 0.2 && s < 4) {
+        inst.holder.scale.multiplyScalar(s);
+        deployGroundHumanoid(inst.holder);
+      }
+    }
+    this.playerAvatar.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
+    this.playerAvatar.rotation.y = this.playYaw;
+    this.playerAvatar.visible = true;
+    this.playerAvatar.name = `player_${plan.characterId || "guest"}`;
+    this.playerAvatar.userData.pipeline = "explorer_mixamo";
+    this.playerAvatar.userData.catalogKey = "grudge_explorer";
+    this.playerAvatar.userData.fleetCharacterId = plan.characterId;
+    this.playerAvatar.userData.era = "voxel";
+    this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
+    if (inst.mixer && inst.actions) {
+      this.playerAnimator = this.makeGroundedAnimator(
+        inst.holder,
+        inst.mixer,
+        inst.actions,
+      );
+    }
+    this.camView = "third";
+    if (this.heldHolder) this.heldHolder.visible = false;
+    console.info(
+      `[PlayerAvatar] explorer Mixamo id=${plan.characterId || "guest"} h=${ground.height.toFixed(2)}m third=1`,
+    );
+  }
+
+  /**
+   * Sync Minecraft-style voxel body. Placeholder until Mixamo explorer loads.
    * Feet at local Y=0; holder follows playPos each frame.
    */
   private attachLocalVoxelBody(plan: PlayerAvatarPlan) {
@@ -8666,6 +8815,7 @@ export class VoxelEngine {
     body.userData.classId = plan.classId;
     body.userData.pipeline = "voxel_box";
     body.userData.catalogKey = plan.catalogKey;
+    body.userData.era = "voxel";
     body.position.set(this.playPos.x, this.playPos.y, this.playPos.z);
     body.rotation.y = this.playYaw;
     body.visible = true;
@@ -8691,7 +8841,13 @@ export class VoxelEngine {
     if (!this.entityGroup || this.mode !== "play") return;
 
     this.attachLocalVoxelBody(plan);
-    if (plan.pipeline !== "voxel_tvs" || token !== this.playerToken) return;
+    if (token !== this.playerToken) return;
+
+    if (plan.pipeline === "explorer_mixamo" || plan.catalogKey === "grudge_explorer") {
+      await this.attachExplorerMixamo(plan, token);
+      return;
+    }
+    if (plan.pipeline !== "voxel_tvs") return;
 
     let def =
       plan.modelDef ||
@@ -8735,6 +8891,8 @@ export class VoxelEngine {
     this.playerAvatar.name = `player_${plan.characterId || "guest"}`;
     this.playerAvatar.userData.pipeline = plan.pipeline;
     this.playerAvatar.userData.catalogKey = plan.catalogKey;
+    this.playerAvatar.userData.fleetCharacterId = plan.characterId;
+    this.playerAvatar.userData.era = "voxel";
     this.applyEquipmentTo(this.playerAvatar, this.localEquip, this.heldKey);
     this.camView = "third";
     if (this.heldHolder) this.heldHolder.visible = false;
@@ -9032,16 +9190,19 @@ export class VoxelEngine {
     }
     const anim = this.playerAnimator;
     a.visible = this.camView === "third";
-    // Capsule playPos.y is feet; mesh local feet at 0 → stand on terrain
+    // Capsule playPos.y is feet. Re-ground local soles from skinned min.y
+    // after mixer so hip tracks cannot float the body.
     a.position.x = this.playPos.x;
     a.position.z = this.playPos.z;
-    placeFeetOnTerrain(a, this.playPos.y, { regroundLocal: false });
-    tickVoxelPlayLimbs(
-      a,
-      dt,
-      Math.hypot(this.playVel.x, this.playVel.z),
-      this.playOnGround,
-    );
+    // Mixamo mixer owns pose — procedural limb tick is voxel-box only
+    if (!anim) {
+      tickVoxelPlayLimbs(
+        a,
+        dt,
+        Math.hypot(this.playVel.x, this.playVel.z),
+        this.playOnGround,
+      );
+    }
     // Keep Rapier capsules on player + humanoids (mesh-wrap path)
     this.followWrappedHumanoids();
     const sp2 =
@@ -9086,6 +9247,7 @@ export class VoxelEngine {
       }
       anim.update(dt);
     }
+    placeFeetOnTerrain(a, this.playPos.y, { regroundLocal: true });
     // Harvest two-bone IK must win over the mixer pose this frame.
     this.updateHarvestIk(dt);
   }
@@ -10093,6 +10255,7 @@ export class VoxelEngine {
     this.playYaw = ov ? ov.yaw : 0;
     this.playPitch = ov ? ov.pitch : 0;
     this.playOnGround = false;
+    this.ensurePlayerCct();
     this.lastPlayTime = performance.now();
     this.heldBob = 0;
     this.heldEquipT = 0;
@@ -10243,6 +10406,7 @@ export class VoxelEngine {
   }
 
   private exitPlay(to: "editor" | "view") {
+    this.dropPlayerCct();
     this.mode = to;
     if (this.heldHolder) this.heldHolder.visible = false;
     if (document.pointerLockElement === this.canvas)
@@ -11081,8 +11245,10 @@ export class VoxelEngine {
       this.playVel.x = gx;
       this.playVel.z = gz;
     } else {
-      this.playVel.x = move.x;
-      this.playVel.z = move.z;
+      // Accel toward desired XZ (was a snap). ~0.2 s to full walk.
+      const k = Math.min(1, dt * 10);
+      this.playVel.x += (move.x - this.playVel.x) * k;
+      this.playVel.z += (move.z - this.playVel.z) * k;
     }
     // water physics: a column is water where the terrain there sits below the
     // water level; the player is submerged when their feet drop below it. In
@@ -11145,38 +11311,90 @@ export class VoxelEngine {
           (-this.movement.parachuteFall - this.playVel.y) *
           Math.min(1, dt * 2.2);
       } else {
-        this.playVel.y -= this.movement.gravity * dt;
-        // Jump / double-jump: edge-triggered Space (hold doesn't spam).
         const jumpHeld = !this.playDead && this.held("jump");
         const jumpEdge = jumpHeld && !this.jumpHeldPrev;
-        if (jumpEdge) {
-          if (this.playOnGround) {
-            this.playVel.y = this.movement.jumpPower;
-            this.playOnGround = false;
-            this.airJumpsLeft = MAX_AIR_JUMPS;
-            this.playerAnimator?.playOnce(["Jump", "Dodge"], { fit: 0.45, fade: 0.06 });
-          } else if (canAirJump(this.airJumpsLeft, false)) {
-            this.playVel.y = this.movement.jumpPower * 0.92;
-            this.airJumpsLeft -= 1;
-            this.playerAnimator?.playOnce(["Jump", "Dodge", "Kick"], {
-              fit: 0.4,
-              fade: 0.05,
-            });
-          } else if (this.tryClimb(dt)) {
-            // wall climb consumes the jump press
+        const cctOnFoot =
+          !!this.worldPhysics?.getPlayerController(PLAYER_CCT_ID) ||
+          !!this.worldPhysics;
+        if (cctOnFoot && !this.playInWater) {
+          // Rapier CCT owns gravity + grounded jump. Air-jump writes verticalVel.
+          if (jumpEdge) {
+            if (this.playOnGround) {
+              this.airJumpsLeft = MAX_AIR_JUMPS;
+              this.playerAnimator?.playOnce(["Jump", "Dodge"], {
+                fit: 0.45,
+                fade: 0.06,
+              });
+            } else if (canAirJump(this.airJumpsLeft, false)) {
+              const h = this.worldPhysics?.getPlayerController(PLAYER_CCT_ID);
+              if (h) h.verticalVel = this.movement.jumpPower * 0.92;
+              else this.playVel.y = this.movement.jumpPower * 0.92;
+              this.airJumpsLeft -= 1;
+              this.playerAnimator?.playOnce(["Jump", "Dodge", "Kick"], {
+                fit: 0.4,
+                fade: 0.05,
+              });
+            } else if (this.tryClimb(dt)) {
+              /* wall climb consumes the jump press */
+            }
+          } else if (jumpHeld && this.tryClimb(dt)) {
+            /* climbing while holding jump against a face */
           }
-        } else if (jumpHeld && this.tryClimb(dt)) {
-          /* climbing while holding jump against a face */
+          this.jumpHeldPrev = jumpHeld;
+          this.updateLocomotionAssist(dt);
+          const usedCct = this.stepPlayerCct(
+            dt,
+            jumpEdge && this.playOnGround,
+          );
+          if (!usedCct) {
+            if (this.climbLatchT <= 0) {
+              this.playVel.y -= this.movement.gravity * dt;
+            }
+            this.movePlayer(this.playVel.x * dt, 0, 0);
+            this.movePlayer(0, 0, this.playVel.z * dt);
+            this.playOnGround = false;
+            this.movePlayer(0, this.playVel.y * dt, 0);
+          }
+        } else {
+          this.playVel.y -= this.movement.gravity * dt;
+          if (jumpEdge) {
+            if (this.playOnGround) {
+              this.playVel.y = this.movement.jumpPower;
+              this.playOnGround = false;
+              this.airJumpsLeft = MAX_AIR_JUMPS;
+              this.playerAnimator?.playOnce(["Jump", "Dodge"], {
+                fit: 0.45,
+                fade: 0.06,
+              });
+            } else if (canAirJump(this.airJumpsLeft, false)) {
+              this.playVel.y = this.movement.jumpPower * 0.92;
+              this.airJumpsLeft -= 1;
+              this.playerAnimator?.playOnce(["Jump", "Dodge", "Kick"], {
+                fit: 0.4,
+                fade: 0.05,
+              });
+            } else if (this.tryClimb(dt)) {
+              // wall climb consumes the jump press
+            }
+          } else if (jumpHeld && this.tryClimb(dt)) {
+            /* climbing while holding jump against a face */
+          }
+          this.jumpHeldPrev = jumpHeld;
+          this.updateLocomotionAssist(dt);
+          this.movePlayer(this.playVel.x * dt, 0, 0);
+          this.movePlayer(0, 0, this.playVel.z * dt);
+          this.playOnGround = false;
+          this.movePlayer(0, this.playVel.y * dt, 0);
         }
-        this.jumpHeldPrev = jumpHeld;
       }
     }
-    // locomotion helpers: edge probe for AI-style foot safety (player nudge)
-    this.updateLocomotionAssist(dt);
-    this.movePlayer(this.playVel.x * dt, 0, 0);
-    this.movePlayer(0, 0, this.playVel.z * dt);
-    this.playOnGround = false;
-    this.movePlayer(0, this.playVel.y * dt, 0);
+    if (this.parachuteOpen || this.playInWater) {
+      this.updateLocomotionAssist(dt);
+      this.movePlayer(this.playVel.x * dt, 0, 0);
+      this.movePlayer(0, 0, this.playVel.z * dt);
+      this.playOnGround = false;
+      this.movePlayer(0, this.playVel.y * dt, 0);
+    }
     if (this.playPos.y < WORLD_FLOOR - 18) {
       const y =
         this.surfaceY(
@@ -11185,6 +11403,7 @@ export class VoxelEngine {
         ) + 2;
       this.playPos.set(this.playPos.x, y, this.playPos.z);
       this.playVel.set(0, 0, 0);
+      this.syncPlayerCct();
     }
     // parachute: track airtime (gates deploy) and auto-stow the canopy on landing,
     // entering water, or death so it never lingers into the next situation.
@@ -11381,7 +11600,7 @@ export class VoxelEngine {
         label: "door",
       });
     }
-    const vendor = this.nearestVendorProp();
+    const vendor = this.nearestVendorByRapierRay() ?? this.nearestVendorProp();
     if (vendor) {
       out.push({
         kind: "talk_vendor",
@@ -11445,7 +11664,7 @@ export class VoxelEngine {
         return;
       }
       case "talk_vendor": {
-        const v = this.nearestVendorProp();
+        const v = this.nearestVendorByRapierRay() ?? this.nearestVendorProp();
         if (v) this.onTalkVendor?.(v.id, v.label);
         return;
       }
@@ -11483,14 +11702,66 @@ export class VoxelEngine {
     const origin = this.playPos;
     this.authoredGroup.traverse((o) => {
       const key = String(o.userData?.propKey ?? "");
-      if (!key) return;
-      if (kindFromPropModel(key) !== "vendor") return;
+      const npcId = String(o.userData?.npcId ?? "");
+      const innStaff = isInnStaffNpcId(npcId);
+      if (key && kindFromPropModel(key) === "vendor") {
+        /* inn building itself */
+      } else if (!innStaff) {
+        return;
+      }
       const wp = new THREE.Vector3();
       o.getWorldPosition(wp);
       const d = Math.hypot(wp.x - origin.x, wp.z - origin.z);
       if (d > 3.2) return;
-      const label = labelForTarget("vendor", key);
-      const id = String(o.userData?.editorId ?? key);
+      const staff = innStaff ? getInnStaff(npcId) : undefined;
+      const label = staff
+        ? staff.name
+        : innStaff
+          ? npcId.replace(/_/g, " ")
+          : labelForTarget("vendor", key);
+      const id = innStaff ? npcId : String(o.userData?.editorId ?? npcId ?? key);
+      if (!best || d < best.d) best = { id, label, d };
+    });
+    return best;
+  }
+
+  /** Prefer Rapier castRayAndGetNormal (look dir) over distance-only vendor pick. */
+  private nearestVendorByRapierRay(): {
+    id: string;
+    label: string;
+    d: number;
+  } | null {
+    const phys = this.worldPhysics;
+    if (!phys) return null;
+    const origin = new THREE.Vector3(
+      this.playPos.x,
+      this.playPos.y + 1.5,
+      this.playPos.z,
+    );
+    const dir = new THREE.Vector3(
+      -Math.sin(this.playYaw),
+      0,
+      -Math.cos(this.playYaw),
+    );
+    const hit = phys.castRayAndGetNormal(origin, dir, { maxToi: 5 });
+    if (!hit) return null;
+    let best: { id: string; label: string; d: number } | null = null;
+    this.authoredGroup?.traverse((o) => {
+      const npcId = String(o.userData?.npcId ?? "");
+      const key = String(o.userData?.propKey ?? "");
+      const innStaff = isInnStaffNpcId(npcId);
+      if (!innStaff && kindFromPropModel(key) !== "vendor") return;
+      const wp = new THREE.Vector3();
+      o.getWorldPosition(wp);
+      const d = hit.point.distanceTo(wp);
+      if (d > 1.8) return;
+      const staff = innStaff ? getInnStaff(npcId) : undefined;
+      const label = staff
+        ? staff.name
+        : innStaff
+          ? npcId.replace(/_/g, " ")
+          : labelForTarget("vendor", key);
+      const id = innStaff ? npcId : String(o.userData?.editorId ?? npcId ?? key);
       if (!best || d < best.d) best = { id, label, d };
     });
     return best;
@@ -14249,6 +14520,10 @@ export class VoxelEngine {
       this.harvestWorld.seedDefaultField(worldSeed, 28);
       this.harvestWorld.spawnWashUp(worldSeed, 24, 3);
     }
+    this.harvestWorld.snapToTerrain(
+      (x, z) => this.topSolidAt(Math.floor(x), Math.floor(z)),
+      this.waterLevel,
+    );
   }
 
   /**
@@ -14339,7 +14614,11 @@ export class VoxelEngine {
         z: this.playPos.z - 1,
       };
       const def = res.defId ? getHarvestDef(res.defId) : undefined;
-      this.spawnHarvestDebris(p, res.anim.chunks, def?.kind);
+      this.spawnHarvestDebris(p, res.anim.chunks, def?.kind, {
+        instanceId: res.instanceId ?? res.anim.ik?.instanceId,
+        locationId: res.locationId ?? res.anim.ik?.locationId,
+        hitIndex: res.anim.ik?.hitIndex ?? 0,
+      });
     }
     if (
       opts.playPlayerAnim &&
@@ -14656,6 +14935,8 @@ export class VoxelEngine {
       blendOut: Math.max(0.05, ik.blendOut),
       elapsed: 0,
       poleSign: ik.poleSign,
+      instanceId: ik.instanceId,
+      locationId: ik.locationId,
     };
   }
 
@@ -14711,6 +14992,7 @@ export class VoxelEngine {
     origin: { x: number; y: number; z: number },
     spec: NonNullable<HarvestAnimIntent["chunks"]>,
     harvestKind?: string,
+    ids?: { instanceId?: string; locationId?: string; hitIndex?: number },
   ): void {
     const palette = debrisPaletteForFx(spec.fx);
     this.ensureDebrisMesh(palette);
@@ -14736,6 +15018,9 @@ export class VoxelEngine {
       paletteSize: palette.length,
       rockDebris,
       kind,
+      instanceId: ids?.instanceId,
+      locationId: ids?.locationId,
+      hitIndex: ids?.hitIndex,
     });
     // Re-tint instances by colorIndex
     if (this.debrisMesh) {
@@ -17302,6 +17587,7 @@ export class VoxelEngine {
     if (t.event === "teleport" && t.teleport) {
       this.playPos.set(t.teleport.x, t.teleport.y, t.teleport.z);
       this.playVel.set(0, 0, 0);
+      this.syncPlayerCct();
     } else if (t.event === "spawn" && t.spawnModel) {
       // a spawned clone mutates the authored group → rebuild on exit
       this.playDirty = true;

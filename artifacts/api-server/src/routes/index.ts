@@ -12,6 +12,7 @@ import meRouter from "./me";
 import lobbyRouter from "./lobby";
 import ssotRouter from "./ssot";
 import playRouter from "./play";
+import timeRouter from "./time";
 import fleetProxyRouter from "./fleetProxy";
 
 const router: IRouter = Router();
@@ -21,6 +22,7 @@ router.use(fleetProxyRouter);
 
 router.use(healthRouter);
 router.use(ssotRouter);
+router.use(timeRouter);
 router.use(playRouter);
 router.use(runtimeRouter);
 router.use(jobsRouter);

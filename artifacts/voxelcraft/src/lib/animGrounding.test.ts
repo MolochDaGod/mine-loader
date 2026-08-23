@@ -11,6 +11,19 @@ import {
 } from "./animGrounding";
 
 describe("animGrounding", () => {
+  it("strips ALL position tracks including feet (CCT owns world Y)", () => {
+    const times = new Float32Array([0, 1]);
+    const pos = new Float32Array([0, 0, 0, 0, 0.2, 0]);
+    const rot = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1]);
+    const clip = new THREE.AnimationClip("Walk", 1, [
+      new THREE.VectorKeyframeTrack("mixamorigLeftFoot.position", times, pos),
+      new THREE.QuaternionKeyframeTrack("mixamorigLeftFoot.quaternion", times, rot),
+    ]);
+    const clean = stripPositionTracks(clip);
+    expect(clean.tracks.some((t) => t.name.includes("position"))).toBe(false);
+    expect(clean.tracks.some((t) => t.name.includes("quaternion"))).toBe(true);
+  });
+
   it("strips hip position tracks from combat clips", () => {
     const times = new Float32Array([0, 0.5, 1]);
     const pos = new Float32Array([0, 1, 0, 0, 1.4, 0, 0, 1, 0]); // Y bob = hip float

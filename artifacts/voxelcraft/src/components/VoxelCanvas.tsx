@@ -41,6 +41,10 @@ interface Props {
   onTrapPlaced?: (itemId: string) => void;
   onItemUsed?: (itemId: string) => void;
   onOpenForge?: () => void;
+  onTalkVendor?: (id: string, label: string) => void;
+  onTalkFriendly?: (id: string, label: string) => void;
+  onCloseUi?: () => boolean;
+  onQueryUiOpen?: () => boolean;
   onInteractMenu?: (
     menu: import("@/lib/interact").InteractMenuPayload | null,
   ) => void;
@@ -104,6 +108,10 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     onTrapPlaced,
     onItemUsed,
     onOpenForge,
+    onTalkVendor,
+    onTalkFriendly,
+    onCloseUi,
+    onQueryUiOpen,
     onInteractMenu,
     onPlayHudModeChange,
     onModeRadial,
@@ -157,6 +165,10 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onTrapPlaced = onTrapPlaced;
     engine.onItemUsed = onItemUsed;
     engine.onOpenForge = onOpenForge;
+    engine.onTalkVendor = onTalkVendor;
+    engine.onTalkFriendly = onTalkFriendly;
+    engine.onCloseUi = onCloseUi;
+    engine.onQueryUiOpen = onQueryUiOpen;
     engine.onInteractMenu = onInteractMenu;
     engine.onPlayHudModeChange = onPlayHudModeChange;
     engine.onModeRadial = onModeRadial;
@@ -208,6 +220,10 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.onTrapPlaced = onTrapPlaced;
     engine.onItemUsed = onItemUsed;
     engine.onOpenForge = onOpenForge;
+    engine.onTalkVendor = onTalkVendor;
+    engine.onTalkFriendly = onTalkFriendly;
+    engine.onCloseUi = onCloseUi;
+    engine.onQueryUiOpen = onQueryUiOpen;
     engine.onInteractMenu = onInteractMenu;
     engine.onPlayHudModeChange = onPlayHudModeChange;
     engine.onModeRadial = onModeRadial;

@@ -2,8 +2,8 @@
  * Voxel play best practices — SSOT checklist used by bootstrap, avatar, AI.
  *
  * Characters (explorer / TVS / grudge6):
- *  - Always have a body (guest Explorer = box_hero with full clips)
- *  - targetHeight ~1.8–2.4 m; feet grounded via template offset
+ *  - Always have a body (guest Explorer = Mixamo grudge_explorer, 1.8 m)
+ *  - Signed-in play uses era=voxel UUID from Builder `/api/characters`
  *  - Prefer third person for readability of mesh + equipment
  *  - Locomotion via CharacterAnimator; one-shots never kill base forever
  *  - Weapons attach via bone alias lists (handR/handL)
@@ -20,8 +20,8 @@
 
 export const VOXEL_PLAY_PRACTICES = {
   humanHeightM: 1.8,
-  explorerCatalogKey: "box_hero",
-  explorerTargetHeight: 2.4,
+  explorerCatalogKey: "grudge_explorer",
+  explorerTargetHeight: 1.8,
   preferThirdPerson: true,
   skillSlots: 5,
   partySize: 4, // player + 3 crew

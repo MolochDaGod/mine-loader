@@ -19,7 +19,6 @@ import {
 } from "@/lib/fleetCharacters";
 import {
   APP_CHARACTER_SYSTEM,
-  CHARACTER_ERA_POLICIES,
   fourSlotSceneOutline,
   getEraPolicy,
 } from "@/lib/characterEras";
@@ -158,8 +157,7 @@ export default function Characters() {
   const emptyHint = rosterEmptyHint(rosterMeta, signedIn);
   const createUrl =
     eraPolicy.createUrl ||
-    CHARACTER_ERA_POLICIES.warlords.createUrl ||
-    "https://character.grudge-studio.com?era=warlords";
+    "https://character.grudge-studio.com/foundry?era=voxel&mode=create";
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#0c1018] via-[#121820] to-[#0a0c10] px-4 py-8 text-foreground">
@@ -171,10 +169,10 @@ export default function Characters() {
             </h1>
             <p className="mt-1 max-w-xl font-mono text-xs text-muted-foreground">
               <strong className="text-foreground/90">4-slot era scene</strong>{" "}
-              ({scene.sceneKey}). Shares Foundry{" "}
-              <span className="text-foreground">warlords</span> heroes with
-              optional voxel/nexus tags. Independent games (e.g. Flare) use their
-              own character systems — not this roster.
+              ({scene.sceneKey}). Play roster is{" "}
+              <span className="text-foreground">era=voxel</span> UUID heroes
+              only. Warlords Foundry kits stay on Warlords maps. Empty slot →
+              Avatar Editor / Foundry <code>era=voxel</code>.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

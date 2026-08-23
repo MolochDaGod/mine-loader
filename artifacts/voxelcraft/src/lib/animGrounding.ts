@@ -6,10 +6,10 @@
  *
  * Rules (hard):
  * 1. Ground from skinned body AABB min.y — NEVER pelvis.y ≈ 0 as feet
- * 2. Strip .position tracks on hip/root when binding packs to a grounded kit
- * 3. Re-ground after first anim sample / equip / one-shot end
+ * 2. Strip ALL .position tracks on grounded mixers (hips included). CCT / holder own world Y.
+ * 3. Re-ground after mixer.update / equip / one-shot end
  * 4. Holder.world Y = terrain feet; model local offset holds feet at 0
- * 5. grudge6 + Mixamo + TVS share one pipeline (this module + CharacterAnimator)
+ * 5. Mixamo explorer + TVS share this pipeline. Warlords Bip001 packs stay off this mixer.
  */
 import * as THREE from "three";
 import { SKELETON_BONE_ALIASES } from "./animRetarget";
@@ -28,21 +28,18 @@ const ROOT_MOTION_BONE_HINTS = [
   "metarig",
 ];
 
-/** Hip/root position tracks only — keep foot bone positions if present. */
+/**
+ * Every .position channel on a grounded kit — Mixamo hips, scene root, feet.
+ * Foot IK plants after mixer; CCT owns world Y. Keeping ANY position track
+ * reintroduces hip-float.
+ */
 function trackIsRootMotion(track: THREE.KeyframeTrack): boolean {
-  const name = track.name;
-  const lower = name.toLowerCase().replace(/\s+/g, "");
-  // Must be a position channel
-  if (!lower.endsWith(".position") && lower !== "position" && !lower.includes(".position")) {
-    return false;
-  }
-  if (lower === "position") return true; // scene-root translation
-  const bone = lower.replace(/\.position.*/, "").split("/").pop() || "";
-  // Never strip pure foot/toe tracks
-  if (bone.includes("foot") || bone.includes("toe") || bone.includes("ankle")) {
-    return false;
-  }
-  return ROOT_MOTION_BONE_HINTS.some((h) => bone.includes(h));
+  const lower = track.name.toLowerCase().replace(/\s+/g, "");
+  return (
+    lower === "position" ||
+    lower.endsWith(".position") ||
+    lower.includes(".position")
+  );
 }
 
 /** Root scale tracks also skew AABB / "giant" 2H poses. */

@@ -174,4 +174,4 @@ curl -s -H "Authorization: Bearer $TOKEN" \
   "https://mineloader.grudge-studio.com/api/characters?era=voxel"
 ```
 
-Manual: Sign in → `#/characters` shows up to 4 heroes (or Foundry CTA) → select → `#/play` uses grudge6 / TVS avatar.
+Manual: Sign in → `#/characters` shows up to 4 **voxel UUID** heroes (or Foundry CTA `era=voxel`) → select → `#/play` third-person **Mixamo explorer** (`grudge_explorer`). Warlords heroes never appear as the play body.

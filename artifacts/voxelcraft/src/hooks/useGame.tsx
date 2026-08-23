@@ -73,6 +73,7 @@ import {
 import {
   fetchFleetCharacters,
   pickActiveCharacter,
+  ensureVoxelExplorerHero,
   type FleetCharacter,
 } from "@/lib/fleetCharacters";
 import { setAuthTokenGetter } from "@workspace/api-client-react";
@@ -617,14 +618,23 @@ export function GameProvider({ children }: { children: ReactNode }) {
       });
 
       // Pull Builder Postgres roster (async; does not block play)
-      void fetchFleetCharacters().then((roster) => {
+      void fetchFleetCharacters().then(async (roster) => {
         setFleetCharacters(roster);
-        const active = pickActiveCharacter(roster, characterId);
+        let active = pickActiveCharacter(roster, characterId);
+        if (active.id === "guest_explorer") {
+          const minted = await ensureVoxelExplorerHero({ name: displayName });
+          if (minted) {
+            setFleetCharacters((prev) => {
+              const rest = prev.filter((c) => c.id !== minted.id);
+              return [minted, ...rest];
+            });
+            active = minted;
+          }
+        }
         if (active.id !== "guest_explorer") {
           setAccount((prev) => {
             if (!prev) return prev;
             const nextAcct = { ...prev, characterId: active.id };
-            // Prefer character display name when roster has one
             if (active.name && active.name !== "Hero") {
               nextAcct.username = active.name;
             }
