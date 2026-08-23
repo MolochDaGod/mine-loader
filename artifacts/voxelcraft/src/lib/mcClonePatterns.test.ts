@@ -3,6 +3,8 @@ import {
   MC_CLONE_BLOCKS,
   MC_CLONE_RESOURCES,
   MC_FP_VIEW,
+  GUN_FP_VIEW,
+  resolveGunViewmodel,
   MC_PRODUCTION_CHECKLIST,
   mcBlockById,
   mcBlockByName,
@@ -32,6 +34,13 @@ describe("mcClonePatterns", () => {
     expect(MC_FP_VIEW.blockReach).toBeGreaterThanOrEqual(3);
     expect(MC_FP_VIEW.restPosition.z).toBeLessThan(0);
     expect(MC_FP_VIEW.heightM).toBeCloseTo(1.8, 2);
+  });
+
+  it("maps guns to FP viewmodel keys; unknown stays null", () => {
+    expect(resolveGunViewmodel("seeker_gun")).toBe("fp_rifle");
+    expect(resolveGunViewmodel("pistol")).toBe("fp_pistol");
+    expect(resolveGunViewmodel("sword")).toBeNull();
+    expect(GUN_FP_VIEW.heightM).toBeCloseTo(1.8, 2);
   });
 
   it("drops coal/iron hints from stone terrain", () => {

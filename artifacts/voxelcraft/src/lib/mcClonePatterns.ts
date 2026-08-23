@@ -270,6 +270,46 @@ export const MC_FP_VIEW: FirstPersonViewConfig = {
   maxSpeed: 5.2,
 };
 
+/**
+ * First-person gun viewmodel rest (Stavich / FPS hybrid).
+ * Same FirstPersonViewConfig as MC_FP_VIEW so VoxelEngine can swap poses.
+ * World body stays Mixamo explorer 1.8 m — this is camera-space only.
+ */
+export const GUN_FP_VIEW: FirstPersonViewConfig = {
+  ...MC_FP_VIEW,
+  fov: 62,
+  restPosition: { x: 0.22, y: -0.16, z: -0.4 },
+  restRotation: { x: 0, y: 0, z: 0 },
+  toolScale: 1,
+  swingAmp: 0.18,
+  bobAmp: 0.01,
+};
+
+const GUN_VIEWMODEL_KEYS: Record<string, string> = {
+  seeker_gun: "fp_rifle",
+  rifle: "fp_rifle",
+  longrifle: "fp_rifle",
+  pistol: "fp_pistol",
+  gun: "fp_pistol",
+  revolver: "fp_pistol",
+};
+
+/** Catalog key for a first-person gun GLB, or null → procedural fallback. */
+export function resolveGunViewmodel(
+  visKey: string,
+  itemId?: string | null,
+): string | null {
+  const raw = String(itemId || visKey || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_");
+  if (!raw) return null;
+  if (GUN_VIEWMODEL_KEYS[raw]) return GUN_VIEWMODEL_KEYS[raw]!;
+  if (raw.includes("rifle") || raw.includes("shotgun")) return "fp_rifle";
+  if (raw.includes("pistol") || raw.includes("gun") || raw.includes("revolver"))
+    return "fp_pistol";
+  return null;
+}
+
 /** Toolbar: clone Digit0 = dig (empty id 0); Digit1–8 = blocks. */
 export const MC_TOOLBAR = {
   digSlot: 0,
