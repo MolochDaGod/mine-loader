@@ -94,8 +94,82 @@ function boxMesh(
   return m;
 }
 
+/**
+ * Sync placeholder until Mixamo explorer FBX lands — Steve boxes, feet at Y=0,
+ * SI height 1.8 m. Not a production hero; attachExplorerMixamo replaces it.
+ */
+export function buildVoxelPlayBody(opts: {
+  raceId?: string;
+  heightM?: number;
+  look?: Record<string, unknown> | null;
+  tintHex?: number;
+  name?: string;
+}): THREE.Group {
+  const h = opts.heightM && opts.heightM > 0.5 ? opts.heightM : EXPLORER_HEIGHT_M;
+  const s = h / EXPLORER_HEIGHT_M;
+  const tint =
+    typeof opts.tintHex === "number" && Number.isFinite(opts.tintHex)
+      ? opts.tintHex >>> 0
+      : 0x5a8f3a;
+  const skin = 0xc68642;
+  const g = new THREE.Group();
+  g.name = opts.name ? `voxel_play_${opts.name}` : "voxel_play_body";
+  const legH = 0.7 * s;
+  const torsoH = 0.65 * s;
+  const headH = 0.32 * s;
+  const armH = 0.6 * s;
+  const legL = boxMesh(0.22 * s, legH, 0.22 * s, 0x3d5c9a);
+  legL.position.set(-0.12 * s, legH / 2, 0);
+  legL.name = "legL";
+  const legR = boxMesh(0.22 * s, legH, 0.22 * s, 0x3d5c9a);
+  legR.position.set(0.12 * s, legH / 2, 0);
+  legR.name = "legR";
+  const torso = boxMesh(0.44 * s, torsoH, 0.24 * s, tint);
+  torso.position.set(0, legH + torsoH / 2, 0);
+  torso.name = "torso";
+  const head = boxMesh(0.32 * s, headH, 0.32 * s, skin);
+  head.position.set(0, legH + torsoH + headH / 2, 0);
+  head.name = "head";
+  const armL = boxMesh(0.16 * s, armH, 0.16 * s, skin);
+  armL.position.set(-0.3 * s, legH + torsoH - 0.08 * s, 0);
+  armL.name = "armL";
+  const armR = boxMesh(0.16 * s, armH, 0.16 * s, skin);
+  armR.position.set(0.3 * s, legH + torsoH - 0.08 * s, 0);
+  armR.name = "armR";
+  g.add(legL, legR, torso, head, armL, armR);
+  g.userData.voxelBox = true;
+  g.userData.heightM = h;
+  g.userData.era = "voxel";
+  return g;
+}
+
+/** Walk-cycle limb swing for the voxel-box placeholder (Mixamo mixer skips this). */
+export function tickVoxelPlayLimbs(
+  root: THREE.Object3D,
+  dt: number,
+  speed: number,
+  onGround: boolean,
+): void {
+  if (!root.userData?.voxelBox) return;
+  const t = (root.userData.limbT =
+    (Number(root.userData.limbT) || 0) + dt * Math.min(8, 4 + speed));
+  const amp = onGround && speed > 0.4 ? Math.min(0.55, speed * 0.18) : 0;
+  const swing = Math.sin(t) * amp;
+  const armL = root.getObjectByName("armL");
+  const armR = root.getObjectByName("armR");
+  const legL = root.getObjectByName("legL");
+  const legR = root.getObjectByName("legR");
+  if (armL) armL.rotation.x = swing;
+  if (armR) armR.rotation.x = -swing;
+  if (legL) legL.rotation.x = -swing;
+  if (legR) legR.rotation.x = swing;
+}
+
 function stripHipPosition(clip: THREE.AnimationClip): THREE.AnimationClip {
-  clip.tracks = clip.tracks.filter((t) => !/hips?\.position$/i.test(t.name));
+  clip.tracks = clip.tracks.filter((t) => {
+    const n = t.name.toLowerCase();
+    return n !== "position" && !n.endsWith(".position");
+  });
   return clip;
 }
 
