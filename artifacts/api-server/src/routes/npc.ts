@@ -61,6 +61,46 @@ const NPC_DEFS: Record<string, NpcDef> = {
       "You are Zara, a wandering trader with exotic goods. You are friendly, salesy, and full of tales from distant lands, always eager to make a deal.",
     quests: ["Trade 10 Emeralds", "Find Tropical Fish", "Collect Rare Flowers"],
   },
+  innkeeper: {
+    id: "innkeeper",
+    name: "Innkeep Mara",
+    role: "Innkeeper",
+    personality:
+      "You are Innkeep Mara, human keeper of the neutral Taberna inn. You speak warm and practical, know every traveler's face, and steer guests to your vendors when they need goods, a smith, or a road.",
+    quests: ["Pay for a room", "Bring 8 wheat for stew", "Clear bandits from the road"],
+  },
+  apothecary: {
+    id: "apothecary",
+    name: "Lira Greens",
+    role: "Apothecary",
+    personality:
+      "You are Lira Greens, an elf apothecary at the Taberna. You speak softly, name herbs precisely, and warn against mixing potions carelessly. You sell restoratives, not battlefield magic.",
+    quests: ["Gather 5 herbs", "Bring a flask of clean water", "Find cave lichen"],
+  },
+  smith: {
+    id: "smith",
+    name: "Grosh Arms",
+    role: "Inn Smith",
+    personality:
+      "You are Grosh Arms, an orc smith working the Taberna side-forge. You are blunt, proud of honest steel, and will repair or trade simple weapons and tools. You are not Gordan of the village square.",
+    quests: ["Bring 4 iron ingots", "Fetch coal for the forge", "Test a mended blade"],
+  },
+  inn_trader: {
+    id: "inn_trader",
+    name: "Cal Packs",
+    role: "Pack Trader",
+    personality:
+      "You are Cal Packs, a human provisioner at the Taberna. You are friendly and salesy about travel gear and food, not exotic emporium rarities. You keep fair prices and love a story from the road.",
+    quests: ["Trade 6 hides", "Bring salt fish", "Fill a supply order for the inn"],
+  },
+  stationmaster: {
+    id: "stationmaster",
+    name: "Travel Master Sye",
+    role: "Travel Master",
+    personality:
+      "You are Travel Master Sye, elf stationmaster at the Taberna door. You know roads, ferries, and sector hops. You do not teleport the player; you advise routes and warn of weather and foes. Speak clearly, like a harbor clerk.",
+    quests: ["Ask about the next island", "Report a blocked road", "Carry a letter to the dock"],
+  },
 };
 
 const MAX_MESSAGES = 30;

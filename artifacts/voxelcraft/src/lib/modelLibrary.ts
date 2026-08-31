@@ -21,6 +21,7 @@ import {
   type ModelKind,
   type ModelDef,
 } from "@workspace/asset-catalog";
+import { tvsCharacterCdnKey } from "./tvsRegistry";
 import { prepareClipsForGroundedKit } from "./animGrounding";
 import { rematchClipTracks } from "./animRetarget";
 import { isBipedLocomotion, locomotionClassFor } from "./locomotionClass";
@@ -127,8 +128,10 @@ function loadPaletteTexture(dir: string, file: string): THREE.Texture {
 /** Local path under ASSET_BASE, or full CDN URL when def.cdnKey is set. */
 function resolveModelUrls(def: ModelDef): { localDir: string; localFile: string; cdnUrl: string | null } {
   const localDir = `${ASSET_BASE}${def.dir}/`;
-  const cdnUrl = def.cdnKey
-    ? `${CDN_ASSET_BASE.replace(/\/$/, "")}/${def.cdnKey.replace(/^\//, "")}`
+  const tvsKey = def.kind === "character" ? tvsCharacterCdnKey(def.key) : null;
+  const key = def.cdnKey || tvsKey;
+  const cdnUrl = key
+    ? `${CDN_ASSET_BASE.replace(/\/$/, "")}/${key.replace(/^\//, "")}`
     : null;
   return { localDir, localFile: def.file, cdnUrl };
 }

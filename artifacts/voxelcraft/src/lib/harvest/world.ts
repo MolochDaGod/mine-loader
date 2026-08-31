@@ -15,10 +15,10 @@ import {
 } from "./professions";
 import {
   locationIdForCell,
-  newInstanceId,
   newAnimalId,
   newScrapId,
   definitionId,
+  instanceIdForLocation,
 } from "./uuid";
 import { HarvestLayer } from "./layers";
 import {
@@ -31,6 +31,7 @@ import {
   toolMatchesDef,
 } from "./toolHit";
 import { intentForHit, intentForIdle, intentForRegrow, type HarvestAnimIntent } from "./animation";
+import { KIND_BURY_M, worldYForHarvestKind } from "./placement";
 
 export type HarvestInstanceState =
   | "alive"
@@ -205,7 +206,8 @@ export class HarvestWorld {
       opts?.locationId ??
       locationIdForCell(opts?.worldSeed ?? 0, pos.x, pos.y, pos.z, def.slug);
     const inst: HarvestInstance = {
-      instanceId: opts?.instanceId ?? newInstanceId(),
+      instanceId:
+        opts?.instanceId ?? instanceIdForLocation(locationId, 0),
       locationId,
       defId: def.id,
       pos: { ...pos },
@@ -219,6 +221,25 @@ export class HarvestWorld {
     };
     this.instances.set(inst.instanceId, inst);
     return inst;
+  }
+
+  /**
+   * Snap every instance onto a terrain sample (same field as player feet).
+   * Trees/ore bury; fish sit in the water column; animals keep feet on ground.
+   */
+  snapToTerrain(
+    sample: (x: number, z: number) => number | null,
+    waterLevel: number,
+  ): void {
+    for (const inst of this.instances.values()) {
+      const def = getHarvestDef(inst.defId);
+      if (!def) continue;
+      const gy = sample(inst.pos.x, inst.pos.z);
+      if (gy == null) continue;
+      const y = worldYForHarvestKind(def.kind, gy, waterLevel);
+      if (y == null) continue;
+      inst.pos.y = y;
+    }
   }
 
   /** Seed a starter ring of harvestables around origin (play bootstrap). */
@@ -421,7 +442,10 @@ export class HarvestWorld {
       if (def.remainderSlug && def.remainderSlug !== def.slug) {
         const rem = getHarvestDef(def.remainderSlug);
         if (rem) {
-          this.spawnFromDef(rem, inst.pos, {
+          const surfaceY = inst.pos.y + (KIND_BURY_M[def.kind] ?? 0);
+          const y =
+            worldYForHarvestKind(rem.kind, surfaceY, surfaceY - 10) ?? surfaceY;
+          this.spawnFromDef(rem, { ...inst.pos, y }, {
             yaw: inst.yaw,
             scale: def.remainderScale ?? 0.42,
             worldSeed: inst.worldSeed,
@@ -430,10 +454,14 @@ export class HarvestWorld {
       }
     }
 
+    const hitIndex = Math.max(0, def.maxHealth - inst.health);
     const anim = intentForHit(def, hit, {
       remainingHealth: inst.health,
       maxHealth: def.maxHealth,
       willBreak,
+      instanceId: inst.instanceId,
+      locationId: inst.locationId,
+      hitIndex,
     });
 
     return {

@@ -21,6 +21,13 @@ import {
   type MapTemplate,
 } from "./mapTemplates";
 import { VOXEL_ERA } from "./characterEras";
+import {
+  seedById,
+  worldFileFromDeployment,
+  type SeedDeployment,
+} from "./seedRegistry";
+import { emptyScene } from "./editorTypes";
+import { buildWorldFile, type WorldFile } from "./worldShare";
 
 export type PlayMode = "harvest" | "drc" | "combat" | "free" | "lobby";
 
@@ -32,6 +39,13 @@ export type PlayHandoff = {
   era: typeof VOXEL_ERA;
   /** Pre-made map template id or seed map id */
   mapId: string | null;
+  /** Featured seed deployment id (`seed-deployments.json`) */
+  deploymentId: string | null;
+  /** Numeric world seed (MC chunks / island scatter) */
+  seed: number | null;
+  chunkIdx: number | null;
+  /** Arena-shell model key */
+  shell: string | null;
   /** Multiplayer room / invite code */
   room: string | null;
   /** Voxel body form — default explorer */
@@ -81,8 +95,17 @@ function normalizeMode(raw: string | null | undefined): PlayMode {
     return m === "combat" || m === "pvp" ? "combat" : "drc";
   }
   if (m === "lobby" || m === "multiplayer" || m === "mp") return "lobby";
-  if (m === "free" || m === "play" || m === "open") return "free";
+  // seed-overworld / arena-shell are world kinds, not HUD modes
+  if (m === "free" || m === "play" || m === "open" || m === "seed-overworld" || m === "arena-shell") {
+    return "free";
+  }
   return "free";
+}
+
+function parseIntParam(raw: string | null): number | null {
+  if (raw == null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
 }
 
 /** Read handoff from URL (and optional prior session stash). */
@@ -108,6 +131,19 @@ export function readPlayHandoffFromUrl(): PlayHandoff {
     paramFromSearchOrHash("characterId") ||
     paramFromSearchOrHash("character_id") ||
     null;
+  const deploymentId =
+    paramFromSearchOrHash("deploymentId") ||
+    paramFromSearchOrHash("deployment") ||
+    paramFromSearchOrHash("seedId") ||
+    null;
+  const seed = parseIntParam(paramFromSearchOrHash("seed"));
+  const chunkIdx = parseIntParam(
+    paramFromSearchOrHash("chunkIdx") || paramFromSearchOrHash("chunk"),
+  );
+  const shell =
+    paramFromSearchOrHash("shell") ||
+    paramFromSearchOrHash("shellModel") ||
+    null;
   // Force voxel era for Realms — ignore warlords/nexus in play handoff
   const eraParam = (
     paramFromSearchOrHash("era") ||
@@ -128,12 +164,18 @@ export function readPlayHandoffFromUrl(): PlayHandoff {
     mode === "combat" ||
     mode === "free" ||
     !!mapId ||
-    !!room;
+    !!room ||
+    !!deploymentId ||
+    seed != null;
 
   return {
     mode,
     era: VOXEL_ERA,
     mapId,
+    deploymentId,
+    seed,
+    chunkIdx,
+    shell,
     room,
     baseId: baseId || "explorer",
     raceId,
@@ -166,6 +208,10 @@ export function loadPlayHandoff(): PlayHandoff | null {
       mode: normalizeMode(p.mode as string),
       era: VOXEL_ERA,
       mapId: p.mapId ?? null,
+      deploymentId: p.deploymentId ?? null,
+      seed: typeof p.seed === "number" ? p.seed : null,
+      chunkIdx: typeof p.chunkIdx === "number" ? p.chunkIdx : null,
+      shell: p.shell ?? null,
       room: p.room ?? null,
       baseId: p.baseId || "explorer",
       raceId: p.raceId ?? null,
@@ -189,7 +235,9 @@ export function capturePlayHandoff(): PlayHandoff {
     !!paramFromSearchOrHash("map") ||
     !!paramFromSearchOrHash("room") ||
     !!paramFromSearchOrHash("baseId") ||
-    !!paramFromSearchOrHash("characterId");
+    !!paramFromSearchOrHash("characterId") ||
+    !!paramFromSearchOrHash("deploymentId") ||
+    !!paramFromSearchOrHash("seed");
 
   const merged: PlayHandoff = hasUrlSignal
     ? {
@@ -226,6 +274,36 @@ export function findMapTemplate(mapId: string | null | undefined): MapTemplate |
     ALL_TEMPLATES.find((t) => t.name.toLowerCase().replace(/\s+/g, "-") === id) ||
     null
   );
+}
+
+/**
+ * Resolve a playable WorldFile from URL/session handoff.
+ * Order: featured deployment → pre-made template → raw seed/chunkIdx.
+ */
+export function worldFileFromHandoff(h: PlayHandoff | null | undefined): WorldFile | null {
+  if (!h) return null;
+  const fromDeploy =
+    (h.deploymentId && seedById(h.deploymentId)) ||
+    (h.mapId && seedById(h.mapId)) ||
+    null;
+  if (fromDeploy) return worldFileFromDeployment(fromDeploy);
+  const tpl = findMapTemplate(h.mapId);
+  if (tpl) return tpl.build();
+  if (h.seed != null) {
+    return buildWorldFile(
+      "Seed world",
+      { seed: h.seed, chunkIdx: h.chunkIdx ?? 5, tod: 12 },
+      emptyScene(),
+    );
+  }
+  return null;
+}
+
+export function featuredSeedFromHandoff(
+  h: PlayHandoff | null | undefined,
+): SeedDeployment | undefined {
+  if (!h) return undefined;
+  return (h.deploymentId && seedById(h.deploymentId)) || (h.mapId ? seedById(h.mapId) : undefined);
 }
 
 /** All deployable client map ids (smoke / codex). */
@@ -334,8 +412,8 @@ export function smokeAllMapTemplates(): ReturnType<typeof smokeMapTemplate>[] {
 /** Post-login navigation path (hash router path without #). */
 export function handoffNavigatePath(h: PlayHandoff): string {
   if (h.room) return `/join/${encodeURIComponent(h.room)}`;
-  if (h.mode === "lobby" && !h.mapId) return "/lobby";
-  if (h.mapId || h.autoPlay) return "/play";
+  if (h.mode === "lobby" && !h.mapId && !h.deploymentId) return "/lobby";
+  if (h.mapId || h.deploymentId || h.seed != null || h.autoPlay) return "/play";
   return "/lobby";
 }
 

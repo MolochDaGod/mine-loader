@@ -102,14 +102,19 @@ export interface CustomContent {
 /* Defaults                                                            */
 /* ------------------------------------------------------------------ */
 
+/** SI play locomotion (1 unit = 1 m). Walk ≈ one human-height per second. */
+export const SI_WALK_MPS = 1.8;
+export const SI_SPRINT_MPS = 4.8;
+export const SI_SWIM_MPS = 1.6;
+
 /** Engine-default movement values (mirrors the hardcoded Play-mode physics).
  *  jumpPower ≈ +0.5m apex over the prior 8.5 / g=25 baseline (see gunCombat.boostJumpPower). */
 export const DEFAULT_MOVEMENT: Omit<MovementPreset, "id" | "name"> = {
-  walkSpeed: 5,
-  sprintSpeed: 9,
+  walkSpeed: SI_WALK_MPS,
+  sprintSpeed: SI_SPRINT_MPS,
   jumpPower: 9.86,
   gravity: 25,
-  swimSpeed: 4.5,
+  swimSpeed: SI_SWIM_MPS,
   parachuteFall: 2.6,
   parachuteDrift: 2.4,
 };

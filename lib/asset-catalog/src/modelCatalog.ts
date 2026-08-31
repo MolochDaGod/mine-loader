@@ -733,12 +733,22 @@ export const PROPS: ModelDef[] = [
   { key: "rock11", kind: "prop", format: "fbx", dir: "props", file: "Rock_11.fbx", targetHeight: 6 },
   { key: "rock12", kind: "prop", format: "fbx", dir: "props", file: "Rock_12.fbx", targetHeight: 4 },
   // dungeon (MagicaVoxel OBJ)
-  { key: "knight_statue", kind: "prop", format: "obj", dir: "dungeon", file: "knight_statue.obj", targetHeight: 4 },
-  { key: "pillar", kind: "prop", format: "obj", dir: "dungeon", file: "pillar.obj", targetHeight: 5 },
-  { key: "dungeon_chest", kind: "prop", format: "obj", dir: "dungeon", file: "chest.obj", targetHeight: 1.4 },
-  { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 4 },
+  { key: "knight_statue", kind: "prop", format: "obj", dir: "dungeon", file: "knight_statue.obj", targetHeight: 2.2 },
+  { key: "pillar", kind: "prop", format: "obj", dir: "dungeon", file: "pillar.obj", targetHeight: 2.8 },
+  { key: "dungeon_chest", kind: "prop", format: "obj", dir: "dungeon", file: "chest.obj", targetHeight: 1.1 },
+  { key: "door_frame", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 2.4 },
   /** Hinged leaf for dungeon door cells ΓÇö wall-mounted; engine swings open on E. */
-  { key: "door", kind: "prop", format: "obj", dir: "dungeon", file: "door.obj", targetHeight: 3.2 },
+  { key: "door", kind: "prop", format: "obj", dir: "dungeon", file: "door.obj", targetHeight: 2.2 },
+  { key: "dungeon_chair", kind: "prop", format: "obj", dir: "dungeon", file: "chair.obj", targetHeight: 1.0 },
+  { key: "dungeon_armchair", kind: "prop", format: "obj", dir: "dungeon", file: "armchair.obj", targetHeight: 1.1 },
+  { key: "dungeon_barstool", kind: "prop", format: "obj", dir: "dungeon", file: "barstool.obj", targetHeight: 0.9 },
+  { key: "dungeon_bench", kind: "prop", format: "obj", dir: "dungeon", file: "bench.obj", targetHeight: 0.5 },
+  { key: "dungeon_table", kind: "prop", format: "obj", dir: "dungeon", file: "table_2x2.obj", targetHeight: 0.75 },
+  { key: "dungeon_bookshelf", kind: "prop", format: "obj", dir: "dungeon", file: "bookshelf.obj", targetHeight: 2.2 },
+  { key: "dungeon_lantern", kind: "prop", format: "obj", dir: "dungeon", file: "lantern.obj", targetHeight: 0.4 },
+  { key: "dungeon_tile_flat", kind: "prop", format: "obj", dir: "dungeon", file: "tile_flat.obj", targetHeight: 0.12 },
+  { key: "dungeon_tile_raised", kind: "prop", format: "obj", dir: "dungeon", file: "tile_raised.obj", targetHeight: 0.22 },
+  { key: "dungeon_cage", kind: "prop", format: "obj", dir: "dungeon", file: "door_frame.obj", targetHeight: 2.2 },
   // blacksmith pack — live Vercel ships MagicaVoxel OBJ (+ MTL), not GLB.
   // Source: D:\Games\Models\_codex_ingest_2026-07-24\blacksmith\blacksmith_asset_pack\vox
   { key: "forge", kind: "prop", format: "obj", dir: "blacksmith", file: "forge.obj", targetHeight: 2.4 },
@@ -1036,6 +1046,8 @@ export const PROPS: ModelDef[] = [
   { key: "tvs_fence_post", kind: "prop", format: "glb", dir: "tvs/env", file: "tvs_fence_post.glb", targetHeight: 1.5 },
   { key: "village_house", kind: "prop", format: "glb", dir: "tvs/env", file: "village_house.glb", targetHeight: 7.1, structure: { footprint: { w: 8, d: 8 }, door: { side: "-z", offset: 0 } } },
   { key: "village_inn", kind: "prop", format: "glb", dir: "tvs/env", file: "village_inn.glb", targetHeight: 12, structure: { footprint: { w: 16, d: 14 }, door: { side: "-z", offset: 0 } } },
+  /** Neutral inn / vendor tavern (taberna_del_wow). Author AABB ~81 m; engine fits targetHeight. */
+  { key: "taberna_inn", kind: "prop", format: "glb", dir: "tvs/env", file: "taberna_del_wow.glb", targetHeight: 12, scaleBand: "building", cdnKey: "models/buildings/taberna_del_wow.glb", structure: { footprint: { w: 7, d: 6 }, door: { side: "-z", offset: 0 } } },
   { key: "village_lamppost", kind: "prop", format: "glb", dir: "tvs/env", file: "village_lamppost.glb", targetHeight: 6 },
   { key: "village_market_box", kind: "prop", format: "glb", dir: "tvs/env", file: "village_market_box.glb", targetHeight: 0.5 },
   { key: "village_shop", kind: "prop", format: "glb", dir: "tvs/env", file: "village_shop.glb", targetHeight: 12, structure: { footprint: { w: 14, d: 14 }, door: { side: "-z", offset: 0 } } },

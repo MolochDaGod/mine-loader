@@ -25,6 +25,12 @@ export interface IkHandHint {
   /** Seconds for IK ramp */
   blendIn: number;
   blendOut: number;
+  /** Live harvest instance (`hrvi_…`) this IK is bound to */
+  instanceId?: string;
+  /** Stable map pin (`hrvl_…`) */
+  locationId?: string;
+  /** 0-based successful hit on this instance (seeds debris RNG) */
+  hitIndex?: number;
 }
 
 export interface ChunkBurstSpec {
@@ -70,7 +76,14 @@ export interface HarvestAnimIntent {
 export function intentForHit(
   def: HarvestDef,
   hit: ToolHitResult,
-  opts: { remainingHealth: number; maxHealth: number; willBreak: boolean },
+  opts: {
+    remainingHealth: number;
+    maxHealth: number;
+    willBreak: boolean;
+    instanceId?: string;
+    locationId?: string;
+    hitIndex?: number;
+  },
 ): HarvestAnimIntent {
   const healthFrac = opts.remainingHealth / Math.max(1, opts.maxHealth);
   const heavy = hit.alignment > 0.65;
@@ -81,6 +94,9 @@ export function intentForHit(
     poleSign: hit.strikeYawDeg >= 0 ? 1 : -1,
     blendIn: opts.willBreak ? 0.06 : 0.05,
     blendOut: opts.willBreak ? 0.18 : 0.12,
+    instanceId: opts.instanceId,
+    locationId: opts.locationId,
+    hitIndex: opts.hitIndex,
   };
 
   if (opts.willBreak) {

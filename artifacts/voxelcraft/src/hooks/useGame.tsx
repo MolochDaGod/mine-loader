@@ -92,6 +92,8 @@ import {
   fetchWorldBannedRecipes,
   postAccountRecipes,
 } from "@/lib/accountRecipes";
+import { capturePlayHandoff, worldFileFromHandoff } from "@/lib/playHandoff";
+import { worldFileFromDeployment, seedById } from "@/lib/seedRegistry";
 
 /** The localStorage save id for an account: Grudge accounts key by stable id
  *  (`grudge:<id>`), offline accounts reproduce the legacy lowercased username. */
@@ -213,7 +215,28 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const base = acct
       ? (loadSaveByKey(saveIdOf(acct)) ?? newGameSave(acct.username))
       : newGameSave("Steve");
-    return { ...base, scene: normalizeScene(base.scene) };
+    let next = { ...base, scene: normalizeScene(base.scene) };
+    try {
+      const handoff = capturePlayHandoff();
+      const file =
+        worldFileFromHandoff(handoff) ||
+        (!base.savedAt ? worldFileFromDeployment(seedById("grudge-plains")!) : null);
+      if (file) {
+        next = {
+          ...next,
+          world: {
+            ...next.world,
+            seed: file.world.seed,
+            chunkIdx: file.world.chunkIdx,
+            tod: file.world.tod,
+          },
+          scene: normalizeScene(file.scene),
+        };
+      }
+    } catch {
+      /* keep local save */
+    }
+    return next;
   });
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(save.savedAt ?? null);
   const [currentWorld, setCurrentWorldState] = useState<CurrentWorld | null>(

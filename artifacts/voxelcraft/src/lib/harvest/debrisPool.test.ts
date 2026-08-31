@@ -72,6 +72,41 @@ describe("DebrisPool", () => {
     expect(c.y).toBeGreaterThanOrEqual(1.5 + c.radius - 0.05);
   });
 
+  it("same harvest instance + hit index yields the same debris pose", () => {
+    const spec = {
+      count: 4,
+      impulse: 3,
+      lift: 1,
+      life: 2,
+      instanced: true,
+      fx: "dust" as const,
+    };
+    const origin = { x: 1, y: 2, z: 3 };
+    const a = new DebrisPool({ max: 8 });
+    const b = new DebrisPool({ max: 8 });
+    a.spawnBurst({
+      origin,
+      spec,
+      instanceId: "hrvi_rock-a",
+      locationId: "hrvl_cell",
+      hitIndex: 2,
+    });
+    b.spawnBurst({
+      origin,
+      spec,
+      instanceId: "hrvi_rock-a",
+      locationId: "hrvl_cell",
+      hitIndex: 2,
+    });
+    const ca = a.chunks.filter((c) => c.active);
+    const cb = b.chunks.filter((c) => c.active);
+    expect(ca).toHaveLength(4);
+    expect(ca.map((c) => [c.x, c.y, c.z, c.vx])).toEqual(
+      cb.map((c) => [c.x, c.y, c.z, c.vx]),
+    );
+    expect(ca[0]!.instanceId).toBe("hrvi_rock-a");
+  });
+
   it("palette covers fx kinds", () => {
     for (const fx of ["leaf", "spark", "dust", "splash", "bone", "none"] as const) {
       expect(debrisPaletteForFx(fx).length).toBeGreaterThan(0);

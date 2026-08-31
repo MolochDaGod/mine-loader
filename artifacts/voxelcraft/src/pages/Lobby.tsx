@@ -22,10 +22,16 @@ import { DungeonMinimap } from "@/components/DungeonMinimap";
 import grudgeLogo from "@/assets/grudge-logo.png";
 import {
   capturePlayHandoff,
-  findMapTemplate,
   modeBanner,
+  worldFileFromHandoff,
   type PlayHandoff,
 } from "@/lib/playHandoff";
+import {
+  featuredSeeds,
+  seedDeployQuery,
+  worldFileFromDeployment,
+  type SeedDeployment,
+} from "@/lib/seedRegistry";
 import {
   launchWarlordsUrl,
   launchFoundryUrl,
@@ -106,19 +112,18 @@ export default function Lobby() {
       return;
     }
 
-    // Self-hosted / pre-made map template
-    const tpl = findMapTemplate(handoff.mapId);
-    if (tpl) {
+    // Featured seed / pre-made map / raw ?seed=
+    const seedFile = worldFileFromHandoff(handoff);
+    if (seedFile) {
       handoffApplied.current = true;
       setCurrentWorld(null);
-      const file = tpl.build();
       flushWorld(
         {
-          seed: file.world.seed,
-          chunkIdx: file.world.chunkIdx,
-          tod: file.world.tod,
+          seed: seedFile.world.seed,
+          chunkIdx: seedFile.world.chunkIdx,
+          tod: seedFile.world.tod,
         },
-        file.scene,
+        seedFile.scene,
       );
       navigate("/play");
       return;
@@ -198,6 +203,12 @@ export default function Lobby() {
   };
 
   const enterMap = (tpl: MapTemplate) => enterWorldFile(tpl.build());
+
+  const enterSeed = (d: SeedDeployment) => {
+    const href = `${window.location.pathname}#/play?${seedDeployQuery(d)}`;
+    window.history.replaceState(null, "", href);
+    enterWorldFile(worldFileFromDeployment(d));
+  };
 
   const handleCreate = async () => {
     const name = newName.trim();
@@ -407,6 +418,12 @@ export default function Lobby() {
         </div>
       </Section>
 
+      <Section title="Featured seed worlds">
+        {featuredSeeds().map((d) => (
+          <SeedRow key={d.id} deployment={d} onEnter={() => enterSeed(d)} />
+        ))}
+      </Section>
+
       <Section title="Pre-made Maps">
         {MAP_TEMPLATES.map((tpl) => (
           <MapRow key={tpl.id} template={tpl} onEnter={() => enterMap(tpl)} />
@@ -546,6 +563,35 @@ function Shell({ children }: { children: React.ReactNode }) {
           </span>
         </div>
       </div>
+    </div>
+  );
+}
+
+function SeedRow({
+  deployment,
+  onEnter,
+}: {
+  deployment: SeedDeployment;
+  onEnter: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-card-border bg-background/50 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate font-mono text-sm font-bold text-foreground">
+            🌱 {deployment.name}
+          </span>
+          <span className="rounded bg-sky-400/20 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-sky-400">
+            seed {deployment.seed}
+          </span>
+        </div>
+        <span className="font-mono text-[10px] leading-tight text-muted-foreground">
+          {deployment.blurb || deployment.tags.join(" · ")}
+        </span>
+      </div>
+      <Button size="sm" onClick={onEnter}>
+        Play
+      </Button>
     </div>
   );
 }

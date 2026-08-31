@@ -44,6 +44,12 @@ import {
   realmOceanWaterSpec,
   stripRealmShellProps,
 } from "./realmShellLaw";
+import {
+  TABERNA_INN_STAFF,
+  innStaffWorldOffset,
+  innStaffYaw,
+  voxelModelForInnRace,
+} from "./innStaff";
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
@@ -174,15 +180,18 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
       "chest",
       "workbench_advanced",
       "survival_house",
+      "taberna_inn",
       "forge",
       "home_raft",
       "dock_boat",
     ],
+    landmarkModel: "taberna_inn",
     animalPool: ["pig", "sheep", "chicken", "cat", "dog"],
     npcPool: [
-      { model: "box_hero", npcId: "blacksmith" },
-      { model: "box_hero", npcId: "trader" },
-      { model: "villager_knight" },
+      { model: "farm_farmer", npcId: "farmer" },
+      { model: "village_pub_landlord", npcId: "innkeeper" },
+      { model: "village_barmaid", npcId: "barkeep" },
+      { model: "village_market_woman", npcId: "trader" },
     ],
     chunkIdx: 5,
     tod: 11,
@@ -213,8 +222,8 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
     ],
     animalPool: ["sheep", "wolf", "owl"],
     npcPool: [
-      { model: "box_hero", npcId: "explorer" },
-      { model: "villager_archer" },
+      { model: "ranger_hooded", npcId: "explorer" },
+      { model: "knight_archer", npcId: "explorer" },
     ],
     landmarkModel: "asiatic_lily",
     chunkIdx: 4,
@@ -237,8 +246,8 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
     ],
     propPool: ["rock3", "rock12", "meteor", "campfire", "chest", "cannon"],
     animalPool: [],
-    npcPool: [{ model: "box_hero", npcId: "explorer" }],
-    bossNpc: { model: "box_hero", npcId: "shell_warden", scale: 2.2 },
+    npcPool: [{ model: "warlock", npcId: "explorer" }],
+    bossNpc: { model: "knight_champion", npcId: "shell_warden", scale: 2.2 },
     chunkIdx: 4,
     tod: 17,
     sizeLabel: "Volcanic · 128",
@@ -269,8 +278,8 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
     ],
     animalPool: ["pig", "chicken", "axolotl", "glow_squid"],
     npcPool: [
-      { model: "box_hero", npcId: "trader" },
-      { model: "box_hero", npcId: "explorer" },
+      { model: "village_market_woman", npcId: "trader" },
+      { model: "ranger_captain", npcId: "explorer" },
     ],
     chunkIdx: 4,
     tod: 12,
@@ -297,12 +306,14 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
       "campfire",
       "chest",
       "workbench_advanced",
+      "taberna_inn",
     ],
+    landmarkModel: "taberna_inn",
     animalPool: ["pig", "sheep", "chicken", "horse"],
     npcPool: [
-      { model: "box_hero", npcId: "trader" },
-      { model: "box_hero", npcId: "librarian" },
-      { model: "villager_knight" },
+      { model: "village_market_woman", npcId: "trader" },
+      { model: "priest", npcId: "librarian" },
+      { model: "knight", npcId: "explorer" },
     ],
     chunkIdx: 4,
     tod: 9,
@@ -317,8 +328,8 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
     harvestPool: ["rock_chunk", "crystal_node"],
     propPool: ["campfire", "chest", "weapon_rack", "torch"],
     animalPool: [],
-    npcPool: [{ model: "villager_knight" }, { model: "villager_archer" }],
-    bossNpc: { model: "box_hero", npcId: "disc_tyrant", scale: 2.6 },
+    npcPool: [{ model: "knight", npcId: "explorer" }, { model: "knight_archer", npcId: "explorer" }],
+    bossNpc: { model: "master_wizard", npcId: "disc_tyrant", scale: 2.6 },
     chunkIdx: 3,
     tod: 18,
     sizeLabel: "Boss · 96",
@@ -347,8 +358,8 @@ export const ISLAND_BIOME_KITS: Record<IslandArchetype, IslandBiomeKit> = {
     ],
     animalPool: ["pig", "chicken"],
     npcPool: [
-      { model: "box_hero", npcId: "trader" },
-      { model: "crusader" },
+      { model: "village_market_woman", npcId: "trader" },
+      { model: "crusader", npcId: "explorer" },
     ],
     landmarkModel: "shallowstead_pirate_tavern",
     chunkIdx: 4,
@@ -376,6 +387,7 @@ export const ISLAND_PREFABS: IslandPrefab[] = [
     seed: 424242,
     alwaysInWorld: true,
     shellModel: "pirate_test_island",
+    landmarkModel: "taberna_inn",
     icon: "🏴‍☠️",
   },
   {
@@ -579,6 +591,8 @@ function npc(
     scale: opts.scale ?? 1,
     npcId: opts.npcId ?? null,
     behavior: opts.behavior ?? "idle",
+    patrolRadius: opts.patrolRadius,
+    patrolSpeed: opts.patrolSpeed,
   };
 }
 
@@ -713,6 +727,7 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
   // Play props: stations / boats / scatter only — **no full-map shell GLB**.
   // shellModel remains on prefab for lobby identity (mapIdentity / cards).
   const props: PropObject[] = [];
+  const npcs: NpcObject[] = [];
   void shell; // identity for fingerprint / future map card metadata
 
   // Decorative landmark only (building/prop — never a second realm map)
@@ -735,6 +750,28 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
     if (opts.archetype === "home") {
       props.push(prop("forge", at(C - 14, C + 2), Math.PI / 2));
       props.push(prop("survival_house", at(C - 18, C - 6), Math.PI / 6, 1));
+    }
+    if (
+      opts.archetype === "home" ||
+      opts.archetype === "plains" ||
+      opts.archetype === "event"
+    ) {
+      const innX = C + 8;
+      const innZ = C - 12;
+      const innYaw = Math.PI;
+      props.push(prop("taberna_inn", at(innX, innZ), innYaw, 1));
+      for (const s of TABERNA_INN_STAFF) {
+        const pad = innStaffWorldOffset(s, innYaw);
+        npcs.push(
+          npc(voxelModelForInnRace(s.race), at(innX + pad.dx, innZ + pad.dz), {
+            npcId: s.npcId,
+            behavior: s.travel ? "patrol" : "idle",
+            yaw: innStaffYaw(s, innYaw),
+            patrolRadius: s.travel ? 1.4 : undefined,
+            patrolSpeed: s.travel ? 0.35 : undefined,
+          }),
+        );
+      }
     }
   } else {
     props.push(prop("campfire", at(C - 8, C + 2)));
@@ -762,7 +799,8 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
       key === "chest" ||
       key === "workbench_advanced" ||
       key === "forge" ||
-      key === "survival_house"
+      key === "survival_house" ||
+      key === "taberna_inn"
     ) {
       return; // already placed
     }
@@ -796,7 +834,6 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
   }
 
   // Animals
-  const npcs: NpcObject[] = [];
   const animalN = Math.min(kit.animalPool.length, 2 + Math.floor(rng() * 4));
   for (let i = 0; i < animalN; i++) {
     const model = pick(rng, kit.animalPool);
@@ -824,7 +861,7 @@ export function buildIslandWorldFile(opts: BuildIslandOpts): WorldFile {
       const dist = 10 + rng() * 12;
       npcs.push(
         npc(
-          i === 0 ? "villager_knight" : "box_hero",
+          i === 0 ? "knight_helm_down" : "warlock",
           at(C + Math.cos(ang) * dist, C + Math.sin(ang) * dist),
           {
             yaw: ang + Math.PI,

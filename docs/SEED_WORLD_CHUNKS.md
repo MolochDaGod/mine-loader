@@ -18,6 +18,18 @@ Create **normal seed environments** from a numeric **seed**, generated as a grid
 
 `chunkIdx` only chooses **how much** of the seed field is materialised. Terrain at (x,z) for a given seed is stable if you grow the window.
 
+## Studio parity (do not invent a second planet)
+
+Gold world: `https://grudox.grudge-studio.com/studio/` (`@workspace/voxel-engine` `TerrainGenerator`).
+
+| Knob | Studio | Mine-Loader (`DEFAULTS`) |
+|------|--------|--------------------------|
+| Frequency | world voxel × `0.012` | `(x / NOISE_REF) * scale` with `scale = 0.012 * NOISE_REF` (12.288) |
+| Water | Y 20 / max ~90 | `waterLvl` 24 / `maxHeight` 90 |
+| Snow | Y 56 | `snowPct` 62 |
+
+Do **not** ship `scale: 0.2` — that is a giant smooth blob, not studio rolling hills.
+
 ## Code
 
 | Path | Role |

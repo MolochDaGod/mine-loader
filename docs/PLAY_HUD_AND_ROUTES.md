@@ -1,7 +1,9 @@
 # Mine-Loader play HUD, routes, API, packages
 
-**Live:** https://mine-loader.vercel.app/  
+**Live:** https://mineloader.grudge-studio.com/  
 **App:** `artifacts/voxelcraft` (hash router) · **API:** Railway `@workspace/api-server` · **Auth:** Grudge ID
+
+World gold for terraform / blocks / play HUD density: **GRUDOX Studio** `https://grudox.grudge-studio.com/studio/` (`@workspace/voxel-engine`). Mine-Loader does not invent a second planet or a second Codex of 250 unused slices.
 
 ---
 
@@ -14,7 +16,7 @@
 | `/#/characters` | Fleet 4-slot roster |
 | `/#/join/:code` | Co-op invite deep link |
 | `/#/setup` | Pre-game content gates |
-| `/#/play` | Voxel play (+ `?boss=` / `?island=` dragon islands) |
+| `/#/play` | Voxel play. Seeds: `?deploymentId=` / `?seed=` / `?mapId=`. Modes: `harvest` · `drc` · `free`. |
 | `/#/defs` | Codex / definitions |
 | `/#/equipdebug` | Equip mesh debug |
 

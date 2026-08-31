@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Featured seed deployments for Voxel Realms + Open handoff. Runtime copy: artifacts/voxelcraft/public/seed-deployments.json + src/lib/seedRegistry.ts",
+  "description": "Featured seed deployments for Voxel Realms + Open handoff. SSOT: artifacts/voxelcraft/src/lib/seedRegistry.ts",
   "objectStorePath": "/api/v1/seed-deployments",
   "deployments": [
     {
@@ -10,16 +10,18 @@
       "chunkIdx": 5,
       "mode": "seed-overworld",
       "tags": ["plains", "starter"],
-      "featured": true
+      "featured": true,
+      "blurb": "Classic survival window — 16×16 MC chunks."
     },
     {
       "id": "survival-classic",
       "name": "Survival Classic",
-      "seed": 42,
+      "seed": 4242,
       "chunkIdx": 5,
       "mode": "seed-overworld",
       "tags": ["survival", "starter"],
-      "featured": true
+      "featured": true,
+      "blurb": "Second starter seed — not a clone of Grudge Plains."
     },
     {
       "id": "rugged-hills",
@@ -28,7 +30,8 @@
       "chunkIdx": 5,
       "mode": "seed-overworld",
       "tags": ["hills", "ore"],
-      "featured": true
+      "featured": true,
+      "blurb": "Steeper relief, denser ore pockets."
     },
     {
       "id": "coastal-seed",
@@ -82,7 +85,7 @@
     {
       "id": "mc-survival-plains",
       "name": "MC Survival Plains",
-      "seed": 42,
+      "seed": 42042,
       "chunkIdx": 5,
       "mode": "seed-overworld",
       "tags": ["minecraft", "survival", "starter", "plains"],
@@ -92,7 +95,7 @@
     {
       "id": "mc-coastal-drowned",
       "name": "MC Coastal Drowned",
-      "seed": 1337,
+      "seed": 13371,
       "chunkIdx": 6,
       "mode": "seed-overworld",
       "tags": ["minecraft", "coast", "combat", "sail"],
@@ -102,7 +105,7 @@
     {
       "id": "mc-mine-rail",
       "name": "MC Mine + Rail",
-      "seed": 777,
+      "seed": 7771,
       "chunkIdx": 5,
       "mode": "seed-overworld",
       "tags": ["minecraft", "mine", "ore", "rail"],

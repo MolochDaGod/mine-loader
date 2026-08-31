@@ -70,7 +70,7 @@ const KIT: Record<DungeonFeature, KitEntry> = {
   chest: { prop: { model: "dungeon_chest" } },
   crystal: { floorBlock: "ice" },
   altar: { floorBlock: "brickDark", prop: { model: "dungeon_potion", scale: 1.5 } },
-  pillar: { prop: { model: "pillar" } },
+  pillar: { prop: { model: "pillar", scale: 1 } },
   torch: { prop: { model: "torch" } },
   statue: { prop: { model: "knight_statue" } },
   ritual: { floorBlock: "brickRed", prop: { model: "torch" } },
@@ -339,6 +339,62 @@ export interface DungeonSpike {
 export interface DungeonEnemySpawn {
   x: number;
   z: number;
+  packId?: string;
+}
+
+/** SI furniture along room walls — chairs, tables, cages, lanterns (existing OBJ pack). */
+function dressRooms(d: ResolvedDungeon, props: DungeonProp[]): void {
+  const rooms = d.spec.rooms ?? [];
+  const infoAt = (gx: number, gz: number) => {
+    if (gx < 0 || gz < 0 || gx >= d.gw || gz >= d.gh) return null;
+    return d.cellInfo[gz * d.gw + gx];
+  };
+  const cx = (gx: number) => d.ox + gx * d.cell + d.cell / 2;
+  const cz = (gz: number) => d.oz + gz * d.cell + d.cell / 2;
+  const y = d.floorY + 1;
+  const themes = ["mess", "cells", "library", "store"] as const;
+  for (let ri = 0; ri < rooms.length; ri++) {
+    const r = rooms[ri]!;
+    const theme = themes[ri % themes.length]!;
+    const wallCells: { gx: number; gz: number }[] = [];
+    for (let z = r.z; z < r.z + r.l; z++) {
+      for (let x = r.x; x < r.x + r.w; x++) {
+        const info = infoAt(x, z);
+        if (!info?.open || info.role || info.feature) continue;
+        const wallN = !infoAt(x, z - 1)?.open;
+        const wallS = !infoAt(x, z + 1)?.open;
+        const wallW = !infoAt(x - 1, z)?.open;
+        const wallE = !infoAt(x + 1, z)?.open;
+        if (wallN || wallS || wallW || wallE) wallCells.push({ gx: x, gz: z });
+      }
+    }
+    const pickCell = (i: number) => wallCells[i % Math.max(1, wallCells.length)];
+    const place = (i: number, model: string, scale = 1, yaw = 0) => {
+      const c = pickCell(i);
+      if (!c || !wallCells.length) return;
+      props.push({ model, x: cx(c.gx), z: cz(c.gz), y, yaw, scale });
+    };
+    if (theme === "mess") {
+      place(0, "dungeon_table", 1, 0);
+      place(1, "dungeon_chair", 1, Math.PI / 2);
+      place(2, "dungeon_chair", 1, -Math.PI / 2);
+      place(3, "crate", 1, 0.2);
+    } else if (theme === "cells") {
+      place(0, "dungeon_cage", 1, Math.PI / 2);
+      place(1, "dungeon_cage", 1, -Math.PI / 2);
+      place(2, "dungeon_bench", 1, 0);
+    } else if (theme === "library") {
+      place(0, "dungeon_bookshelf", 1, 0);
+      place(1, "dungeon_armchair", 1, Math.PI);
+      place(2, "dungeon_lantern", 1, 0);
+    } else {
+      place(0, "crate", 1, 0);
+      place(1, "dungeon_table", 1, 0.3);
+      place(2, "dungeon_barstool", 1, 0);
+    }
+    place(4, "torch", 1, 0);
+    place(5, "dungeon_tile_flat", 1, 0);
+  }
 }
 
 export interface DungeonContent {
@@ -375,9 +431,18 @@ export function dungeonContent(d: ResolvedDungeon): DungeonContent {
           x: wx,
           z: wz,
           name: d.spec.boss?.name ?? "Boss",
-          scale: d.spec.boss?.scale,
+          scale: d.spec.boss?.scale ?? 2.2,
         };
-      if (info.role === "enemy") enemies.push({ x: wx, z: wz });
+      if (info.role === "enemy") {
+        const room = (d.spec.rooms ?? []).find(
+          (rm) => gx >= rm.x && gx < rm.x + rm.w && gz >= rm.z && gz < rm.z + rm.l,
+        );
+        enemies.push({
+          x: wx,
+          z: wz,
+          packId: room ? `pack-${room.name}` : undefined,
+        });
+      }
       const kit = info.feature ? KIT[info.feature] : undefined;
       if (kit?.prop) {
         // Orient doors along the solid-wall axis: if N/S neighbors are solid,
@@ -426,6 +491,8 @@ export function dungeonContent(d: ResolvedDungeon): DungeonContent {
         });
     }
   }
+
+  dressRooms(d, props);
 
   if (!spawn)
     spawn = firstFloor

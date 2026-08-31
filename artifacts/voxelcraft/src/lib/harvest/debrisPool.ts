@@ -13,6 +13,7 @@
 
 import { HarvestLayer } from "./layers";
 import type { ChunkBurstSpec } from "./animation";
+import { rngForHarvestHit } from "./uuid";
 
 export interface DebrisChunk {
   active: boolean;
@@ -45,6 +46,10 @@ export interface DebrisChunk {
   colorIndex: number;
   /** Instanced pool lane: rock chips vs foliage/farm flakes. */
   kind: "rock" | "foliage" | "farm";
+  /** Harvest instance this chip belongs to (`hrvi_`). */
+  instanceId?: string;
+  locationId?: string;
+  hitIndex?: number;
   /**
    * Stylized rock multipack isolation for dig/mine visuals.
    * packKey: "70_stylized_rocks" | "stylised_rocks"
@@ -78,6 +83,10 @@ export interface DebrisSpawnOpts {
     };
   };
   kind?: DebrisChunk["kind"];
+  /** Bind debris to harvest UUID — also seeds rand when `rand` omitted. */
+  instanceId?: string;
+  locationId?: string;
+  hitIndex?: number;
 }
 
 const MAX_DEFAULT = 256;
@@ -131,6 +140,9 @@ export class DebrisPool {
       kind: "rock",
       packKey: undefined,
       meshName: undefined,
+      instanceId: undefined,
+      locationId: undefined,
+      hitIndex: undefined,
     };
   }
 
@@ -146,7 +158,11 @@ export class DebrisPool {
   }
 
   spawnBurst(opts: DebrisSpawnOpts): number {
-    const rand = opts.rand ?? Math.random;
+    const rand =
+      opts.rand ??
+      (opts.instanceId
+        ? rngForHarvestHit(opts.instanceId, opts.hitIndex ?? 0)
+        : Math.random);
     const count = Math.min(opts.spec.count, this.max);
     const palette = Math.max(1, opts.paletteSize ?? 4);
     const rock = opts.rockDebris;
@@ -183,6 +199,9 @@ export class DebrisPool {
       slot.friction = 0.65 + rand() * 0.2;
       slot.colorIndex = (rand() * palette) | 0;
       slot.kind = opts.kind ?? debrisKindForFx(opts.spec.fx);
+      slot.instanceId = opts.instanceId;
+      slot.locationId = opts.locationId;
+      slot.hitIndex = opts.hitIndex;
       if (rock?.pickMesh) {
         const m = rock.pickMesh(i, rand);
         slot.packKey = m.packKey;

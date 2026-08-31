@@ -65,7 +65,7 @@ export function getLoadingManager(): THREE.LoadingManager {
     _manager = new THREE.LoadingManager();
     _manager.setURLModifier((url) => repairAssetUrl(url));
     _manager.onError = (url) => {
-      console.warn("[renderPipeline] load failed:", url);
+      console.warn("[renderPipeline] load failed:", repairAssetUrl(url));
     };
   }
   return _manager;

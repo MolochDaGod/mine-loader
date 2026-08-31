@@ -21,7 +21,7 @@ const DEFAULT_ORIGIN = "mine-loader.vercel.app";
  */
 function cacheControlFor(pathname) {
   if (pathname === "/" || pathname === "/index.html" || pathname.endsWith(".html")) {
-    return "public, max-age=0, must-revalidate";
+    return "no-store, must-revalidate";
   }
   if (pathname.startsWith("/assets/islands/")) {
     return "public, max-age=300, stale-while-revalidate=86400";

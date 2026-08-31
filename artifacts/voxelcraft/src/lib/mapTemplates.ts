@@ -284,12 +284,12 @@ function buildWaterTaigaVillageLobby(): WorldFile {
       yaw: Math.PI,
       behavior: "idle",
     }),
-    npc("box_hero", at(VX - 5, VZ - 9), {
+    npc("village_old_man", at(VX - 5, VZ - 9), {
       npcId: "blacksmith",
       yaw: 0,
       behavior: "idle",
     }),
-    npc("box_hero", at(VX + 10, VZ - 6), {
+    npc("village_young_man", at(VX + 10, VZ - 6), {
       npcId: "trader",
       yaw: -Math.PI * 0.4,
       behavior: "idle",
@@ -413,12 +413,12 @@ function buildStarterVillage(): WorldFile {
   const at = (x: number, z: number, y = Y): Vec3 => ({ x, y, z });
 
   const npcs: NpcObject[] = [
-    // Chatty villagers (box_hero humanoid + a chat personality from npcs.ts).
-    npc("box_hero", at(38, 62), { npcId: "blacksmith", yaw: -Math.PI / 2 }),
-    npc("box_hero", at(48, 56), { npcId: "trader", yaw: Math.PI }),
-    npc("box_hero", at(52, 68), { npcId: "librarian", yaw: -Math.PI / 2 }),
-    npc("box_hero", at(44, 72), { npcId: "explorer", yaw: 0 }),
-    npc("box_hero", at(56, 74), { npcId: "witch", yaw: Math.PI / 2 }),
+    // Chatty villagers (TVS pack meshes + chat personality from npcs.ts).
+    npc("village_old_man", at(38, 62), { npcId: "blacksmith", yaw: -Math.PI / 2 }),
+    npc("village_market_woman", at(48, 56), { npcId: "trader", yaw: Math.PI }),
+    npc("priest", at(52, 68), { npcId: "librarian", yaw: -Math.PI / 2 }),
+    npc("ranger_hooded", at(44, 72), { npcId: "explorer", yaw: 0 }),
+    npc("witch", at(56, 74), { npcId: "witch", yaw: Math.PI / 2 }),
     // Village guards (static villager models, no chat).
     npc("knight", at(34, 64), { yaw: Math.PI / 2 }),
     npc("knight_archer", at(60, 64), { yaw: -Math.PI / 2 }),
@@ -1019,11 +1019,11 @@ function buildTurtleIslandEvent(): WorldFile {
     // Bosses
     if (pad.boss) {
       npcs.push(
-        npc("box_hero", at(px, pz), {
+        npc(pad.id === "center_altar" ? "master_wizard" : "knight_champion", at(px, pz), {
           yaw: 0,
           scale: pad.id === "center_altar" ? 2.8 : 2.2,
           npcId: pad.id === "center_altar" ? "disc_tyrant" : "shell_warden",
-          behavior: "idle",
+          behavior: "boss",
         }),
       );
     }
@@ -1247,13 +1247,13 @@ function buildFleetShellMap(opts: {
       patrolRadius: 5,
       patrolSpeed: 1.2,
     }),
-    npc("box_hero", at(C - 10, C - 6), {
+    npc("village_chef", at(C - 10, C - 6), {
       npcId: "trader",
       yaw: 0,
       behavior: "idle",
     }),
   ];
-  const hostileModels = ["box_hero", "knight_helm_down", "knight_archer"];
+  const hostileModels = ["warlock", "knight_helm_down", "knight_archer"];
   for (let h = 0; h < id.hostiles; h++) {
     const ang = (h / Math.max(1, id.hostiles)) * Math.PI * 2 + opts.seed * 0.01;
     const dist = 14 + h * 3;

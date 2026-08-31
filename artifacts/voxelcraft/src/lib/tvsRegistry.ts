@@ -100,6 +100,15 @@ export const TVS_PACKS = [
 
 export type TvsPackId = (typeof TVS_PACKS)[number]["id"];
 
+/** Catalog short key → R2 character GLB (author pack path). */
+export function tvsCharacterCdnKey(catalogKey: string): string | null {
+  const unitId = Object.entries(TVS_UNIT_TO_CATALOG).find(([, k]) => k === catalogKey)?.[0];
+  if (!unitId) return null;
+  const pack = TVS_PACKS.find((p) => unitId === p.id || unitId.startsWith(`${p.id}-`))?.id;
+  if (!pack) return null;
+  return `${TVS_CDN_PREFIX}/${pack}/characters/${unitId}.glb`;
+}
+
 /** Author unitId → Mine-Loader modelCatalog short key (bake_tvs_packs). */
 export const TVS_UNIT_TO_CATALOG: Record<string, string> = {
   "voxel-cathedral-crusader": "crusader",

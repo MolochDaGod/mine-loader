@@ -71,6 +71,7 @@ import {
   type VillagerEntry,
 } from "./villagers";
 import { getInnStaff, isInnStaffNpcId } from "./innStaff";
+import { getNpc } from "./npcs";
 import {
   DEFAULT_BINDINGS,
   GAME_ACTIONS,
@@ -849,20 +850,22 @@ export interface EngineConfig {
 export const DEFAULTS: EngineConfig = {
   // 256² = 16×16 MC chunks — matches docs/SEED_WORLD_CHUNKS.md playable default
   chunkIdx: 5,
-  waterLvl: 36,
-  maxHeight: 128,
+  // Studio TerrainGenerator parity (voxel-engine /studio/): water ~24, max ~90,
+  // snow ~62% of max, frequency = world×0.012 → scale = 0.012 * NOISE_REF.
+  waterLvl: 24,
+  maxHeight: 90,
   noiseType: "simplex",
-  scale: 0.2,
-  oct: 3,
+  scale: 12.288,
+  oct: 5,
   lac: 2.15,
-  gain: 0.6,
+  gain: 0.5,
   dscale: 3.0,
-  dmix: 0,
+  dmix: 0.18,
   rscale: 0.35,
-  rmix: 0.52,
+  rmix: 0.42,
   basemix: 0.54,
-  exp: 1.96,
-  snowPct: 59,
+  exp: 1.35,
+  snowPct: 62,
   treeline: 52,
   pineline: 41,
   sandPct: 108,
@@ -2940,8 +2943,10 @@ export class VoxelEngine {
   ) {
     const k = texKey + (opts ? JSON.stringify(opts) : "");
     if (this.matCache[k]) return this.matCache[k];
+    const tex = this.TEXTURES[texKey] ?? this.TEXTURES.stone ?? null;
     const m = new THREE.MeshLambertMaterial({
-      map: this.TEXTURES[texKey],
+      map: tex ?? null,
+      color: tex ? 0xffffff : 0x6a7a68,
       transparent: !!(opts && opts.t),
       opacity: opts && opts.o != null ? opts.o : 1,
       side: opts && opts.d ? THREE.DoubleSide : THREE.FrontSide,
@@ -8011,10 +8016,14 @@ export class VoxelEngine {
       wrap.userData.kind = "npc";
       wrap.userData.npcId = obj.npcId ?? null;
       wrap.userData.npcName = obj.npcId ?? obj.model;
+      wrap.userData.behavior = obj.behavior ?? "idle";
       this.authoredGroup.add(wrap);
-      // animated animals: play their idle clip and tick the mixer in the loop
+      // TVS / animal clips: prefer Idle, else first clip on this mixer.
       if (inst.mixer && inst.actions) {
-        const idle = inst.actions["Idle"] ?? Object.values(inst.actions)[0];
+        const idleKey = Object.keys(inst.actions).find((k) => /idle/i.test(k));
+        const idle =
+          (idleKey ? inst.actions[idleKey] : undefined) ??
+          Object.values(inst.actions)[0];
         if (idle) idle.play();
         this.authoredMixers.push(inst.mixer);
       }
@@ -11608,7 +11617,7 @@ export class VoxelEngine {
         label: vendor.label,
       });
     }
-    const friend = this.nearestFriendly();
+    const friend = this.nearestTalkFriendly();
     if (friend) {
       out.push({
         kind: "talk_friendly",
@@ -11669,7 +11678,7 @@ export class VoxelEngine {
         return;
       }
       case "talk_friendly": {
-        const f = this.nearestFriendly();
+        const f = this.nearestTalkFriendly();
         if (f) this.onTalkFriendly?.(f.id, f.label);
         return;
       }
@@ -11781,6 +11790,47 @@ export class VoxelEngine {
       if (!best || d < best.d) best = { id, label: a.name || "Ally", d };
     }
     return best;
+  }
+
+  /** Authored TVS / villager NPCs with a chat id (not foes). */
+  private nearestAuthoredTalkNpc(): { id: string; label: string; d: number } | null {
+    let best: { id: string; label: string; d: number } | null = null;
+    const origin = this.playPos;
+    this.authoredGroup?.traverse((o) => {
+      if (o.userData?.kind !== "npc") return;
+      const behavior = String(o.userData?.behavior ?? "idle");
+      if (behavior === "enemy" || behavior === "boss") return;
+      const npcId = String(o.userData?.npcId ?? "");
+      if (!npcId) return;
+      const wp = new THREE.Vector3();
+      o.getWorldPosition(wp);
+      const d = Math.hypot(wp.x - origin.x, wp.z - origin.z);
+      if (d > 2.8) return;
+      const def = getNpc(npcId);
+      const label =
+        def?.name ?? String(o.userData?.npcName ?? npcId.replace(/_/g, " "));
+      if (!best || d < best.d) best = { id: npcId, label, d };
+    });
+    for (const [holder, entry] of this.rosterVillagers) {
+      if (!holder.visible) continue;
+      const d = Math.hypot(
+        holder.position.x - origin.x,
+        holder.position.z - origin.z,
+      );
+      if (d > 2.8) continue;
+      const id = entry.id || entry.role;
+      const label = entry.name || id;
+      if (!best || d < best.d) best = { id, label, d };
+    }
+    return best;
+  }
+
+  private nearestTalkFriendly(): { id: string; label: string; d: number } | null {
+    const authored = this.nearestAuthoredTalkNpc();
+    const ally = this.nearestFriendly();
+    if (!authored) return ally;
+    if (!ally) return authored;
+    return authored.d <= ally.d ? authored : ally;
   }
 
   private nearestDungeonDoor(): {

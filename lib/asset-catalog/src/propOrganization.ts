@@ -251,6 +251,20 @@ export const PROP_ORG: Record<string, PropOrgEntry> = {
     interact: { kind: "vendor", prompt: "talk to barkeep", vendorId: "barkeep" },
     tags: ["vendor", "tavern", "e-interact"],
   },
+  taberna_inn: {
+    key: "taberna_inn",
+    scaleBand: "building",
+    category: "structure",
+    interact: { kind: "vendor", prompt: "enter inn", vendorId: "barkeep" },
+    tags: ["vendor", "tavern", "inn", "e-interact", "neutral"],
+  },
+  village_inn: {
+    key: "village_inn",
+    scaleBand: "building",
+    category: "structure",
+    interact: { kind: "vendor", prompt: "talk to barkeep", vendorId: "barkeep" },
+    tags: ["vendor", "tavern", "e-interact"],
+  },
   viking_fisherman_house: {
     key: "viking_fisherman_house",
     scaleBand: "building",

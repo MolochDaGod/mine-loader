@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   HarvestWorld,
   locationIdForCell,
+  instanceIdForLocation,
+  rngForHarvestHit,
   isHarvestId,
   parseHarvestId,
   getHarvestDef,
@@ -13,6 +15,8 @@ import {
   resolveToolHit,
   HarvestLayer,
   TOOL_HIT_MASK,
+  worldYForHarvestKind,
+  KIND_BURY_M,
   intentForHit,
   BLOCK_TO_HARVEST,
 } from "./index";
@@ -26,6 +30,45 @@ describe("harvest UUID system", () => {
     expect(a).not.toBe(c);
     expect(isHarvestId(a, "location")).toBe(true);
     expect(parseHarvestId(a)?.kind).toBe("location");
+  });
+
+  it("instance ids are deterministic per location", () => {
+    const loc = locationIdForCell(7, 1, 0, 2, "rock_chunk");
+    const a = instanceIdForLocation(loc, 0);
+    const b = instanceIdForLocation(loc, 0);
+    const c = instanceIdForLocation(loc, 1);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+    expect(isHarvestId(a, "instance")).toBe(true);
+  });
+
+  it("hit RNG is deterministic for the same instance + hit index", () => {
+    const a = rngForHarvestHit("hrvi_test", 3);
+    const b = rngForHarvestHit("hrvi_test", 3);
+    expect([a(), a(), a()]).toEqual([b(), b(), b()]);
+    const c = rngForHarvestHit("hrvi_test", 4);
+    expect(c()).not.toBe(rngForHarvestHit("hrvi_test", 3)());
+  });
+});
+
+describe("harvest terrain placement", () => {
+  it("buries trees/ore/rocks by different amounts on the same sample", () => {
+    const sample = 12;
+    const water = 0;
+    const tree = worldYForHarvestKind("tree", sample, water)!;
+    const ore = worldYForHarvestKind("ore", sample, water)!;
+    const animal = worldYForHarvestKind("animal", sample, water)!;
+    expect(tree).toBeCloseTo(sample - KIND_BURY_M.tree);
+    expect(ore).toBeLessThan(tree);
+    expect(animal).toBe(sample);
+    expect(worldYForHarvestKind("tree", 0.2, 0)).toBeNull();
+  });
+
+  it("places fishing in the water column above the seabed", () => {
+    const y = worldYForHarvestKind("fishing", -4, 0);
+    expect(y).not.toBeNull();
+    expect(y!).toBeLessThan(0);
+    expect(y!).toBeGreaterThan(-4);
   });
 });
 
@@ -140,6 +183,8 @@ describe("HarvestWorld lifecycle", () => {
       expect(isHarvestId(i.locationId, "location")).toBe(true);
       expect(getHarvestDef(i.defId)).toBeTruthy();
     }
+    const again = new HarvestWorld(() => 0.5).seedDefaultField(99, 20);
+    expect(again.map((i) => i.instanceId)).toEqual(list.map((i) => i.instanceId));
   });
 
   it("nearestAlive finds swingable nodes for auto-harvest", () => {
@@ -171,6 +216,8 @@ describe("HarvestWorld lifecycle", () => {
     expect(res.instanceId).toBe(inst.instanceId);
     expect(res.damage).toBeGreaterThan(0);
     expect(res.anim?.ik?.target).toBeTruthy();
+    expect(res.anim?.ik?.instanceId).toBe(inst.instanceId);
+    expect(res.anim?.ik?.locationId).toBe(inst.locationId);
   });
 
   it("skill gate blocks low profession", () => {

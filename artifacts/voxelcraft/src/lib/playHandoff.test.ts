@@ -4,7 +4,30 @@ import {
   smokeAllMapTemplates,
   smokeMapTemplate,
   findMapTemplate,
+  worldFileFromHandoff,
+  type PlayHandoff,
 } from "./playHandoff";
+import { VOXEL_ERA } from "./characterEras";
+
+function stubHandoff(over: Partial<PlayHandoff>): PlayHandoff {
+  return {
+    mode: "free",
+    era: VOXEL_ERA,
+    mapId: null,
+    deploymentId: null,
+    seed: null,
+    chunkIdx: null,
+    shell: null,
+    room: null,
+    baseId: "explorer",
+    raceId: null,
+    characterId: null,
+    autoPlay: true,
+    combatFocus: false,
+    harvestFocus: false,
+    ...over,
+  };
+}
 import { buildNavGrid } from "./dungeonNav";
 import { resolveDungeon } from "./dungeonBuilder";
 import { DUNGEON_TEMPLATES, MAP_TEMPLATES } from "./mapTemplates";
@@ -51,18 +74,37 @@ describe("playHandoff map catalog", () => {
     }
   });
 
-  it("arena maps include custom box_hero / npc content for combat + codex", () => {
+  it("arena maps include custom TVS / npc content for combat + codex", () => {
     for (const tpl of MAP_TEMPLATES) {
       const file = tpl.build();
       const npcs = file.scene?.npcs ?? [];
-      // At least some maps have box_hero or combat entities
       expect(file.scene).toBeTruthy();
       expect(file.world.seed).toBeTypeOf("number");
-      // starter-village is the codex showcase for box_hero + forge
+      // starter-village is the TVS + forge showcase (not box_hero capsules)
       if (tpl.id === "starter-village") {
-        expect(npcs.some((n) => n.model === "box_hero")).toBe(true);
+        expect(
+          npcs.some(
+            (n) =>
+              n.model.startsWith("village_") ||
+              n.model === "priest" ||
+              n.model === "witch" ||
+              n.model.startsWith("ranger_"),
+          ),
+        ).toBe(true);
+        expect(npcs.some((n) => n.npcId === "blacksmith")).toBe(true);
         expect(npcs.length).toBeGreaterThan(5);
       }
     }
+  });
+
+  it("worldFileFromHandoff resolves featured seeds and templates", () => {
+    const plains = worldFileFromHandoff(stubHandoff({ deploymentId: "grudge-plains" }));
+    expect(plains?.world.seed).toBe(42);
+    const village = worldFileFromHandoff(stubHandoff({ mapId: "starter-village" }));
+    expect(village?.scene).toBeTruthy();
+    const raw = worldFileFromHandoff(stubHandoff({ seed: 99, chunkIdx: 4 }));
+    expect(raw?.world.seed).toBe(99);
+    expect(raw?.world.chunkIdx).toBe(4);
+    expect(worldFileFromHandoff(stubHandoff({}))).toBeNull();
   });
 });

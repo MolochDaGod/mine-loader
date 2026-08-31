@@ -1,7 +1,12 @@
 /**
  * Featured seed deployments — shared contract for Lobby cards + Open → Realms.
- * Mirrors docs/seed-deployments.json (bundled at build time).
+ * SSOT: this file. Keep `public/seed-deployments.json` + `docs/seed-deployments.json` in sync.
+ *
+ * Law: each featured overworld seed MUST be unique (duplicate seed = duplicate map).
  */
+
+import { emptyScene } from "./editorTypes";
+import { WORLD_FILE_FORMAT, type WorldFile } from "./worldShare";
 
 export type SeedDeployMode = "seed-overworld" | "arena-shell";
 
@@ -32,11 +37,12 @@ export const FEATURED_SEED_DEPLOYMENTS: SeedDeployment[] = [
   {
     id: "survival-classic",
     name: "Survival Classic",
-    seed: 42,
+    seed: 4242,
     chunkIdx: 5,
     mode: "seed-overworld",
     tags: ["survival", "starter"],
     featured: true,
+    blurb: "Second starter seed — not a clone of Grudge Plains.",
   },
   {
     id: "rugged-hills",
@@ -77,6 +83,66 @@ export const FEATURED_SEED_DEPLOYMENTS: SeedDeployment[] = [
     featured: true,
     shellModel: "sector_08_skycastle",
   },
+  {
+    id: "prefab-volcanic-ash",
+    name: "Volcanic · Glowstone Mountain",
+    seed: 88002,
+    chunkIdx: 4,
+    mode: "arena-shell",
+    tags: ["volcanic", "hot-zone", "glowstone", "koth"],
+    featured: true,
+    shellModel: "glowstone_mountain",
+  },
+  {
+    id: "prefab-volcanic-koth",
+    name: "Volcanic · KOTH Peak",
+    seed: 88100,
+    chunkIdx: 4,
+    mode: "arena-shell",
+    tags: ["volcanic", "hot-zone", "koth"],
+    featured: true,
+    shellModel: "glowstone_mountain",
+  },
+  {
+    id: "mc-survival-plains",
+    name: "MC Survival Plains",
+    seed: 42042,
+    chunkIdx: 5,
+    mode: "seed-overworld",
+    tags: ["minecraft", "survival", "starter", "plains"],
+    featured: true,
+    blurb: "Grass/dirt/stone seed with ore pockets, planks loot, classic survival feel.",
+  },
+  {
+    id: "mc-coastal-drowned",
+    name: "MC Coastal Drowned",
+    seed: 13371,
+    chunkIdx: 6,
+    mode: "seed-overworld",
+    tags: ["minecraft", "coast", "combat", "sail"],
+    featured: true,
+    blurb: "Sand shore, boat, medkit loot, mutant drowned threat.",
+  },
+  {
+    id: "mc-mine-rail",
+    name: "MC Mine + Rail",
+    seed: 7771,
+    chunkIdx: 5,
+    mode: "seed-overworld",
+    tags: ["minecraft", "mine", "ore", "rail"],
+    featured: true,
+    blurb: "Stone depths, gold/diamond/iron ore, minecarts and rails.",
+  },
+  {
+    id: "mc-adventure-kit",
+    name: "MC Adventure Start",
+    seed: 9001,
+    chunkIdx: 5,
+    mode: "seed-overworld",
+    tags: ["minecraft", "kit", "adventure"],
+    featured: true,
+    blurb: "Starter kit landmark + build blocks + TNT hazard props.",
+  },
 ];
 
 export function featuredSeeds(): SeedDeployment[] {
@@ -84,7 +150,11 @@ export function featuredSeeds(): SeedDeployment[] {
 }
 
 export function seedById(id: string): SeedDeployment | undefined {
-  return FEATURED_SEED_DEPLOYMENTS.find((d) => d.id === id);
+  if (!id) return undefined;
+  const key = id.toLowerCase().trim();
+  return FEATURED_SEED_DEPLOYMENTS.find(
+    (d) => d.id === id || d.id.toLowerCase() === key,
+  );
 }
 
 /** Query string for Open → Realms handoff. */
@@ -97,4 +167,19 @@ export function seedDeployQuery(d: SeedDeployment): string {
   });
   if (d.shellModel) q.set("shell", d.shellModel);
   return q.toString();
+}
+
+/**
+ * Build a playable WorldFile from a featured deployment.
+ * Arena shells are lobby identity only — play is seed + chunk window (realm shell law).
+ */
+export function worldFileFromDeployment(d: SeedDeployment): WorldFile {
+  return {
+    format: WORLD_FILE_FORMAT,
+    version: 1,
+    name: d.name,
+    createdAt: Date.now(),
+    world: { seed: d.seed, chunkIdx: d.chunkIdx, tod: 12 },
+    scene: emptyScene(),
+  };
 }

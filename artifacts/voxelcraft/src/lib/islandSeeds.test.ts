@@ -83,4 +83,27 @@ describe("island seed system", () => {
     );
     expect(bosses.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("home seed places taberna inn staff on yaw-rotated stands", () => {
+    const file = buildIslandWorldFile({ archetype: "home", seed: 88021 });
+    const inn = (file.scene.props ?? []).find((p) => p.model === "taberna_inn");
+    expect(inn).toBeTruthy();
+    const staffIds = [
+      "innkeeper",
+      "apothecary",
+      "smith",
+      "inn_trader",
+      "stationmaster",
+    ];
+    const staff = (file.scene.npcs ?? []).filter((n) =>
+      staffIds.includes(n.npcId ?? ""),
+    );
+    expect(staff).toHaveLength(5);
+    const travel = staff.find((n) => n.npcId === "stationmaster");
+    expect(travel?.behavior).toBe("patrol");
+    // Inn yaw π inverts local +Z; staff must not sit at unrotated +dz.
+    const mara = staff.find((n) => n.npcId === "innkeeper");
+    expect(mara).toBeTruthy();
+    expect(mara!.pos.z).toBeLessThan(inn!.pos.z);
+  });
 });

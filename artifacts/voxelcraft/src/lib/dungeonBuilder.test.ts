@@ -147,4 +147,15 @@ describe("dungeonContent", () => {
   it("emits a chest prop and registers no spikes for this fixture's 'C'", () => {
     expect(content.props.some((p) => p.model === "dungeon_chest")).toBe(true);
   });
+
+  it("dresses rooms with SI furniture (table/chair/cage/torch)", () => {
+    const models = content.props.map((p) => p.model);
+    expect(
+      models.some((m) =>
+        /dungeon_table|dungeon_chair|dungeon_cage|dungeon_bookshelf|crate|torch/.test(
+          m,
+        ),
+      ),
+    ).toBe(true);
+  });
 });
