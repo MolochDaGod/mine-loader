@@ -17,3 +17,12 @@ export {
   contentFromCatalogItem,
   contentStats,
 } from "./registry";
+export {
+  OBJECTSTORE_BRIDGE_URL,
+  FORBIDDEN_VOXEL_CLASS_KITS,
+  STATION_MESH_ALIASES,
+  resolveStationMesh,
+  assertVoxelWeaponAllowed,
+  catalogPlaceType,
+  buildableAsProp,
+} from "./objectStoreBridge";
