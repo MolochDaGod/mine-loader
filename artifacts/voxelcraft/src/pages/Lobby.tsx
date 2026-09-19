@@ -261,6 +261,13 @@ export default function Lobby() {
   const publicWorlds = worlds.filter((w) => w.isPublic);
   const privateWorlds = worlds.filter((w) => !w.isPublic);
 
+  useEffect(() => {
+    if (!account?.sessionToken || account.guest) return;
+    void worldsQuery.refetch();
+    // Token getter is set in loginWithGrudge; refetch once identity is bound.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account?.sessionToken, account?.guest]);
+
   return (
     <Shell>
       <div className="mb-4 flex items-center justify-between">
@@ -275,6 +282,11 @@ export default function Lobby() {
         </button>
       </div>
 
+      {worldsQuery.isError && !isGuest && (
+        <p className="mb-3 font-mono text-[11px] text-amber-300">
+          Realms API did not accept this session (worlds 401). Sign in with Grudge ID on this host, then refresh.
+        </p>
+      )}
       {handoff && (handoff.mode !== "lobby" || handoff.mapId) && (
         <div className="mb-3 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 font-mono text-[11px] text-accent">
           {modeBanner(handoff)}

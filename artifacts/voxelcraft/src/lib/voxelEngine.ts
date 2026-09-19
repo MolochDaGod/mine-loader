@@ -5823,6 +5823,7 @@ export class VoxelEngine {
     // Pause sim updates while building; still paint frames (see animate) so the
     // canvas is not a pure black void under the load overlay.
     this.paused = true;
+    this.resize();
     let readyFired = false;
     const fireReady = () => {
       if (readyFired || this.renderCancelToken.id !== myToken) return;

@@ -192,6 +192,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
     engine.setTimeOfDay(tod);
     engine.setAutoRotate(autoRotate);
     if (scene) engine.setScene(scene);
+    engine.resize();
+    requestAnimationFrame(() => engine.resize());
     void engine.generate(seed).catch(() => {
       setFailed(true);
       onReady?.();
@@ -200,8 +202,12 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
 
     const onResize = () => engine.resize();
     window.addEventListener("resize", onResize);
+    const parent = glRef.current?.parentElement;
+    const ro = parent && typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    if (parent && ro) ro.observe(parent);
     return () => {
       window.removeEventListener("resize", onResize);
+      ro?.disconnect();
       engine.dispose();
       engineRef.current = null;
     };
@@ -263,8 +269,8 @@ export const VoxelCanvas = forwardRef<VoxelCanvasHandle, Props>(function VoxelCa
 
   return (
     <div className="absolute inset-0">
-      <canvas ref={skyRef} className="absolute inset-0 h-full w-full" />
-      <canvas ref={glRef} className="absolute inset-0 h-full w-full" />
+      <canvas ref={skyRef} className="pointer-events-none absolute inset-0 z-0 block h-full w-full" />
+      <canvas ref={glRef} className="absolute inset-0 z-[1] block h-full w-full" />
       {contextLost && (
         <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/80 p-6 text-center backdrop-blur-sm">
           <div className="text-5xl opacity-70">🧊</div>
