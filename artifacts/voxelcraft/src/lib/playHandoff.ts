@@ -99,6 +99,14 @@ function normalizeMode(raw: string | null | undefined): PlayMode {
   if (m === "free" || m === "play" || m === "open" || m === "seed-overworld" || m === "arena-shell") {
     return "free";
   }
+  const surface = (
+    paramFromSearchOrHash("surface") ||
+    paramFromSearchOrHash("entry") ||
+    ""
+  ).toLowerCase();
+  if (surface === "lobby" || surface === "home") return "lobby";
+  const from = (paramFromSearchOrHash("from") || "").toLowerCase();
+  if (from === "open-library" || from === "gameopen") return "lobby";
   return "free";
 }
 

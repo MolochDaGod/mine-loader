@@ -18,6 +18,7 @@ import NotFound from "@/pages/not-found";
 const queryClient = new QueryClient();
 
 const HASH_ROUTES = [
+  "/home",
   "/lobby",
   "/characters",
   "/join",
@@ -32,15 +33,29 @@ function useFleetHashLocation(): ReturnType<typeof useHashLocation> {
   const [loc, nav] = useHashLocation();
   useEffect(() => {
     const path = window.location.pathname.replace(/\/+$/, "") || "/";
-    const hash = window.location.hash.replace(/^#/, "");
+    const hashRaw = window.location.hash.replace(/^#/, "");
+    const hashPath = (hashRaw.split("?")[0] || "/").replace(/\/+$/, "") || "/";
+    const q = new URLSearchParams(window.location.search);
+    const fromOpen =
+      q.get("from") === "open-library" ||
+      q.get("from") === "gameopen" ||
+      q.get("open") === "1";
+    const surface = (q.get("surface") || q.get("entry") || "").toLowerCase();
+    const wantLobby =
+      fromOpen || surface === "lobby" || surface === "home";
     if (
-      (!hash || hash === "/") &&
+      (!hashRaw || hashPath === "/" || hashPath === "/home") &&
       path !== "/" &&
       HASH_ROUTES.some((r) => path === r || path.startsWith(`${r}/`))
     ) {
       window.location.replace(
         `${window.location.origin}/#${path}${window.location.search}`,
       );
+      return;
+    }
+    if (wantLobby && (hashPath === "/" || hashPath === "/home" || !hashRaw)) {
+      const qs = window.location.search || "";
+      window.location.replace(`${window.location.origin}/${qs}#/lobby`);
     }
   }, []);
   const normalized = loc.startsWith("/") ? loc : `/${loc}`;
@@ -51,6 +66,7 @@ function Router() {
   return (
     <Switch>
       <Route path="/" component={Login} />
+      <Route path="/home" component={Lobby} />
       <Route path="/lobby" component={Lobby} />
       <Route path="/characters" component={Characters} />
       <Route path="/join/:code" component={Join} />
