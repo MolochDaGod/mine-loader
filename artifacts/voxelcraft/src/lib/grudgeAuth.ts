@@ -259,7 +259,10 @@ function writeFleetTokens(token: string | null): void {
       }
       return;
     }
-    for (const k of FLEET_TOKEN_KEYS) localStorage.setItem(k, token);
+    for (const k of FLEET_TOKEN_KEYS) {
+      localStorage.setItem(k, token);
+      sessionStorage.setItem(k, token);
+    }
   } catch {
     /* private mode */
   }
@@ -1078,6 +1081,15 @@ export async function consumeRedirectHandoff(): Promise<GrudgeSession | null> {
         displayName: username ?? grudgeId,
       }
     : null;
+
+  // Persist JWT before URL strip / hash rewrite reloads the tab.
+  writeFleetTokens(handoffToken);
+  try {
+    const { setAuthTokenGetter } = await import("@workspace/api-client-react");
+    setAuthTokenGetter(() => handoffToken);
+  } catch {
+    /* */
+  }
 
   cleanHandoffParamsFromUrl();
 
