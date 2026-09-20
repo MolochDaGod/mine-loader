@@ -6,8 +6,6 @@ import {
   probeFleetConnections,
 } from "./lib/consoleNoiseFilter";
 import { bootstrapFleetCache } from "./lib/fleetCache";
-import { setBaseUrl } from "@workspace/api-client-react";
-import { REALMS_API_ORIGIN } from "./lib/grudgeAuth";
 
 // Wallet extensions inject inpage.js and spam "Channel secret not available yet".
 // Filter that noise first so real fleet / game errors are visible.
@@ -16,11 +14,13 @@ installConsoleNoiseFilter();
 document.documentElement.classList.add("dark");
 
 try {
-  const api =
-    new URLSearchParams(window.location.search).get("api") || REALMS_API_ORIGIN;
-  setBaseUrl(api);
+  const u = new URL(window.location.href);
+  if (u.searchParams.has("api")) {
+    u.searchParams.delete("api");
+    window.history.replaceState({}, "", u.toString());
+  }
 } catch {
-  setBaseUrl(REALMS_API_ORIGIN);
+  /* */
 }
 
 const rootEl = document.getElementById("root")!;

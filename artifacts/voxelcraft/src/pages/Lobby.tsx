@@ -268,6 +268,46 @@ export default function Lobby() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.sessionToken, account?.guest]);
 
+  const seededDefault = useRef(false);
+  useEffect(() => {
+    if (seededDefault.current) return;
+    if (!account?.sessionToken || account.guest) return;
+    if (worldsQuery.isLoading || worldsQuery.isFetching || worldsQuery.isError) return;
+    if ((worldsQuery.data?.worlds?.length ?? 0) > 0) return;
+    let skip = false;
+    try {
+      skip = sessionStorage.getItem("voxelrealms.defaultWorld") === account.id;
+    } catch {
+      /* */
+    }
+    if (skip) return;
+    seededDefault.current = true;
+    const name = `${account.username || "Explorer"}'s Realm`;
+    void createWorld
+      .mutateAsync({ data: { name } })
+      .then(() => {
+        try {
+          sessionStorage.setItem("voxelrealms.defaultWorld", account.id);
+        } catch {
+          /* */
+        }
+        return worldsQuery.refetch();
+      })
+      .catch(() => {
+        seededDefault.current = false;
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    account?.sessionToken,
+    account?.guest,
+    account?.id,
+    account?.username,
+    worldsQuery.isLoading,
+    worldsQuery.isFetching,
+    worldsQuery.isError,
+    worldsQuery.data?.worlds?.length,
+  ]);
+
   return (
     <Shell>
       <div className="mb-4 flex items-center justify-between">
