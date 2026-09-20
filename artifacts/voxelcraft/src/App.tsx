@@ -55,7 +55,12 @@ function useFleetHashLocation(): ReturnType<typeof useHashLocation> {
     }
     if (wantLobby && (hashPath === "/" || hashPath === "/home" || !hashRaw)) {
       const qs = window.location.search || "";
-      window.location.replace(`${window.location.origin}/${qs}#/lobby`);
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${qs}#/lobby`,
+      );
+      nav("/lobby");
     }
   }, []);
   const normalized = loc.startsWith("/") ? loc : `/${loc}`;
