@@ -9,6 +9,10 @@ import {
 } from "@workspace/api-zod";
 import { requireAuth } from "../middlewares/requireAuth";
 import {
+  extractSessionToken,
+  verifyGrudgeSession,
+} from "../lib/grudge";
+import {
   listVisibleWorlds,
   createPrivateWorld,
   rotateInviteCode,
@@ -43,10 +47,31 @@ function withCount(world: VisibleWorld) {
 }
 
 /** Every world the authenticated player can see (public + owned + joined). */
-router.get("/lobby/worlds", requireAuth, async (req, res) => {
-  const player = req.player!;
+router.get("/lobby/worlds", async (req, res) => {
+  // Optional auth: extract token but don't require it
+  const token = extractSessionToken({
+    authorization: req.headers.authorization,
+    "x-session-token": req.headers["x-session-token"] as
+      | string
+      | string[]
+      | undefined,
+  });
+
+  // Guest users (no valid token) see empty list
+  if (!token) {
+    res.json({ worlds: [] });
+    return;
+  }
+
+  const user = await verifyGrudgeSession(token);
+  if (!user) {
+    res.json({ worlds: [] });
+    return;
+  }
+
+  // Authenticated user: load their visible worlds
   try {
-    const worlds = await listVisibleWorlds(player.id);
+    const worlds = await listVisibleWorlds(user.id);
     // Public world(s) first, then the player's own, then alphabetical.
     worlds.sort((a, b) => {
       if (a.isPublic !== b.isPublic) return a.isPublic ? -1 : 1;

@@ -113,6 +113,38 @@ router.use("/characters", (req, res) => {
   void proxy(req, res, [builderHost()]);
 });
 router.use("/account", (req, res) => {
+  const p = (req.path || req.url || "").split("?")[0];
+  
+  // Graceful degradation for recipes endpoint when Builder is missing it
+  if (p === "/recipes" || p === "/recipes/check" || p.endsWith("/account/recipes") || p.endsWith("/account/recipes/check")) {
+    // Intercept status() to handle 404s gracefully for recipes
+    const originalStatus = res.status.bind(res);
+    const originalSend = res.send.bind(res);
+    let statusCode = 200;
+    
+    res.status = function(code: number) {
+      statusCode = code;
+      return originalStatus(code);
+    };
+    
+    res.send = function(body?: unknown) {
+      // If Builder returned 404 for recipes, return empty guest-safe response
+      if (statusCode === 404) {
+        if (req.method === "GET" && (p === "/recipes" || p.endsWith("/account/recipes"))) {
+          return originalStatus(200).type("json").send(JSON.stringify({ recipeIds: [] }));
+        } else if (req.method === "POST" && (p === "/recipes" || p.endsWith("/account/recipes"))) {
+          const recipeIds = Array.isArray(req.body?.recipeIds)
+            ? req.body.recipeIds.filter((id: unknown): id is string => typeof id === "string")
+            : [];
+          return originalStatus(200).type("json").send(JSON.stringify({ recipeIds }));
+        } else if (req.method === "POST" && (p === "/recipes/check" || p.endsWith("/account/recipes/check"))) {
+          return originalStatus(200).type("json").send(JSON.stringify({ known: false, allowed: true }));
+        }
+      }
+      return originalSend(body);
+    };
+  }
+  
   void proxy(req, res, [builderHost()]);
 });
 router.use("/wallet", (req, res) => {
