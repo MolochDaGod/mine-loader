@@ -1,4 +1,12 @@
 @import "tailwindcss";
+
+/* Vercel live feedback / toolbar is a floating rectangle in the 3D sky. */
+iframe[src*="vercel.live"],
+iframe[src*="vercel.com"],
+[data-vercel-toolbar],
+vercel-live-feedback {
+  display: none !important;
+}
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
 

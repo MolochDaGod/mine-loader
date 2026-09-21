@@ -13,6 +13,16 @@ installConsoleNoiseFilter();
 
 document.documentElement.classList.add("dark");
 
+try {
+  const u = new URL(window.location.href);
+  if (u.searchParams.has("api")) {
+    u.searchParams.delete("api");
+    window.history.replaceState({}, "", u.toString());
+  }
+} catch {
+  /* */
+}
+
 const rootEl = document.getElementById("root")!;
 const root = createRoot(rootEl);
 

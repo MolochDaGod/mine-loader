@@ -76,7 +76,7 @@ import {
   ensureVoxelExplorerHero,
   type FleetCharacter,
 } from "@/lib/fleetCharacters";
-import { setAuthTokenGetter } from "@workspace/api-client-react";
+import { setAuthTokenGetter, setBaseUrl } from "@workspace/api-client-react";
 import { assignItemToInventory, createInventoryItem } from "@/lib/content";
 import {
   normalizeProfessions,
@@ -595,6 +595,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const loginWithGrudge = useCallback(
     (session: GrudgeSession, initialWorld?: WorldFile) => {
       const { user, sessionToken } = session;
+      if (sessionToken) setAuthTokenGetter(() => sessionToken);
       const displayName = user.displayName || user.username || "Player";
       const saveKey = `grudge:${user.id}`;
       const characterId = getSelectedCharacterId();
@@ -925,6 +926,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         const fromUrl = await consumeRedirectHandoff();
         if (cancelled) return;
         if (fromUrl?.sessionToken) {
+          setAuthTokenGetter(() => fromUrl.sessionToken);
           loginWithGrudge(fromUrl);
           return;
         }
