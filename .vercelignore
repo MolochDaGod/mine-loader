@@ -19,11 +19,12 @@ replit.nix
 # Large island shells live on R2 CDN (models/islands/world-fleet/**) — stamp/manifest stay.
 artifacts/voxelcraft/public/assets/islands/**/*.glb
 # Local WIP meshes — CDN/R2 SSOT; never pack into SPA tarball
+# Path A (ALE): characters + stations ship same-origin for box_hero.glb + torch.glb (2.5MB)
 artifacts/voxelcraft/public/assets/blacksmith/**
 artifacts/voxelcraft/public/assets/animals/**
-artifacts/voxelcraft/public/assets/characters/**
+# artifacts/voxelcraft/public/assets/characters/**
 artifacts/voxelcraft/public/assets/creatures/**
-artifacts/voxelcraft/public/assets/stations/**
+# artifacts/voxelcraft/public/assets/stations/**
 artifacts/voxelcraft/public/assets/tvs/**
 artifacts/voxelcraft/public/assets/weapons/**
 artifacts/voxelcraft/public/assets/tools/**
