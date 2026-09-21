@@ -114,9 +114,10 @@ router.use("/characters", (req, res) => {
 });
 router.use("/account", (req, res) => {
   const pathWithQuery = req.originalUrl || req.url || "/";
+  const routePath = req.path || req.url || "/";
   
   // Graceful degradation for recipes endpoint when Builder is missing it
-  if (pathWithQuery.startsWith("/account/recipes")) {
+  if (routePath.startsWith("/account/recipes")) {
     // Intercept status() to handle 404s gracefully for recipes
     const originalStatus = res.status.bind(res);
     const originalSend = res.send.bind(res);
@@ -130,14 +131,14 @@ router.use("/account", (req, res) => {
     res.send = function(body?: unknown) {
       // If Builder returned 404 for recipes, return empty guest-safe response
       if (statusCode === 404) {
-        if (req.method === "GET" && pathWithQuery === "/account/recipes") {
+        if (req.method === "GET" && routePath === "/account/recipes") {
           return originalStatus(200).type("json").send(JSON.stringify({ recipeIds: [] }));
-        } else if (req.method === "POST" && pathWithQuery === "/account/recipes") {
+        } else if (req.method === "POST" && routePath === "/account/recipes") {
           const recipeIds = Array.isArray(req.body?.recipeIds)
             ? req.body.recipeIds.filter((id: unknown): id is string => typeof id === "string")
             : [];
           return originalStatus(200).type("json").send(JSON.stringify({ recipeIds }));
-        } else if (req.method === "POST" && pathWithQuery === "/account/recipes/check") {
+        } else if (req.method === "POST" && routePath === "/account/recipes/check") {
           return originalStatus(200).type("json").send(JSON.stringify({ known: false, allowed: true }));
         }
       }
