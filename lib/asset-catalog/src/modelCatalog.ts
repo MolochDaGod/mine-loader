@@ -89,7 +89,7 @@ export const CHARACTERS: ModelDef[] = [
   // magic/rifle/bow attacks). Unlike the static FBX above, this IS skinned and
   // carries clips, so its instances expose an AnimationMixer + named actions
   // (see .local/bake_character.mjs for the bake). Used for villagers + foes.
-  { key: "box_hero", kind: "character", format: "glb", dir: "characters", file: "box_hero.glb", targetHeight: 1.8 },
+  { key: "box_hero", kind: "character", format: "glb", dir: "characters", file: "box_hero.glb", targetHeight: 1.8, cdnKey: "models/mineloader/characters/box_hero.glb" },
   // GRUDOX Mixamo explorer (CDN idle.fbx + bone boxes). Default play body.
   { key: "grudge_explorer", kind: "character", format: "fbx", dir: "characters", file: "grudge_explorer.fbx", targetHeight: 1.8, cdnKey: "voxgrudge/models/anims/idle.fbx" },
   // Grudge6 race bases (R2 CDN) ΓÇö fleet Warlords / Foundry 4-slot heroes.
@@ -782,7 +782,7 @@ export const PROPS: ModelDef[] = [
   { key: "antique_loom", kind: "prop", format: "glb", dir: "stations", file: "antique_loom.glb", targetHeight: 1.8 },
   { key: "dwarven_minecart", kind: "prop", format: "glb", dir: "stations", file: "dwarven_minecart.glb", targetHeight: 1.6 },
   { key: "campfire", kind: "prop", format: "glb", dir: "stations", file: "campfire.glb", targetHeight: 0.8 },
-  { key: "torch", kind: "prop", format: "glb", dir: "stations", file: "torch.glb", targetHeight: 1.2 },
+  { key: "torch", kind: "prop", format: "glb", dir: "stations", file: "torch.glb", targetHeight: 1.2, cdnKey: "models/mineloader/stations/torch.glb" },
   // Advanced voxel workbench (Minecraft-style GLB) ΓÇö craft / timed jobs / RMB menu
   {
     key: "workbench_advanced",
